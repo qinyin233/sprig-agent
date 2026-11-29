@@ -15,6 +15,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.index import SymbolIndex
 from sprig_agent.provider import Provider
+from sprig_agent.search import normalize_read_ranges
 from sprig_agent.session import validate_history
 from sprig_agent.syntax import IndexUnavailable
 from sprig_agent.tools import MAX_FILE, Tools
@@ -59,14 +60,17 @@ class NamedReadTests(unittest.TestCase):
         raw = "\ufefffirst\r\n中🙂\rskip\nlast".encode()
         path = self.root / "source.txt"
         path.write_bytes(raw)
-        arguments = {"path": path.name, "ranges": [[1, 2], [4, 4]]}
+        arguments = {"path": path.name, "ranges": [[4, 4], [1, 2], [2, 2], [4, 4]]}
         with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as scan:
             result = self.tools.execute("read_file", arguments)
             scan.assert_called_once_with(path.name)
-        explicit = self.tools.execute("read_file", {**arguments, "line_numbers": True})
+        explicit = self.tools.execute("read_file", {**arguments, "ranges": [[1, 2], [4, 4]], "line_numbers": True})
         self.assertEqual(explicit, result)
         self.assertEqual(result["content"], "1: \ufefffirst\r\n2: 中🙂\r4: last")
-        self.assertEqual(result["ranges"], arguments["ranges"])
+        self.assertEqual(result["ranges"], [[1, 2], [4, 4]])
+        self.assertEqual(arguments["ranges"], [[4, 4], [1, 2], [2, 2], [4, 4]])
+        self.assertEqual(normalize_read_ranges([[1, 1], [2, 2]]), [[1, 1], [2, 2]])
+        self.assertEqual(normalize_read_ranges([[3000, 10000], [1, 9000]]), [[1, 10000]])
         self.assertTrue(result["range_complete"])
         self.assertEqual(result["sha256"], hashlib.sha256(raw).hexdigest())
         self.approve.assert_not_called()
@@ -84,8 +88,8 @@ class NamedReadTests(unittest.TestCase):
         path = self.root / "source.txt"
         valid = {"path": path.name, "ranges": [[1, 1], [3, 3]]}
         with patch.object(self.tools, "_read_validated") as scan:
-            for ranges in ([], None, [[True, 1]], [[2, 1]], [[3, 3], [1, 1]], [[1, 2], [2, 3]],
-                           [[1, 10001]], [[1, 1000001]], [[i, i] for i in range(1, 10)]):
+            for ranges in ([], None, [[True, 1]], [[2, 1]], [[0, 1]], [[1, 1.5]],
+                           [[1, 10001]], [[1, 6250], [6250, 10001]], [[1, 1000001]], [[i, i] for i in range(1, 10)]):
                 self.assertIn("error", self.tools.execute("read_file", {**valid, "ranges": ranges}))
             for extra in ({"image": True}, {"symbol": "x"}, {"cursor": "start"}, {"offset": 2},
                           {"limit": 3}, {"line_numbers": False}, {"path": ".env"}):

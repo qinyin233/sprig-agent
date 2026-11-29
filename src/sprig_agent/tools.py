@@ -40,8 +40,8 @@ from .edit_match import failure_details
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import apply as apply_line_patch
-from .search import (FileGlob, MAX_RANGE_LINES, MAX_READ_RANGES, MAX_SEARCH_WINDOW_FILES, RegexBudgetExceeded,
-                     MAX_WINDOW_MATCHES, RegexMatcher, match_window_prefixes, matching_lines)
+from .search import (FileGlob, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
+                     RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -989,18 +989,10 @@ class Tools:
         return result
 
     def _read_ranges(self, path, parts, ranges):
-        if not isinstance(ranges, list) or not 1 <= len(ranges) <= MAX_READ_RANGES:
-            raise ToolError("ranges requires one to eight [start, end] pairs")
-        previous_end, line_count = 0, 0
-        for pair in ranges:
-            if (not isinstance(pair, list) or len(pair) != 2 or any(type(line) is not int for line in pair)
-                    or not previous_end < pair[0] <= pair[1] <= 1000000):
-                raise ToolError("ranges must be ordered, non-overlapping, inclusive lines from 1 to 1000000")
-            start, previous_end = pair
-            line_count += previous_end - start + 1
-        if line_count > MAX_RANGE_LINES:
-            raise ToolError("ranges selects more than 10000 lines; request fewer lines")
-
+        try:
+            ranges = normalize_read_ranges(ranges)
+        except ValueError as error:
+            raise ToolError(str(error)) from None
         raw, text = self._read_validated(path)
         return self._render_ranges(path, parts, ranges, raw, text)
 

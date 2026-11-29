@@ -6,7 +6,7 @@ from .context_folding import fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import valid_read_id
-from .search import MAX_RANGE_LINES, MAX_READ_RANGES, search_window_rows
+from .search import MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, search_window_rows
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
@@ -262,9 +262,15 @@ def _complete_read(result, arguments, *, mode=None):
         return False
     if mode or "ranges" in arguments:
         ranges = result.get("ranges")
-        return (result.get("range_complete") is True and result.get("line_numbers") is True
-                and _valid_ranges(ranges, max_line=None if mode else 1000000) and "offset" not in result
-                and (mode is not None or (ranges == arguments["ranges"] and "cursor" not in arguments)))
+        if (result.get("range_complete") is not True or result.get("line_numbers") is not True
+                or not _valid_ranges(ranges, max_line=None if mode else 1000000) or "offset" in result):
+            return False
+        if mode is not None:
+            return True
+        try:
+            return "cursor" not in arguments and ranges == normalize_read_ranges(arguments["ranges"])
+        except ValueError:
+            return False
     if "cursor" in arguments or "ranges" in result:
         return False
     if "offset" not in result:

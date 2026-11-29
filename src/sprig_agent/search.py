@@ -14,6 +14,25 @@ MAX_SEARCH_WINDOW_FILES = 8
 MAX_WINDOW_MATCHES = 8
 
 
+def normalize_read_ranges(ranges):
+    """Sort requested windows and merge overlaps without adding any lines."""
+    if not isinstance(ranges, list) or not 1 <= len(ranges) <= MAX_READ_RANGES:
+        raise ValueError("ranges requires one to eight [start, end] pairs")
+    for pair in ranges:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(line) is not int for line in pair)
+                or not 1 <= pair[0] <= pair[1] <= 1000000):
+            raise ValueError("ranges requires inclusive [start, end] pairs with 1 <= start <= end <= 1000000")
+    selected = []
+    for start, end in sorted(ranges):
+        if selected and start <= selected[-1][1]:
+            selected[-1][1] = max(selected[-1][1], end)
+        else:
+            selected.append([start, end])
+    if sum(end - start + 1 for start, end in selected) > MAX_RANGE_LINES:
+        raise ValueError("ranges selects more than 10000 lines; request fewer lines")
+    return selected
+
+
 def search_window_rows(arguments, result):
     """Correlate bounded window records with their original search scope."""
     if arguments.get("output_mode") != "windows" or result.get("output_mode") != "windows":

@@ -94,7 +94,7 @@ class ReadRetentionTests(unittest.TestCase):
         content = "1: " + "long selected line " * 20 + "\n10: last\n"
         self.append(history, "ranges", "a.py", {"path": "a.py", "content": content,
                     "ranges": ranges, "line_numbers": True, "range_complete": True, "truncated": False,
-                    "read_id": "r0123456789ab-1", "sha256": "a" * 64}, ranges=ranges)
+                    "read_id": "r0123456789ab-1", "sha256": "a" * 64}, ranges=[[10, 10], [1, 1], [1, 1]])
         base = json.loads(self.history()[3]["content"])
         self.append(history, "gap", "a.py", {**base, "offset": 5, "end_line": 5}, offset=5, limit=1)
         history.extend({"role": "user", "content": "constraint"} for _ in range(6))
