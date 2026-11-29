@@ -79,6 +79,29 @@ class GrepTests(unittest.TestCase):
         self.assertEqual((result["read_id"], result["sha256"]), (explicit["read_id"], explicit["sha256"]))
         self.approve.assert_not_called()
 
+    def test_wide_context_preserves_complete_lines_paging_and_output_limits(self):
+        path = self.root / "source.py"
+        lines = [f"line {number}" for number in range(1, 121)]
+        lines[39] = "anchor first"
+        lines[104] = "anchor last"
+        path.write_bytes("\r\n".join(lines).encode())
+        args = {"pattern": "^anchor", "path": path.name, "context": 20}
+        first, last = self.tools.grep(**args)["matches"]
+        self.assertEqual((first["line"], first["before"], first["after"]), (40, lines[19:39], lines[40:60]))
+        self.assertEqual((last["line"], last["before"], last["after"]), (105, lines[84:104], lines[105:]))
+        window, = self.tools.grep(**args, output_mode="windows")["files"]
+        self.assertEqual(window["ranges"], [[20, 60]])
+        self.assertEqual(window["content"], self.tools.read_file(path.name, ranges=[[20, 60]])["content"])
+        page = self.tools.grep(**args, output_mode="read", cursor=window["next_cursor"])
+        self.assertEqual(page["ranges"], [[85, 120]])
+        self.assertEqual(page["read_id"], window["read_id"])
+        self.assertFalse(page["truncated"])
+        with closing(Tools(replace(self.config, max_output=500), self.approve)) as tools:
+            capped, = tools.grep(**args, output_mode="windows")["files"]
+            self.assertEqual(capped, {"path": path.name, "line": 40, "window_omitted": True})
+            self.assertNotIn("read_id", tools.execute("grep", {**args, "output_mode": "read"}))
+        self.approve.assert_not_called()
+
     def test_read_mode_reports_match_and_window_limits_without_partial_lines(self):
         path = self.root / "source.py"
         path.write_bytes(b"alpha\nunused\n" * 9)
@@ -359,7 +382,7 @@ class GrepTests(unittest.TestCase):
     def test_invalid_flags_patterns_and_limits_fail_before_file_reads(self):
         invalid = [{"literal": value} for value in (None, 0, 1, "false", [], {})]
         invalid += [{"pattern": value} for value in ("", None, "x" * 1001, "(?=alpha)", r"(a)\1")]
-        invalid += [{"context": 20}, {"output_mode": "count", "context": 1}]
+        invalid += [{"context": 51}, {"output_mode": "count", "context": 1}]
         with patch.object(self.tools, "_read") as read:
             for arguments in invalid:
                 with self.subTest(arguments=arguments):

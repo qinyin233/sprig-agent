@@ -10,6 +10,7 @@ REGEX_MEMORY = 1024 * 1024
 REGEX_SECONDS = 1.0
 MAX_READ_RANGES = 8
 MAX_RANGE_LINES = 10000
+MAX_SEARCH_CONTEXT = 50
 MAX_SEARCH_WINDOW_FILES = 8
 MAX_WINDOW_MATCHES = 8
 
@@ -151,7 +152,7 @@ class FileGlob:
 
 
 def matching_lines(text, query, ignore_case, context, check_cancelled, matcher=None, *, start_line=1):
-    """Preserve physical CR/LF lines with at most 10 previous/pending rows."""
+    """Preserve physical CR/LF lines with bounded look-behind and pending matches."""
     needle = query.casefold() if ignore_case else query
     if not context:
         # Ordinary searches do not allocate or maintain context queues.

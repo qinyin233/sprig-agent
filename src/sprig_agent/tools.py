@@ -40,7 +40,7 @@ from .edit_match import failure_details
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import apply as apply_line_patch
-from .search import (FileGlob, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
+from .search import (FileGlob, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
                      RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
@@ -82,7 +82,7 @@ TOOL_SCHEMAS = [
     schema("grep", "RE2 ASCII \\w/\\d/\\b; no lookaround/backrefs; simple folding; literal=true; physical CR/LF; timed_out",
            {"pattern": STRING, "path": STRING, "glob": STRING,
             "ignore_case": {"type": "boolean"}, "literal": {"type": "boolean"},
-            "context": {"type": "integer", "minimum": 0, "maximum": 10},
+            "context": {"type": "integer", "minimum": 0, "maximum": MAX_SEARCH_CONTEXT},
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
             "matches_per_file": {"type": "integer", "minimum": 1, "maximum": MAX_WINDOW_MATCHES},
             "cursor": STRING,
@@ -1212,9 +1212,9 @@ class Tools:
             raise ToolError("ignore_case must be a boolean")
         if not isinstance(regex, bool):
             raise ToolError("regex must be a boolean")
-        if isinstance(context, bool) or not isinstance(context, int) or not 0 <= context <= 10:
-            raise ToolError("context must be an integer between 0 and 10; use bounded search to find lines, "
-                            "then read_file offset/limit or symbol for more surrounding code")
+        if isinstance(context, bool) or not isinstance(context, int) or not 0 <= context <= MAX_SEARCH_CONTEXT:
+            raise ToolError(f"context must be an integer between 0 and {MAX_SEARCH_CONTEXT}. "
+                            "Use read_file offset/limit or symbol for more surrounding code.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ToolError("limit must be an integer between 1 and 1000")
         if not isinstance(output_mode, str) or output_mode not in ("content", "files", "count", "read", "windows"):

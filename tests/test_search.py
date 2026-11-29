@@ -51,7 +51,7 @@ class SearchTests(unittest.TestCase):
 
     def test_context_at_start_and_eof_preserves_all_available_lines(self):
         self.write("one", "needle first\n\nneedle last")
-        result = self.search(path="one", context=10)
+        result = self.search(path="one", context=50)
         self.assertEqual(result["matches"][0]["before"], [])
         self.assertEqual(result["matches"][0]["after"], ["", "needle last"])
         self.assertEqual(result["matches"][1]["before"], ["needle first", ""])
@@ -213,7 +213,7 @@ class SearchTests(unittest.TestCase):
             self.search(glob="*.py")
 
     def test_invalid_options_fail_before_file_reads_and_schema_advertises_limits(self):
-        cases = [{"context": value} for value in (True, -1, 11, 1.5, "1", None)]
+        cases = [{"context": value} for value in (True, -1, 51, 1.5, "1", None)]
         cases += [{"limit": value} for value in (True, 0, 1001, 1.5, "1", None)]
         cases += [{"ignore_case": value} for value in (1, "yes", None)]
         cases += [{"glob": value} for value in (None, "", "../*.py", "/src/*", "a//b", "a/./b", "a\\b", "!*.py", "x\0", "x" * 257, "é" * 129)]
@@ -223,5 +223,5 @@ class SearchTests(unittest.TestCase):
             read.assert_not_called()
         function = next(schema["function"] for schema in TOOL_SCHEMAS if schema["function"]["name"] == "grep")
         properties = function["parameters"]["properties"]
-        self.assertEqual(properties["context"]["maximum"], 10)
+        self.assertEqual(properties["context"]["maximum"], 50)
         self.assertEqual(properties["limit"]["maximum"], 1000)

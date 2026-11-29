@@ -180,12 +180,12 @@ class NavigationFeedbackTests(unittest.TestCase):
     def test_search_recovery_does_not_clamp_or_expand_context(self):
         approve = Mock(side_effect=AssertionError("invalid search requested approval"))
         with closing(Tools(Config(self.root, "fixture"), approve)) as tools:
-            result = tools.execute("search", {"query": "anything", "context": 20})
-        self.assertIn("between 0 and 10", result["error"])
+            result = tools.execute("search", {"query": "anything", "context": 51})
+        self.assertIn("between 0 and 50", result["error"])
         self.assertIn("read_file offset/limit or symbol", result["error"])
         self.assertNotIn("matches", result)
         schema = next(item["function"] for item in TOOL_SCHEMAS if item["function"]["name"] == "grep")
-        self.assertEqual(schema["parameters"]["properties"]["context"]["maximum"], 10)
+        self.assertEqual(schema["parameters"]["properties"]["context"]["maximum"], 50)
         approve.assert_not_called()
 
     def test_actual_http_can_recover_wrong_qualification_and_grep_mode(self):

@@ -6,7 +6,7 @@
 {"pattern":"^def (?:load|save)_item\\(","path":"src","glob":"*.py","context":1}
 ```
 
-`output_mode` 可选 `content`、`files`、`count`、`read` 和 `windows`。文件与计数模式要求 `context=0`。普通检索返回覆盖、跳过、截断和超时信息。要修改普通检索命中的文件，先通过 `read_file` 取得当前版本，再提交差异供审批。
+`output_mode` 可选 `content`、`files`、`count`、`read` 和 `windows`。在返回源码的模式中，`context` 接受 0 至 50，表示每个命中前后各取多少行。文件与计数模式要求 `context=0`。普通检索返回覆盖、跳过、截断和超时信息。要修改普通检索命中的文件，先通过 `read_file` 取得当前版本，再提交差异供审批。
 
 ## 一次查看多个文件的命中窗口
 
@@ -28,7 +28,7 @@
 {"pattern":"NoSuchCommand|NoSuchOption","path":"src/example.py","output_mode":"read","context":4,"limit":10}
 ```
 
-此模式要求启用 `read_file`，只接受一个明确的工作区文件路径。它使用同一份完整校验的 UTF-8 快照匹配并读取，合并相邻和重叠窗口，保留原行号和换行字节。每次最多返回八段、合计 10000 行，`context` 仍为 0 至 10。`limit` 限制用于生成窗口的命中行数。命中计数 `matched_lines` 只统计这些行，窗口内还可能包含其他命中。
+此模式要求启用 `read_file`，只接受一个明确的工作区文件路径。它使用同一份完整校验的 UTF-8 快照匹配并读取，合并相邻和重叠窗口，保留原行号和换行字节。每次最多返回八段、合计 10000 行。`limit` 限制用于生成窗口的命中行数。命中计数 `matched_lines` 只统计这些行，窗口内还可能包含其他命中。
 
 命中超过条数、窗口数量或输出字节预算时，返回能放入预算的完整窗口前缀，并以 `truncated=true` 标记还有匹配未处理。成功结果的 `range_complete=true` 表示本页的窗口完整。单个匹配窗口仍放不下时，减少 `context` 后重新搜索，很长的单行可走字节分页。
 
