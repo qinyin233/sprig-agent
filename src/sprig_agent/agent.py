@@ -3,6 +3,7 @@
 import copy
 from dataclasses import replace
 from contextlib import contextmanager, nullcontext
+from itertools import islice
 import json
 import os
 from pathlib import PurePosixPath
@@ -942,16 +943,8 @@ class Agent:
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
         if not self.config.read_only and self.config.tool_enabled("patch_files"):
-            known = dict(self.tools.read_versions.snapshot())
-            if len(known) >= 2:
-                paths = set()
-                for _, digest, identity in recent_visible_reads(messages, self._check_cancelled):
-                    version = known.get(identity)
-                    if version is not None and version[1] == digest:
-                        paths.add(path_key(version[0]))
-                        if len(paths) == 2:
-                            optional.append(PATCH_FILES_SCHEMA)
-                            break
+            if len(list(islice(self._visible_edit_reads(messages), 2))) == 2:
+                optional.append(PATCH_FILES_SCHEMA)
         schemas = self.schemas
         for schema in optional:
             candidate = [*schemas, copy.deepcopy(schema)]
@@ -963,6 +956,39 @@ class Agent:
             report["after_bytes"] = size
             schemas = candidate
         return schemas
+
+    def _visible_edit_reads(self, messages):
+        known = dict(self.tools.read_versions.snapshot())
+        if not known:
+            return
+        seen = set()
+        for source, digest, identity in recent_visible_reads(messages, self._check_cancelled):
+            version = known.get(identity)
+            key = path_key(PurePosixPath(source).parts)
+            if key not in seen and version is not None and version[1] == digest and path_key(version[0]) == key:
+                seen.add(key)
+                yield {"path": source, "read_id": identity}
+
+    def _show_edit_reads(self, messages, report, schemas):
+        if (self.work_progress.inspection_rounds < 3 or not isinstance(self.tools, Tools) or self.config.read_only
+                or not any(schema["function"]["name"] == "edit_lines" for schema in schemas)):
+            return
+        rows = list(islice((row for row in self._visible_edit_reads(messages) if len(row["path"].encode("utf-8")) <= 256), 3))
+        if not rows:
+            return
+        original = messages[0]
+        messages[0] = {**original, "content": original["content"] + (
+            "\nSource already visible in this request (path and read_id data): "
+            + json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+            + ". For an implementation task, reuse these read IDs for edits supported by the observed lines. "
+              "Reread unseen lines or changed files. Edits still require version checks and approval.")}
+        size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
+        if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
+                and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
+            messages[0] = original
+            return
+        report["before_bytes"] += size - report["after_bytes"]
+        report["after_bytes"] = size
 
     def _apply_patch_files(self, arguments):
         if not any(schema["function"]["name"] == "patch_files" for schema in self._offered_schemas):
@@ -1052,6 +1078,7 @@ class Agent:
                                     "Use /context to inspect the current request.", code="request_budget")
         self._resume_read_context(messages, report, refresh=resume_reads)
         schemas = self._request_schemas(messages, report)
+        self._show_edit_reads(messages, report, schemas)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

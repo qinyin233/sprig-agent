@@ -18,6 +18,7 @@ from tests.test_named_reads import call
 from tests.test_tui import ScriptedProvider, response
 
 MARKER = "Application observations of model-requested tools this invocation:"
+READ_HINT = "Source already visible in this request (path and read_id data): "
 
 
 class WorkProgressTests(unittest.TestCase):
@@ -147,8 +148,14 @@ class WorkProgressTests(unittest.TestCase):
             (self.root / "target.txt").write_text("before\n", encoding="utf-8")
             captured, approvals, hints = [], [], []
             def edit(payload):
-                hints.append(MARKER in json.dumps(payload))
-                return wire(protocol, call("edit", "edit_file", {"path": "target.txt", "old": "before", "new": "after"}))
+                if protocol == "messages":
+                    prompt = payload["system"][0]["text"]
+                else:
+                    prompt = payload["input" if protocol == "responses" else "messages"][0]["content"]
+                row, = json.JSONDecoder().raw_decode(prompt.split(READ_HINT, 1)[1])[0]
+                hints.append((MARKER in prompt, row["path"]))
+                return wire(protocol, call("edit", "edit_lines", {**row,
+                    "edits": [{"start_line": 1, "end_line": 1, "new": "after\n"}]}))
             replies = [wire(protocol, item) for item in self.inspections()]
             replies += [edit, wire(protocol, response())]
             with self.subTest(protocol=protocol), backend(protocol, replies, captured, stream=protocol != "chat_completions") as url:
@@ -158,12 +165,44 @@ class WorkProgressTests(unittest.TestCase):
                 agent = Agent(config, Provider(config), tools, lambda _: None)
                 history, complete = agent.run("Implement the requested text change and verify it")
                 self.assertTrue(complete)
-                self.assertEqual(hints, [True])
+                self.assertEqual(hints, [(True, "target.txt")])
                 self.assertEqual(len(approvals), 2)
                 self.assertEqual(len(captured), 5)
                 self.assertEqual(agent.work_progress.file_changes, 1)
                 self.assertEqual(agent.work_progress.approved_commands, 0)  # Independent fixed check is not a model command.
                 self.assertNotIn(MARKER, json.dumps(history))
+                self.assertNotIn(READ_HINT, json.dumps(history))
+
+    def test_read_hint_respects_projection_version_and_request_budget(self):
+        tools = self.tools()
+        agent = Agent(self.config, ScriptedProvider([]), tools, lambda _: None)
+        source = tools.execute("read_file", {"path": "target.txt", "limit": 1})
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "Inspect"},
+                   self.inspections()[0], {"role": "tool", "tool_call_id": "0", "content": json.dumps(source)}]
+        for index in range(1, 4):
+            agent.work_progress.observe(index, "read_file", source)
+
+        def projection(rows, *, schemas=agent.schemas, budget=None):
+            messages, report = prepare_context(agent.config, rows, schemas)
+            if budget is not None:
+                report["budget_bytes"] = budget
+            agent._show_edit_reads(messages, report, schemas)
+            return messages[0]["content"], report["after_bytes"]
+
+        prompt, size = projection(history)
+        self.assertIn(source["read_id"], prompt)
+        self.assertNotIn("before", prompt)
+        base = request_size(agent.config, history, agent.schemas)
+        self.assertGreater(size, base)
+        self.assertEqual(projection(history, budget=base + 8), ("system", base))
+        self.assertNotIn(READ_HINT, projection([*history, {"role": "user", "content": "New task"}])[0])
+        schemas = [schema for schema in agent.schemas if schema["function"]["name"] != "edit_lines"]
+        self.assertNotIn(READ_HINT, projection(history, schemas=schemas)[0])
+        elided = copy.deepcopy(history)
+        elided[-1]["content"] = json.dumps({**source, "context_elided": True})
+        self.assertNotIn(READ_HINT, projection(elided)[0])
+        tools.read_versions.clear()
+        self.assertNotIn(READ_HINT, projection(history)[0])
 
     def test_advice_never_grants_an_edit_permission(self):
         approvals = []
@@ -184,6 +223,7 @@ class WorkProgressTests(unittest.TestCase):
         agent = Agent(config, provider, tools, lambda _: None)
         agent.run("Review the source")
         self.assertIn('"read_only": true', provider.calls[3][0]["content"])
+        self.assertNotIn(READ_HINT, provider.calls[3][0]["content"])
         self.assertEqual(approvals, [])
         self.assertEqual(agent.work_progress.file_changes, 0)
         self.assertEqual((self.root / "target.txt").read_text("utf-8"), "before\n")
