@@ -100,7 +100,8 @@ class UsageLedgerTests(unittest.TestCase):
         ledger = UsageLedger()
         for _ in range(MAX_RECORDS + 3):
             settle(ledger)
-        settle(ledger, usage=None)
+        settle(ledger, usage=None, outcome='error', error_code='timeout', phase='response_headers',
+               http_status=None, response_bytes=0, finish_reason=None)
         state = ledger.snapshot()
         self.assertEqual(len(state['recent']), MAX_RECORDS)
         restored = UsageLedger(state)
@@ -108,6 +109,8 @@ class UsageLedgerTests(unittest.TestCase):
         report = restored.report()
         self.assertEqual(report['attempts'], MAX_RECORDS + 4)
         self.assertEqual(report['recent_dropped'], 4)
+        self.assertEqual(report['failures'], {'timeout': 1})
+        self.assertEqual(report['recent'][-1]['record']['phase'], 'response_headers')
         self.assertIsNone(report['usage']['total_tokens']['complete_sum'])
         self.assertEqual(report['usage']['total_tokens']['unknown_requests'], 1)
         state['counts']['attempts'] = 0
@@ -164,6 +167,8 @@ class UsageLedgerTests(unittest.TestCase):
                  altered(['recent'], original['recent'] * (MAX_RECORDS+1)),
                  altered(['recent', 0, 'record', 'usage'], {'total_tokens': 12, 'prompt': 'secret'}),
                  altered(['recent', 0, 'record', 'error_code'], ['secret']),
+                 altered(['recent', 0, 'record', 'phase'], 'response_body'),
+                 altered(['recent', 0, 'record', 'phase'], 'secret'),
                  {**original, 'headers': {'Authorization': 'secret'}}]
         for state in cases:
             with self.subTest(state_keys=list(state)), self.assertRaises((ValueError, TypeError)):

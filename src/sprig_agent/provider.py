@@ -14,8 +14,8 @@ import urllib.request
 
 from .config import redact
 from .json_budget import JsonBudgetExceeded
-from .metrics import FAILURE_CODES, MeasuredResponse, Measurements, RequestMeasurement
-from .transport import HTTPHandler, HTTPSHandler, IOBudget, RequestDeadline
+from .metrics import FAILURE_CODES, TRANSPORT_FAILURE_CODES, MeasuredResponse, Measurements, RequestMeasurement
+from .transport import HTTPHandler, HTTPSHandler, IOBudget, RequestDeadline, TRANSPORT_PHASES
 
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_ERROR_BODY = 8192
@@ -27,13 +27,15 @@ RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 class ProviderError(Exception):
     def __init__(self, message, *, status=None, retry_after=None, code="invalid_response", retryable=False,
-                 request_bytes=0):
+                 request_bytes=0, phase=None):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
         self.code = code if isinstance(code, str) and code in FAILURE_CODES else "invalid_response"
         self.retryable = retryable
         self.request_bytes = request_bytes
+        self.phase = (phase if self.code in TRANSPORT_FAILURE_CODES
+                      and isinstance(phase, str) and phase in TRANSPORT_PHASES else None)
 
 
 def context_limit_failure(status=None):
@@ -290,6 +292,7 @@ class Provider:
                 raise
             except ProviderError as error:
                 measurement.error_code = error.code
+                measurement.phase = error.phase
                 error.request_bytes = measurement.request_bytes
                 if error.code == "output_limit":
                     measurement.observe_finish("length")
@@ -305,7 +308,7 @@ class Provider:
                     message = str(error).replace('; no automatic retry', '; no further automatic retry')
                     raise ProviderError(message + f'; additional HTTP attempts: {additional}', status=error.status,
                                         retry_after=error.retry_after, code=error.code,
-                                        request_bytes=error.request_bytes) from None
+                                        request_bytes=error.request_bytes, phase=error.phase) from None
                 raise
             finally:
                 sent += int(measurement.started is not None)
@@ -322,7 +325,8 @@ class Provider:
                 check_cancelled()
             now = time.monotonic()
             if now >= deadline:
-                raise ProviderError('request deadline exceeded during retry wait; no request resent', code='request_deadline')
+                raise ProviderError('request deadline exceeded during retry wait; no request resent',
+                                    code='request_deadline', phase='retry_wait')
             if now >= end:
                 return
             time.sleep(min(0.1, end - now, deadline - now))
@@ -352,6 +356,7 @@ class Provider:
             measurement.begin(len(body))
             budget.check()  # A durable start checkpoint may have consumed the remaining deadline.
             with self.opener.open(request, timeout=config.request_timeout or config.timeout) as response:
+                budget.phase = "response_body"
                 status = getattr(response, "status", None)
                 if type(status) is int and 100 <= status <= 599:
                     measurement.status = status
@@ -405,17 +410,23 @@ class Provider:
         except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as exc:
             reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             if isinstance(reason, ssl.SSLCertVerificationError):
-                hint = "TLS certificate verification failed; check the trusted endpoint and local certificates"
+                failure = "TLS certificate verification failed"
+                hint = "Check the trusted endpoint and local certificates"
                 code = "tls_error"
             elif isinstance(reason, RequestDeadline):
-                hint = "request deadline exceeded; check provider latency or explicitly raise --request-deadline"
+                failure = "request deadline exceeded"
+                hint = "Check provider latency or explicitly raise --request-deadline"
                 code = "request_deadline"
             elif isinstance(reason, TimeoutError):
-                hint = "socket timed out; check connectivity or --request-timeout (falls back to --timeout)"
+                failure = "socket timed out"
+                hint = "Check connectivity or --request-timeout (falls back to --timeout)"
                 code = "timeout"
             else:
-                hint = "connection or HTTP response failed; check endpoint, network, or proxy"
+                failure = "connection or HTTP response failed"
+                hint = "Check endpoint, network, or proxy"
                 code = "connection_error"
-            raise ProviderError(redact(f"provider {hint}; no automatic retry", config.secrets), code=code) from None
+            where = f" while {TRANSPORT_PHASES[budget.phase]}" if budget.phase else ""
+            message = f"provider {failure}{where}. {hint}; no automatic retry"
+            raise ProviderError(redact(message, config.secrets), code=code, phase=budget.phase) from None
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise ProviderError("invalid provider protocol response") from None

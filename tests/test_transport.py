@@ -26,7 +26,7 @@ from sprig_agent.provider import NoRedirect, Provider, ProviderError
 from sprig_agent.settings import Settings, public_config
 from sprig_agent.tools import Tools
 from sprig_agent.transport import HTTPSHandler, HTTPHandler, IOBudget, RequestDeadline
-from sprig_agent.tui import TaskInput
+from sprig_agent.tui import ApprovalScreen, TaskInput
 from tests import test_tui as fixture
 from tests.test_summary import history
 from tests.test_native_protocols import native, stream_events, sse
@@ -173,10 +173,14 @@ class TransportTests(unittest.TestCase):
                         provider.complete([], [])
                     elapsed = time.monotonic() - started
                     self.assertEqual(caught.exception.code, "request_deadline")
+                    self.assertEqual(caught.exception.phase, f"response_{phase}")
+                    self.assertIn("response headers" if phase == "headers" else "response body", str(caught.exception))
                     self.assertGreaterEqual(elapsed, 0.5)
                     self.assertLess(elapsed, 2)
                     self.assertEqual(len(captured), 1)
-                    self.assertEqual(provider.measurements.report()["failures"], {"request_deadline": 1})
+                    report = provider.measurements.report()
+                    self.assertEqual(report["failures"], {"request_deadline": 1})
+                    self.assertEqual(report["recent"][-1]["phase"], f"response_{phase}")
 
     def test_chunked_sse_uses_same_lifecycle_and_deadline(self):
         for protocol in ("chat_completions", "messages", "responses"):
@@ -206,6 +210,7 @@ class TransportTests(unittest.TestCase):
                     with self.assertRaises(ProviderError) as caught:
                         provider.complete([], [])
                     self.assertEqual(caught.exception.code, "timeout")
+                    self.assertEqual(caught.exception.phase, "response_headers")
                     self.assertIn("--request-timeout", str(caught.exception))
                     self.assertEqual(len(captured), 1)
 
@@ -272,6 +277,7 @@ class TransportTests(unittest.TestCase):
                         with self.assertRaises(ProviderError) as caught:
                             agent.run("do the task")
                     self.assertEqual(caught.exception.code, "request_deadline")
+                    self.assertEqual(caught.exception.phase, "response_body")
                     self.assertEqual(approvals, [])
                     self.assertFalse((self.root / "unsafe.txt").exists())
                     self.assertEqual(len(captured), 1)
@@ -296,8 +302,10 @@ class TransportTests(unittest.TestCase):
                 budget.connect(("example.test", 443))
             sock.assert_not_called()
         with patch("sprig_agent.transport.socket.getaddrinfo", side_effect=lambda *args: time.sleep(0.06) or []), patch("sprig_agent.transport.socket.socket") as sock:
+            budget = IOBudget(2, 0.03)
             with self.assertRaises(RequestDeadline):
-                IOBudget(2, 0.03).connect(("example.test", 443))
+                budget.connect(("example.test", 443))
+            self.assertEqual(budget.phase, "dns")
             sock.assert_not_called()
 
     def test_metadata_deadline_and_explicit_later_request_do_not_retry(self):
@@ -351,6 +359,7 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(ProviderError) as caught:
                 self.provider(url).complete([], [])
             self.assertEqual(caught.exception.code, "tls_error")
+            self.assertEqual(caught.exception.phase, "tls_handshake")
             self.assertEqual(captured, [])
 
     def test_tls_handshake_silence_is_cancellable_and_has_total_deadline(self):
@@ -397,6 +406,7 @@ class TransportTests(unittest.TestCase):
                         self.assertIsInstance(result[0], KeyboardInterrupt)
                     else:
                         self.assertEqual(result[0].code, "request_deadline")
+                        self.assertEqual(result[0].phase, "tls_handshake")
                 finally:
                     cancelled.set()
                     stopped.set()
@@ -413,6 +423,7 @@ class TransportTests(unittest.TestCase):
             with patch("urllib.request.proxy_bypass", return_value=False), self.assertRaises(ProviderError) as caught:
                 provider.complete([], [])
             self.assertEqual(caught.exception.code, "request_deadline")
+            self.assertEqual(caught.exception.phase, "proxy_connect")
             self.assertEqual(captured, [("example.test:443", b"")])
 
     def test_https_through_connect_proxy_preserves_verified_tls_and_body_lifetime(self):
@@ -449,6 +460,54 @@ class TuiTransportTests(unittest.IsolatedAsyncioTestCase):
     app = fixture.TuiTests.app
     until = fixture.TuiTests.until
     send_text = fixture.TuiTests.send_text
+    click = fixture.TuiTests.click
+
+    async def test_timeout_phase_survives_saved_session_and_continue_without_replaying_edit(self):
+        protocol = "chat_completions"
+        first = envelope(protocol, text=None, calls=[("approved-edit", "edit_file", {
+            "path": "source.txt", "old": "", "new": "approved\n"})], streamed=True)
+        partial = envelope(protocol, text=None, calls=[("unfinished-edit", "edit_file", {
+            "path": "unexpected.txt", "old": "", "new": "unexpected\n"})], streamed=True)
+        partial = partial.removesuffix(b"data: [DONE]\n\n")
+        calls = []
+
+        def script(handler, stopped):
+            calls.append(handler.path)
+            if len(calls) == 1:
+                reply(handler, first)
+            elif len(calls) == 2:
+                handler.send_response(200)
+                handler.end_headers()
+                handler.wfile.write(partial)
+                handler.wfile.flush()
+                stopped.wait(5)
+            else:
+                reply(handler, envelope(protocol, text="continued", streamed=True))
+
+        with peer(script) as (url, captured, _, _, _):
+            self.config = replace(self.config, base_url=url, proxy="direct", request_timeout=0.65,
+                                  request_deadline=4, retry_attempts=2)
+            app = self.app(Provider(self.config), task="Apply the requested edit", save_session="timeout")
+            async with app.run_test(size=(110, 36)) as pilot:
+                await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen))
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: not app.busy and app.task_status == 1)
+                self.assertEqual(len(captured), 2)
+                self.assertIn("reading the response body", app.task_message)
+                self.assertEqual((self.config.workdir / "source.txt").read_bytes(), b"approved\n")
+                self.assertFalse((self.config.workdir / "unexpected.txt").exists())
+                history = app.store.load("timeout")
+                self.assertEqual([m["tool_call_id"] for m in history if m["role"] == "tool"], ["approved-edit"])
+                self.assertNotIn("unfinished-edit", json.dumps(history))
+                record = app.store.loaded_usage["recent"][-1]["record"]
+                self.assertEqual((record["error_code"], record["phase"]), ("timeout", "response_body"))
+                await self.click(pilot, "#continue")
+                await self.until(pilot, lambda: not app.busy and app.task_status == 0)
+                self.assertEqual(len(captured), 3)
+                followup = json.loads(captured[-1][1])
+                self.assertEqual([m["tool_call_id"] for m in followup["messages"] if m["role"] == "tool"], ["approved-edit"])
+                self.assertFalse((self.config.workdir / "unexpected.txt").exists())
+                self.assertIn("continued", app.transcript)
 
     async def test_silent_provider_cancel_preserves_draft_and_enter_can_send_next_request(self):
         calls = []

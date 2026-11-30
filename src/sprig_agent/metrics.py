@@ -7,7 +7,8 @@ import time
 MAX_RECORDS = 128
 MAX_TOKENS = 10**9
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
-FAILURE_CODES = {"http_error", "connection_error", "tls_error", "timeout", "request_deadline", "redirect", "request_budget",
+TRANSPORT_FAILURE_CODES = {"connection_error", "tls_error", "timeout", "request_deadline"}
+FAILURE_CODES = TRANSPORT_FAILURE_CODES | {"http_error", "redirect", "request_budget",
                  "response_limit", "output_limit", "provider_context_limit", "content_filter", "incomplete_stream",
                  "invalid_request", "invalid_response", "unsupported_finish_reason"}
 FINISH_REASONS = {"stop", "tool_calls", "length", "content_filter", "function_call"}
@@ -40,6 +41,7 @@ class RequestMeasurement:
         self.status = None
         self.outcome = "error"
         self.error_code = self.finish_reason = None
+        self.phase = None
 
     def begin(self, request_bytes):
         if self.on_begin is not None:
@@ -67,12 +69,15 @@ class RequestMeasurement:
     def finish(self):
         elapsed = None if self.started is None else max(0, time.perf_counter() - self.started) * 1000
         first = None if self.first_text is None or self.started is None else max(0, self.first_text - self.started) * 1000
-        return {"attempted": self.started is not None, "streamed": self.streamed, "outcome": self.outcome,
+        record = {"attempted": self.started is not None, "streamed": self.streamed, "outcome": self.outcome,
                 "http_status": self.status, "request_bytes": self.request_bytes, "response_bytes": self.response_bytes,
                 "elapsed_ms": round(elapsed, 3) if elapsed is not None else None,
                 "first_text_ms": round(first, 3) if first is not None else None,
                 "usage": None if self.usage_invalid else self.usage,
                 "finish_reason": self.finish_reason, "error_code": self.error_code}
+        if self.phase is not None:
+            record["phase"] = self.phase
+        return record
 
 
 class MeasuredResponse:

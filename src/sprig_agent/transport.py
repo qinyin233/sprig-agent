@@ -10,6 +10,16 @@ import time
 import urllib.request
 
 POLL_SECONDS = 0.1
+TRANSPORT_PHASES = {
+    "dns": "resolving the peer address",
+    "tcp_connect": "connecting to the peer",
+    "proxy_connect": "establishing the proxy tunnel",
+    "tls_handshake": "negotiating TLS",
+    "request_send": "sending the request",
+    "response_headers": "waiting for response headers",
+    "response_body": "reading the response body",
+    "retry_wait": "waiting to retry",
+}
 
 
 class RequestDeadline(TimeoutError):
@@ -25,6 +35,7 @@ class IOBudget:
         self.idle, self.check_cancelled = idle, check_cancelled or (lambda: None)
         self.last_activity = time.monotonic()
         self.deadline = self.last_activity + total
+        self.phase = None
 
     def check(self):
         self.check_cancelled()
@@ -53,11 +64,13 @@ class IOBudget:
                     return
 
     def connect(self, address, timeout=None, source_address=None):
+        self.phase = "dns"
         self.check()
         # The platform resolver is synchronous. Check again immediately after
         # it returns, so cancellation/expiry cannot cause a late TCP/POST send.
         addresses = self.resolve(address)
         self.check()
+        self.phase = "tcp_connect"
         pending = {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, errno.EINTR}
         pending.update(getattr(errno, name) for name in ("WSAEWOULDBLOCK", "WSAEINPROGRESS", "WSAEALREADY")
                        if hasattr(errno, name))
@@ -141,8 +154,9 @@ class _Reader(io.RawIOBase):
 
 
 class _Socket:
-    def __init__(self, sock, budget):
+    def __init__(self, sock, budget, *, send_phase="request_send"):
         self.sock, self.budget = sock, budget
+        self.send_phase = send_phase
 
     def __getattr__(self, name):
         return getattr(self.sock, name)
@@ -160,6 +174,7 @@ class _Socket:
     def sendall(self, data):
         # A failed write has ambiguous delivery; do not retry its bytes. A
         # blocked send is bounded by the remaining idle and total limits.
+        self.budget.phase = self.send_phase
         self.sock.settimeout(self.budget.timeout())
         try:
             self.sock.sendall(data)
@@ -177,11 +192,16 @@ class _Connection:
 
     def _tunnel(self):
         original = self.sock
-        self.sock = _Socket(original, self.budget)
+        self.budget.phase = "proxy_connect"
+        self.sock = _Socket(original, self.budget, send_phase="proxy_connect")
         try:
             return super()._tunnel()
         finally:
             self.sock = original  # TLS must wrap the actual connected socket.
+
+    def getresponse(self):
+        self.budget.phase = "response_headers"
+        return super().getresponse()
 
 
 class HTTPConnection(_Connection, http.client.HTTPConnection):
@@ -194,6 +214,7 @@ class HTTPConnection(_Connection, http.client.HTTPConnection):
 class HTTPSConnection(_Connection, http.client.HTTPSConnection):
     def connect(self):
         http.client.HTTPConnection.connect(self)
+        self.budget.phase = "tls_handshake"
         self.budget.check()
         hostname = self._tunnel_host or self.host
         self.sock = self._context.wrap_socket(self.sock, server_hostname=hostname, do_handshake_on_connect=False)

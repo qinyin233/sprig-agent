@@ -7,7 +7,9 @@ import re
 import threading
 import uuid
 
-from .metrics import FAILURE_CODES, FINISH_REASONS, MAX_RECORDS, MAX_TOKENS, TOKEN_FIELDS, Measurements
+from .metrics import (FAILURE_CODES, FINISH_REASONS, MAX_RECORDS, MAX_TOKENS, TOKEN_FIELDS,
+                      TRANSPORT_FAILURE_CODES, Measurements)
+from .transport import TRANSPORT_PHASES
 
 LIMIT = 2**53 - 1
 COUNT_KEYS = {'attempts', 'not_attempted', 'outcomes', 'failures', 'request_bytes', 'response_bytes',
@@ -72,7 +74,8 @@ def counts(value):
 
 
 def record(value):
-    shape(value, RECORD_KEYS)
+    has_phase = isinstance(value, dict) and 'phase' in value
+    shape(value, RECORD_KEYS | {'phase'} if has_phase else RECORD_KEYS)
     for key in ('attempted', 'streamed'):
         if type(value[key]) is not bool:
             raise ValueError('invalid usage flag')
@@ -96,6 +99,12 @@ def record(value):
         raise ValueError('invalid usage finish reason')
     if value['error_code'] is not None and (not isinstance(value['error_code'], str) or value['error_code'] not in FAILURE_CODES):
         raise ValueError('invalid usage failure code')
+    if has_phase:
+        phase = value['phase']
+        attempted = phase != 'retry_wait'
+        if (not isinstance(phase, str) or phase not in TRANSPORT_PHASES or value['outcome'] != 'error'
+                or value['error_code'] not in TRANSPORT_FAILURE_CODES or value['attempted'] != attempted):
+            raise ValueError('invalid usage transport phase')
     if value['attempted'] != (value['elapsed_ms'] is not None):
         raise ValueError('inconsistent usage attempt')
     if not value['attempted'] and (value['http_status'] is not None or value['request_bytes'] or value['response_bytes']

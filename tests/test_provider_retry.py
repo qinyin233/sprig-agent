@@ -171,6 +171,8 @@ class ProviderRetryTests(HTTPFixture, unittest.TestCase):
             with patch('sprig_agent.provider.random.uniform', return_value=1), self.assertRaises(ProviderError) as caught:
                 provider.complete([], [])
             self.assertEqual(caught.exception.code, 'request_deadline')
+            self.assertEqual(caught.exception.phase, 'response_headers')
+            self.assertEqual(provider.measurements.report()['recent'][-1]['phase'], 'response_headers')
             self.assertEqual(len(captured), 2)
             self.assertGreaterEqual(time.monotonic() - started, 1.2)
             self.assertLess(time.monotonic() - started, 2.5)
