@@ -289,6 +289,43 @@ class ReadVersionTests(unittest.TestCase):
         self.assertNotIn("Revalidated source", messages[0]["content"])
         self.assertLessEqual(request_size(config, messages, schemas), config.max_context_bytes)
 
+    def test_continue_keeps_the_newest_source_when_only_one_revalidated_id_fits(self):
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"}]
+        for identity, name in (("earlier", "earlier.txt"), ("recent", "recent.txt")):
+            (self.root / name).write_bytes(b"old\n")
+            arguments = {"path": name, "limit": 1}
+            result = self.tools.execute("read_file", arguments)
+            history.extend([model_call(identity, "read_file", arguments),
+                            {"role": "tool", "tool_call_id": identity, "content": json.dumps(result)}])
+        config = replace(self.config, max_context_bytes=32768)
+        provider = Mock()
+        provider.complete.return_value = {"role": "assistant", "content": "Done"}
+        with closing(Tools(config, self.approve)) as tools:
+            Agent(config, provider, tools, lambda _: None).run(messages=copy.deepcopy(history))
+        projected, schemas = provider.complete.call_args.args
+        prefix, _, notice = projected[0]["content"].rpartition("\n")
+        rows = json.loads(notice)
+        self.assertEqual([row["path"] for row in rows], ["recent.txt", "earlier.txt"])
+        projected[0]["content"] = prefix + "\n" + json.dumps(rows[:1], ensure_ascii=False, separators=(",", ":"))
+        history[1]["content"] += "x" * (config.max_context_bytes - request_size(config, projected, schemas))
+
+        with closing(Tools(config, self.approve)) as tools:
+            def respond(payload, schemas):
+                prompt = payload[0]["content"]
+                self.assertIn("Revalidated source", prompt)
+                offered = json.loads(prompt.rsplit("\n", 1)[-1])
+                self.assertEqual([item["path"] for item in offered], ["recent.txt"])
+                active = tools.read_versions.snapshot()
+                self.assertEqual([(identity, parts) for identity, (parts, _) in active],
+                                 [(offered[0]["read_id"], ("recent.txt",))])
+                self.assertEqual(request_size(config, payload, schemas), config.max_context_bytes)
+                return {"role": "assistant", "content": "Done"}
+
+            provider.complete.side_effect = respond
+            _, complete = Agent(config, provider, tools, lambda _: None).run(messages=history)
+            self.assertTrue(complete)
+        self.approve.assert_not_called()
+
     def test_bounded_read_versions_and_unknown_or_other_path_ids(self):
         versions = ReadVersions()
         digest = hashlib.sha256(b"observed").hexdigest()

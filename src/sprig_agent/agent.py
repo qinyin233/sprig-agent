@@ -1040,19 +1040,29 @@ class Agent:
         if not rows:
             return
         system = messages[0]
-        messages[0] = {**system, "content": system["content"] + (
+        prefix = system["content"] + (
             "\nRevalidated source from this continuation. Use the new read_id for previously observed lines; "
-            "read any other lines before editing. Writes require fresh approval.\n"
-            + json.dumps(list(rows.values()), ensure_ascii=False, separators=(",", ":")))}
-        size = request_size(self.config, messages, self.schemas, check_cancelled=self._check_cancelled)
-        if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
-                and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
-            messages[0] = system
-            if refresh:
-                self._clear_resumed_reads()
+            "read any other lines before editing. Writes require fresh approval.\n")
+        candidates = list(rows.values())
+        # The bounded set is already ordered from the newest source observation.
+        for count in range(len(candidates), 0, -1):
+            notice = json.dumps(candidates[:count], ensure_ascii=False, separators=(",", ":"))
+            messages[0] = {**system, "content": prefix + notice}
+            size = request_size(self.config, messages, self.schemas, check_cancelled=self._check_cancelled)
+            if (size <= report["budget_bytes"] and (not self.compact_context or report["compaction_triggered"]
+                    or size < self.config.max_context_bytes * self.config.context_trigger_ratio)):
+                report["before_bytes"] += size - report["after_bytes"]
+                report["after_bytes"] = size
+                break
         else:
-            report["before_bytes"] += size - report["after_bytes"]
-            report["after_bytes"] = size
+            count = 0
+            messages[0] = system
+        if refresh and count < len(self._resumed_reads):
+            offered = {row["read_id"] for row in candidates[:count]}
+            for source, (identity, _) in list(self._resumed_reads.items()):
+                if identity not in offered:
+                    self.tools.read_versions.forget(identity)
+                    del self._resumed_reads[source]
 
     def _clear_resumed_reads(self):
         for identity, _ in self._resumed_reads.values():
