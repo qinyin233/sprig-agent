@@ -322,7 +322,12 @@ class ReadVersionTests(unittest.TestCase):
                 return {"role": "assistant", "content": "Done"}
 
             provider.complete.side_effect = respond
-            _, complete = Agent(config, provider, tools, lambda _: None).run(messages=history)
+            agent = Agent(config, provider, tools, lambda _: None)
+            with (patch("sprig_agent.agent.request_size", wraps=request_size) as measure,
+                  patch.object(agent, "_request_schemas", wraps=agent._request_schemas) as select_schemas):
+                _, complete = agent.run(messages=history)
+            self.assertLessEqual(sum(len(call.args[1]) > 1 for call in measure.call_args_list), 1)
+            self.assertEqual(select_schemas.call_args.args[1]["after_bytes"], config.max_context_bytes)
             self.assertTrue(complete)
         self.approve.assert_not_called()
 

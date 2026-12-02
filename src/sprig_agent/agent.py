@@ -1044,19 +1044,25 @@ class Agent:
             "\nRevalidated source from this continuation. Use the new read_id for previously observed lines; "
             "read any other lines before editing. Writes require fresh approval.\n")
         candidates = list(rows.values())
+        # Each protocol encodes this nonempty system message separately from
+        # the rest of the history. Reuse the wire projection for its exact
+        # byte delta, including redaction across the prompt/notice boundary.
+        system_bytes = request_size(self.config, [system], self.schemas, check_cancelled=self._check_cancelled)
+        unchanged_bytes = report["after_bytes"] - system_bytes
         # The bounded set is already ordered from the newest source observation.
         for count in range(len(candidates), 0, -1):
             notice = json.dumps(candidates[:count], ensure_ascii=False, separators=(",", ":"))
-            messages[0] = {**system, "content": prefix + notice}
-            size = request_size(self.config, messages, self.schemas, check_cancelled=self._check_cancelled)
+            candidate_system = {**system, "content": prefix + notice}
+            size = unchanged_bytes + request_size(
+                self.config, [candidate_system], self.schemas, check_cancelled=self._check_cancelled)
             if (size <= report["budget_bytes"] and (not self.compact_context or report["compaction_triggered"]
                     or size < self.config.max_context_bytes * self.config.context_trigger_ratio)):
+                messages[0] = candidate_system
                 report["before_bytes"] += size - report["after_bytes"]
                 report["after_bytes"] = size
                 break
         else:
             count = 0
-            messages[0] = system
         if refresh and count < len(self._resumed_reads):
             offered = {row["read_id"] for row in candidates[:count]}
             for source, (identity, _) in list(self._resumed_reads.items()):
