@@ -52,6 +52,7 @@ MAX_EDITS = 32
 MAX_SEARCH_WINDOW_BYTES = 4096
 MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
+FILE_PAGE_BUDGET_ERROR = "request budget cannot fit the file result; request fewer lines or use byte pages"
 _MISSING = object()
 SKIP_DIRS = {"node_modules", ".venv", "__pycache__"}
 
@@ -164,7 +165,7 @@ class Tools:
         self._edit_batch = None
         self._action_observer = None
         self._patch_superseded = None
-        self._log_wire_budget = None
+        self._page_wire_budget = (None, None)
         self.emit_output = emit_output
         self.instructions = ProjectInstructions(self._read_instruction, self._check_cancelled,
                                                 config.project_instructions, config.instruction_files)
@@ -310,12 +311,16 @@ class Tools:
             self._patch_superseded = previous
 
     @contextmanager
-    def limit_log_page(self, wire_budget):
-        previous, self._log_wire_budget = self._log_wire_budget, wire_budget
+    def limit_page(self, name, wire_budget):
+        previous, self._page_wire_budget = self._page_wire_budget, (name, wire_budget)
         try:
             yield
         finally:
-            self._log_wire_budget = previous
+            self._page_wire_budget = previous
+
+    def _wire_budget_for(self, name):
+        scoped_name, budget = self._page_wire_budget
+        return budget if scoped_name == name else None
 
     def request_approval(self, description):
         observer = self._action_observer
@@ -837,9 +842,51 @@ class Tools:
         return self._read_result(parts, result)
 
     def _read_result(self, parts, result):
+        def fit(value):
+            if self._file_result_fits(value):
+                return value
+            if "end_line" not in value or value["line_truncated"]:
+                raise ToolError(FILE_PAGE_BUDGET_ERROR)
+            lines = list(io.StringIO(value["content"], newline=""))
+
+            def page(count):
+                end = value["offset"] + count - 1
+                return {**value, "content": "".join(lines[:count]), "end_line": end, "truncated": True,
+                        "next_offset": end + 1, **{flag: False for flag in ("range_complete", "symbol_complete")
+                                                   if flag in value}}
+
+            return self._fit_file_prefix(len(lines) - 1, page)
+
         if "sha256" in result and not result.get("line_truncated"):
-            result["read_id"] = self.read_versions.remember(parts, result["sha256"])
-        return result
+            def validate(identity):
+                nonlocal result
+                result = fit({**result, "read_id": identity})
+
+            self.read_versions.remember(parts, result["sha256"], validate=validate)
+            return result
+        return fit(result)
+
+    def _file_result_fits(self, result):
+        budget = self._wire_budget_for("read_file")
+        if budget is None:
+            return True
+        self._check_cancelled()
+        content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
+        return encoded_size(redact(content, self.config.secrets)) <= budget
+
+    def _fit_file_prefix(self, maximum, render):
+        low, high = 1, maximum
+        best = None
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = render(middle)
+            if self._file_result_fits(candidate):
+                best, low = candidate, middle + 1
+            else:
+                high = middle - 1
+        if best is None:
+            raise ToolError(FILE_PAGE_BUDGET_ERROR)
+        return best
 
     def _read_validated(self, path, *, scan_limit=MAX_READ):
         # Validate the whole bounded file before exposing a page: selecting a
@@ -984,11 +1031,18 @@ class Tools:
         import codecs
         end = min(len(raw), offset + self.config.max_output)
         content = codecs.getincrementaldecoder("utf-8")().decode(raw[offset:end], final=end == len(raw))
-        end = offset + len(content.encode("utf-8"))
+
+        def page(count):
+            prefix = content[:count]
+            end_byte = offset + len(prefix.encode("utf-8"))
+            more = end_byte < len(raw)
+            return {"path": path, "content": prefix, "byte_offset": offset, "end_byte_offset": end_byte,
+                    "total_bytes": len(raw), "truncated": more, "sha256": digest,
+                    "next_cursor": f"b{version}:{end_byte}" if more else None}
+
         self._check_cancelled()
-        return {"path": path, "content": content, "byte_offset": offset, "end_byte_offset": end,
-                "total_bytes": len(raw), "truncated": end < len(raw), "sha256": digest,
-                "next_cursor": f"b{version}:{end}" if end < len(raw) else None}
+        result = page(len(content))
+        return result if self._file_result_fits(result) else self._fit_file_prefix(len(content) - 1, page)
 
     def _read_page(self, path, offset, limit, *, line_numbers=False):
         raw, text = self._read_validated(path)
@@ -1037,6 +1091,8 @@ class Tools:
         def check_output(value):
             if max(encoded_size(value), encoded_size(redact(value, secrets))) > output_cap:
                 raise _RangeOutputLimit(output_error)
+            if not self._file_result_fits(value):
+                raise ToolError(FILE_PAGE_BUDGET_ERROR)
 
         if not ranges or any(secret in text for secret in secrets):
             result.pop("next_cursor", None)
@@ -1847,7 +1903,7 @@ class Tools:
 
     def read_log(self, log_id, offset=0, *, query=None):
         self._require_tool("read_log")
-        return self.logs.read(log_id, offset, query=query, wire_budget=self._log_wire_budget)
+        return self.logs.read(log_id, offset, query=query, wire_budget=self._wire_budget_for("read_log"))
 
     def log_control(self, action="list", **arguments):
         self.root.ensure_open()

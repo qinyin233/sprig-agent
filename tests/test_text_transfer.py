@@ -17,7 +17,9 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_body, request_payload
 from sprig_agent.provider import Provider, ProviderError
-from sprig_agent.tools import MAX_READ, Tools
+from sprig_agent.tools import FILE_PAGE_BUDGET_ERROR, MAX_READ, Tools
+from tests.test_glob_protocols import answer, values
+from tests.test_native_protocols import backend
 from tests.test_planning import replies
 
 
@@ -33,6 +35,74 @@ class TextTransferTests(unittest.TestCase):
 
     def read(self, **arguments):
         return self.tools.execute("read_file", {"path": "长行.txt", **arguments})
+
+    def test_source_pages_fit_next_request_and_allow_a_version_checked_edit(self):
+        first = "value = 1\r\n"
+        lines = [first, *['# 中文 "路径\\文件"\r\n'] * 1500]
+        raw = ("\ufeff" + '中文🙂 "路径\\文件"' * 1500).encode("utf-8")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, stream=streamed):
+                    captured, approvals = [], []
+                    root = self.root / (protocol + str(streamed))
+                    root.mkdir()
+                    (root / "code.py").write_bytes("".join(lines).encode("utf-8"))
+                    (root / "data.txt").write_bytes(raw)
+
+                    def edit(data):
+                        source = next(row for row in values(data) if row.get("path") == "code.py" and "content" in row)
+                        self.assertFalse(source["range_complete"])
+                        self.assertFalse(source["line_truncated"])
+                        end = source["end_line"]
+                        self.assertGreater(end, 1)
+                        self.assertEqual(source["next_offset"], end + 1)
+                        self.assertEqual(source["content"], "".join(f"{i}: {line}" for i, line in enumerate(lines[:end], 1)))
+                        part = next(row for row in values(data) if row.get("path") == "data.txt" and "content" in row)
+                        self.assertEqual(part["byte_offset"], 0)
+                        self.assertEqual(part["content"].encode("utf-8"), raw[:part["end_byte_offset"]])
+                        self.assertNotIn("read_id", part)
+                        self.assertTrue(part["next_cursor"])
+                        return answer(protocol, streamed, calls=[("edit", "edit_lines", {
+                            "path": "code.py", "read_id": source["read_id"],
+                            "edits": [{"start_line": 1, "end_line": 1, "new": "value = 2\r\n"}],
+                        })])
+
+                    read = answer(protocol, streamed, calls=[
+                        ("lines", "read_file", {"path": "code.py", "offset": 1, "limit": 1000}),
+                        ("bytes", "read_file", {"path": "data.txt", "cursor": "start"}),
+                    ])
+                    with backend(protocol, [read, edit], captured, stream=streamed) as url:
+                        config = Config(root, "fixture", base_url=url, wire_api=protocol, stream=streamed,
+                                        proxy="direct", max_steps=2, max_output=8192, max_context_bytes=20000,
+                                        checks=((sys.executable, "-c", "from pathlib import Path; "
+                                                 "assert Path('code.py').read_bytes().startswith(b'value = 2\\r\\n')"),))
+                        with closing(Tools(config, lambda message: approvals.append(message) or True)) as tools:
+                            _, done = Agent(config, Provider(config), tools, lambda _: None).run("Edit value. " + "A" * 8200)
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
+                    self.assertEqual(len(approvals), 2)
+                    self.assertEqual((root / "code.py").read_bytes(), ("value = 2\r\n" + "".join(lines[1:])).encode("utf-8"))
+
+    def test_named_read_can_shorten_but_exact_ranges_reject_without_issuing_an_id(self):
+        source = "def inspect():\r\n" + '    # 中文 "路径\\文件"\r\n' * 100 + "    return 1\r\n"
+        (self.root / "code.py").write_bytes(source.encode("utf-8"))
+        with closing(Tools(replace(self.config, max_output=8192), self.approve)) as tools:
+            with tools.limit_page("read_file", 700):
+                exact = tools.execute("read_file", {"path": "code.py", "ranges": [[1, 20], [50, 80]]})
+                self.assertEqual(exact, {"error": FILE_PAGE_BUDGET_ERROR})
+                self.assertEqual(tools.read_versions.snapshot(), ())
+                named = tools.execute("read_file", {"path": "code.py", "symbol": "inspect"})
+            self.assertFalse(named["symbol_complete"])
+            self.assertEqual(named["symbol_end_line"], 102)
+            end = named["end_line"]
+            self.assertGreater(end, 1)
+            self.assertEqual(named["next_offset"], end + 1)
+            expected = "".join(f"{number}: {line}" for number, line in enumerate(source.splitlines(keepends=True)[:end], 1))
+            self.assertEqual(named["content"], expected)
+            self.assertEqual(tools.read_versions.resolve(named["read_id"], ("code.py",)), named["sha256"])
+            whole = tools.execute("read_file", {"path": "code.py", "symbol": "inspect"})
+            self.assertTrue(whole["symbol_complete"])
 
     def test_long_single_line_pages_reconstruct_exact_bytes_and_preserve_newlines(self):
         source = "\ufeff" + "中文🙂e\u0301" * 140 + "\r\nend\rnext\n"

@@ -712,10 +712,9 @@ class SummaryTuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(restored.agent.summary)
 
     async def test_tui_can_recover_from_a_large_tool_result_without_reusing_summary_approval(self):
-        (self.root / "large.txt").write_text("detail " * 535, encoding="utf-8")
         self.config = replace(self.config, max_context_bytes=16000, max_steps=4, recover_context_budget=True)
         provider = fixture.ScriptedProvider([
-            fixture.call("read", "read_file", {"path": "large.txt"}),
+            fixture.call("run", "run", {"argv": [sys.executable, "-c", "print('detail ' * 535)"]}),
             fixture.response(json.dumps(fields())),
             fixture.call("write", "edit_file", {"path": "new.txt", "old": "", "new": "create\n"}),
             fixture.response(),
@@ -726,11 +725,14 @@ class SummaryTuiTests(unittest.IsolatedAsyncioTestCase):
             app.messages = source[:5] + source[-6:]
             editor = app.query_one("#task", TaskInput)
             editor.focus()
-            editor.load_text("Inspect the file and propose an edit.")
+            editor.load_text("Inspect the command output and propose an edit.")
             await pilot.press("enter")
             await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen))
             self.assertEqual(len(provider.calls), 1)
-            self.assertEqual(app.agent.runtime_snapshot()["phase"], "summary")
+            await self.click(pilot, "#approve")
+            await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen)
+                             and app.agent.runtime_snapshot()["phase"] == "summary")
+            self.assertEqual(len(provider.calls), 1)
             await self.click(pilot, "#approve")
             await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen) and len(provider.calls) == 3)
             self.assertFalse((self.root / "new.txt").exists())

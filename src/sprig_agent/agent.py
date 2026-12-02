@@ -34,7 +34,8 @@ from .mcp import MCP_SCHEMA, McpManager
 from .web_fetch import WEB_SCHEMA
 from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
-from .tools import GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA, TOOL_SCHEMAS, ToolError, Tools
+from .tools import (FILE_PAGE_BUDGET_ERROR, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
+                    TOOL_SCHEMAS, ToolError, Tools)
 from .edit_batch import path_key
 from .attachments import snapshots as file_snapshots, snapshot_message
 from .message_origin import ORIGIN, application_message
@@ -822,8 +823,7 @@ class Agent:
                 return {"changed": False, "error": str(error)}
         instructions = getattr(self.tools, "instructions", None)
         action = instructions.model_action() if isinstance(instructions, ProjectInstructions) else nullcontext()
-        page = (self.tools.limit_log_page(page_wire_budget)
-                if name == "read_log" and page_wire_budget is not None else nullcontext())
+        page = self.tools.limit_page(name, page_wire_budget) if page_wire_budget is not None else nullcontext()
         with action, page:
             result = self.tools.execute(name, arguments)
         if name == "read_file" and isinstance(result, ImageReadResult) and result.get("approved") is True:
@@ -1611,8 +1611,10 @@ class Agent:
             page_errors = {}
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
-            if step < self.config.max_steps and isinstance(self.tools, Tools) and self.config.tool_enabled("read_log"):
-                page_errors["read_log"] = LOG_PAGE_BUDGET_ERROR
+            if step < self.config.max_steps and isinstance(self.tools, Tools):
+                for name, error in (("read_log", LOG_PAGE_BUDGET_ERROR), ("read_file", FILE_PAGE_BUDGET_ERROR)):
+                    if self.config.tool_enabled(name):
+                        page_errors[name] = error
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)
             with batch as blocked:
                 for index, call in enumerate(calls):
@@ -1629,7 +1631,7 @@ class Agent:
                             result = blocked[index]
                         elif error is not None:
                             result = error
-                        elif name in page_errors:
+                        elif name in page_errors and not (name == "read_file" and arguments.get("image") is True):
                             budget = self._page_wire_budget(messages, calls[index:], min(step + 1, self.config.max_steps),
                                                             page_errors)
                             result = self._execute_model_tool(name, arguments, page_wire_budget=budget)
