@@ -1008,7 +1008,7 @@ class Agent:
         with self.tools.instructions.model_action(), self.tools.guard_patch(superseded):
             return self.tools.execute("patch_files", arguments), pending
 
-    def _page_wire_budget(self, messages, pending_calls, step, errors):
+    def _page_wire_budget(self, messages, pending_calls, step, errors, *, byte_page=False):
         # Complete the protocol batch for sizing only. Existing results count
         # in full unless ordinary request projection can elide them.
         placeholders = {name: json.dumps({"error": error}, ensure_ascii=False) for name, error in errors.items()}
@@ -1017,11 +1017,15 @@ class Agent:
                                 "content": placeholders.get(call["function"]["name"], "{}")}
                                for call in pending_calls)]
         request = self._request_messages(history, step, reference_context=self._prepared_reference_context)
+        pending_byte_call = pending_calls[0]["id"] if byte_page else None
         projected, report = prepare_context(self.config, request, self.schemas, self.compact_context,
-                                            check_cancelled=self._check_cancelled)
+                                            check_cancelled=self._check_cancelled, pending_byte_call=pending_byte_call)
         self._request_schemas(projected, report)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
+        if byte_page and step < self.config.max_steps:
+            # Leave room for another cursor request and its result envelope.
+            available -= min(1024, max(0, available - 1024 * page_count))
         content = placeholders[pending_calls[0]["function"]["name"]]
         return encoded_size(redact(content, self.config.secrets)) + available // page_count
 
@@ -1633,7 +1637,7 @@ class Agent:
                             result = error
                         elif name in page_errors and not (name == "read_file" and arguments.get("image") is True):
                             budget = self._page_wire_budget(messages, calls[index:], min(step + 1, self.config.max_steps),
-                                                            page_errors)
+                                                            page_errors, byte_page=name == "read_file" and "cursor" in arguments)
                             result = self._execute_model_tool(name, arguments, page_wire_budget=budget)
                         elif name == "patch_files":
                             result, patch_guidance = self._apply_patch_files(arguments)

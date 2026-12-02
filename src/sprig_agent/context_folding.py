@@ -32,6 +32,58 @@ def _object(value, maximum):
     return result if isinstance(result, dict) else None
 
 
+def fold_byte_pages(messages, continued_ids, wire_size, check_cancelled=None, *, secrets=()):
+    """Combine adjacent, textless read-only calls already advanced past."""
+    def page_at(index):
+        if index + 1 >= len(messages):
+            return None
+        assistant, result = messages[index:index + 2]
+        calls = assistant.get("tool_calls", [])
+        if (assistant.get("role") != "assistant" or assistant.get("content") not in (None, "")
+                or set(assistant) - {"role", "content", "tool_calls", "native_state"} or len(calls) != 1
+                or result.get("role") != "tool" or result.get("tool_call_id") != calls[0].get("id")
+                or result["tool_call_id"] not in continued_ids):
+            return None
+        if "native_state" in assistant:
+            items = assistant["native_state"].get("output", [])
+            if len(items) != 1 or items[0].get("type") not in {"tool_use", "function_call"}:
+                return None
+        return _object(result.get("content"), MAX_RESULT_CHARS)
+
+    output, folded = [], []
+    index = 0
+    while index < len(messages):
+        if check_cancelled:
+            check_cancelled()
+        first = page_at(index)
+        if first is None:
+            output.append(messages[index])
+            index += 1
+            continue
+        end, last = index + 2, first
+        while (following := page_at(end)) is not None and (
+                following["path"], following["sha256"], following["byte_offset"]) == (
+                first["path"], first["sha256"], last["end_byte_offset"]):
+            if check_cancelled:
+                check_cancelled()
+            end, last = end + 2, following
+        count = (end - index) // 2
+        receipt = redact({"context_folded": True, "path": first["path"], "byte_pages": count,
+                          "byte_offset": first["byte_offset"], "end_byte_offset": last["end_byte_offset"],
+                          "note": "Earlier byte pages omitted after explicit continuation. Full pages retained in conversation history."}, secrets)
+        row = {"role": "assistant", "content": json.dumps(receipt, **JSON_OPTIONS)}
+        before = sum(wire_size(message) for message in messages[index:end]) + end - index - 1
+        after = wire_size(row)
+        if before - after >= 128:
+            output.append(row)
+            folded.append({"first_message": index, "last_message": end - 1, "inspections": count,
+                           "before_bytes": before, "after_bytes": after})
+        else:
+            output.extend(messages[index:end])
+        index = end
+    return output, folded
+
+
 def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, check_cancelled=None, *, secrets=()):
     """Fold whole closed batches only, with exact wire savings and bounded ledgers."""
     elisions = {change["message"]: change for change in changes if not change.get("retained_read")}

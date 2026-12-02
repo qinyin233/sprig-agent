@@ -104,6 +104,99 @@ class TextTransferTests(unittest.TestCase):
             whole = tools.execute("read_file", {"path": "code.py", "symbol": "inspect"})
             self.assertTrue(whole["symbol_complete"])
 
+    def test_explicit_byte_continuations_can_read_a_file_larger_than_free_request_space(self):
+        raw = ("\ufeff" + '中文🙂 "路径\\文件"' * 620 + "\r\n").encode("utf-8")
+        (self.root / "large.txt").write_bytes(raw)
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, stream=streamed):
+                    captured, observed = [], bytearray()
+
+                    def read(cursor, number):
+                        return answer(protocol, streamed, calls=[(f"page-{number}", "read_file", {
+                            "path": "large.txt", "cursor": cursor,
+                        })])
+
+                    def next_page(body):
+                        pages = [row for row in values(body) if "byte_offset" in row and "content" in row]
+                        page = pages[-1]
+                        self.assertEqual(page["byte_offset"], len(observed))
+                        observed.extend(page["content"].encode("utf-8"))
+                        self.assertEqual(page["end_byte_offset"], len(observed))
+                        self.assertNotIn("read_id", page)
+                        if page["next_cursor"] is None:
+                            return answer(protocol, streamed, text="Done")
+                        return read(page["next_cursor"], len(captured))
+
+                    max_steps = 12
+                    with backend(protocol, [read("start", 0)] + [next_page] * (max_steps - 1),
+                                 captured, stream=streamed) as url:
+                        config = replace(self.config, base_url=url, wire_api=protocol, stream=streamed,
+                                         read_only=True, compact_context=True, max_steps=max_steps,
+                                         max_output=8192, max_context_bytes=20000)
+                        with closing(Tools(config, self.approve)) as tools:
+                            history, done = Agent(config, Provider(config), tools, lambda _: None).run("Inspect. " + "A" * 9900)
+                    self.assertTrue(done)
+                    self.assertGreater(len(captured), 3)
+                    self.assertEqual(observed, raw)
+                    self.assertTrue(all(item["bytes"] <= config.max_context_bytes for item in captured))
+                    self.assertTrue(any(row.get("byte_pages", 0) > 1 for row in values(captured[-1]["body"])))
+                    pages = [json.loads(row["content"]) for row in history if row["role"] == "tool"]
+                    self.assertEqual(b"".join(page["content"].encode("utf-8") for page in pages), raw)
+        self.approve.assert_not_called()
+
+    def test_failed_or_unseen_byte_continuations_keep_the_source_page(self):
+        (self.root / "长行.txt").write_bytes(('中文🙂 "路径\\文件"' * 100).encode("utf-8"))
+        first = self.read(cursor="start")
+        second = self.read(cursor=first["next_cursor"])
+        def assistant(*calls):
+            return {"role": "assistant", "content": None, "tool_calls": [{"id": identity, "type": "function",
+                "function": {"name": "read_file", "arguments": json.dumps({"path": "长行.txt", "cursor": cursor})}}
+                for identity, cursor in calls]}
+        def result(identity, body):
+            return {"role": "tool", "tool_call_id": identity, "content": json.dumps(body, ensure_ascii=False)}
+
+        initial = [{"role": "system", "content": "system"}, {"role": "user", "content": "inspect"}]
+        first_call, second_call = ("first", "start"), ("next", first["next_cursor"])
+        first_result, second_result = result("first", first), result("next", second)
+        history = [*initial, assistant(first_call), first_result, assistant(second_call), second_result]
+        cases = {
+            "stale": ([*history[:-1], result("next", {"error": "file changed"})], True, None),
+            "new input": ([*history[:4], {"role": "user", "content": "compare"}, *history[4:]], True, None),
+            "same batch": ([*initial, assistant(first_call, second_call), first_result, second_result], True, "next"),
+            "compaction disabled": (history, False, None),
+        }
+        config = replace(self.config, context_trigger_ratio=0)
+        for reason, (messages, compact, pending) in cases.items():
+            with self.subTest(reason=reason):
+                projected, _ = prepare_context(config, messages, [], compact, pending_byte_call=pending)
+                self.assertIn(first_result, projected)
+
+    def test_stale_byte_cursor_reports_error_with_the_previous_page_near_budget(self):
+        source = self.root / "large.txt"
+        source.write_bytes(("中文🙂" * 1500).encode("utf-8"))
+        protocol, captured, observed = "chat_completions", [], []
+        def call(identity, cursor):
+            return answer(protocol, False, calls=[(identity, "read_file", {"path": "large.txt", "cursor": cursor})])
+        def change_and_continue(body):
+            observed.append(json.loads(body["messages"][-1]["content"]))
+            source.write_bytes(source.read_bytes() + b"changed")
+            return call("continue", observed[0]["next_cursor"])
+        def finish(body):
+            self.assertEqual(json.loads(body["messages"][-3]["content"]), observed[0])
+            self.assertIn("file changed", json.loads(body["messages"][-1]["content"])["error"])
+            return answer(protocol, False, text="File changed")
+
+        with backend(protocol, [call("start", "start"), change_and_continue, finish], captured) as url:
+            config = replace(self.config, base_url=url, read_only=True, compact_context=True,
+                             max_steps=3, max_output=8192, max_context_bytes=20000)
+            with closing(Tools(config, self.approve)) as tools:
+                _, done = Agent(config, Provider(config), tools, lambda _: None).run("Inspect. " + "A" * 9900)
+        self.assertTrue(done)
+        self.assertEqual(len(captured), 3)
+        self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
+        self.approve.assert_not_called()
+
     def test_long_single_line_pages_reconstruct_exact_bytes_and_preserve_newlines(self):
         source = "\ufeff" + "中文🙂e\u0301" * 140 + "\r\nend\rnext\n"
         raw = source.encode("utf-8")

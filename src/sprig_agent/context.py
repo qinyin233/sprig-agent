@@ -2,7 +2,7 @@
 import json
 from collections import deque
 from .config import redact
-from .context_folding import fold_inspections
+from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import valid_read_id
@@ -10,7 +10,7 @@ from .search import MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, sea
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
-from .message_origin import ORIGIN, application_origin
+from .message_origin import ORIGIN, application_origin, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
 from .check_repro import OBSERVATION_KEY
@@ -327,7 +327,46 @@ def _overlaps(span, windows):
                for window in windows)
 
 
-def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None):
+def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call, check_cancelled):
+    """Find pages the model explicitly advanced past in the current turn."""
+    last_user = next((index for index in range(len(messages) - 1, -1, -1) if user_request(messages[index])), -1)
+    pages, continued = {}, set()
+    for identity, (index, content) in results.items():
+        if check_cancelled:
+            check_cancelled()
+        call_index, call = calls.get(identity, (-1, {}))
+        function = call.get("function", {})
+        if identity in ambiguous or not last_user < call_index < index or function.get("name") != "read_file":
+            continue
+        arguments = _result(function.get("arguments")) or {}
+        path, cursor = arguments.get("path"), arguments.get("cursor")
+        if not isinstance(path, str) or not isinstance(cursor, str):
+            continue
+        previous = pages.get((path, cursor))
+        if previous is not None and previous[0] >= call_index:
+            previous = None  # Calls in a single model response have not seen their siblings' results.
+        if identity == pending_byte_call:
+            if previous is not None:
+                continued.add(previous[0])  # Only used to size the possible successful next page.
+            continue
+        page = _result(content)
+        if (not _successful(page) or page.get("path") != path or "read_id" in page
+                or not isinstance(page.get("content"), str) or not page["content"]):
+            continue
+        start, end, total, digest, next_cursor = (page.get(key) for key in
+            ("byte_offset", "end_byte_offset", "total_bytes", "sha256", "next_cursor"))
+        if (any(type(position) is not int for position in (start, end, total)) or not 0 <= start < end <= total
+                or not isinstance(digest, str) or len(digest) != 64):
+            continue
+        if previous is not None and (start, total, digest) == previous[1:]:
+            continued.add(previous[0])
+        if isinstance(next_cursor, str) and end < total:
+            pages[path, next_cursor] = (index, end, total, digest)
+    return continued
+
+
+def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
+                    pending_byte_call=None):
     """Keep the saved transcript intact; never discard user instructions or refusals."""
     selected = redact(messages, config.secrets)
     before = size = request_size(config, selected, tools, check_cancelled=check_cancelled)
@@ -443,7 +482,10 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             marker = json.dumps({"path": path, "context_elided": True,
                 "note": "Approved edit completed. See saved history for omitted text. Read source if needed."}, ensure_ascii=False)
             replace_string(function, "arguments", marker, index, identity, ["arguments"])
-        for index, message in enumerate(selected[:cutoff]):
+        continued_pages = _continued_byte_pages(selected, calls, results, ambiguous, pending_byte_call, check_cancelled)
+        for index, message in enumerate(selected):
+            if index >= cutoff and index not in continued_pages:
+                continue
             if message.get("role") != "tool":
                 continue
             if message.get("tool_call_id") in ambiguous:
@@ -457,6 +499,13 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 replace_string(message, "content", content, index, message["tool_call_id"], ["output"])
                 continue
             if not _successful(result):
+                continue
+            if index in continued_pages:
+                reduced = {key: value for key, value in result.items() if key != "content"}
+                reduced.update(context_elided=True, note="Earlier byte page omitted after explicit continuation; "
+                               "reread with its original cursor if needed. Full page retained in conversation history.")
+                content = json.dumps(reduced, ensure_ascii=False, separators=(",", ":"))
+                replace_string(message, "content", content, index, message["tool_call_id"], ["content"])
                 continue
             fields = [name for name in ("content", "output", "files", "entries", "matches", "read_guidance", "search_guidance") if name in result]
             note = "Older successful output elided; reread files if needed. Full result remains in saved history."
@@ -629,6 +678,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             body_changes[index].update(fields=fields, after_bytes=new_bytes, retained_read=True)
         if retained_reads:
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
+        continued_ids = {selected[index]["tool_call_id"] for index in continued_pages}
         if size > config.max_context_bytes and not config.preserve_reasoning:
             selected, folded = fold_inspections(selected, changes, cutoff, ambiguous, config.max_context_bytes,
                                                 wire_size, check_cancelled, secrets=config.secrets)
@@ -637,6 +687,16 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
                                 "operation": "fold_inspections", "before_bytes": group["before_bytes"],
                                 "after_bytes": group["after_bytes"]} for group in folded)
+        if continued_ids and not config.preserve_reasoning:
+            candidate, byte_folds = fold_byte_pages(selected, continued_ids, wire_size, check_cancelled,
+                                                    secrets=config.secrets)
+            if byte_folds:
+                reduced_size = request_size(config, candidate, tools, check_cancelled=check_cancelled)
+                if reduced_size < size:
+                    selected, size = candidate, reduced_size
+                    changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
+                                    "operation": "fold_byte_pages", "before_bytes": group["before_bytes"],
+                                    "after_bytes": group["after_bytes"]} for group in byte_folds)
     return selected, {"before_bytes": before, "after_bytes": size, "budget_bytes": config.max_context_bytes,
                       "within_budget": size <= config.max_context_bytes, "changes": changes,
                       "compaction_triggered": triggered, "trigger_ratio": config.context_trigger_ratio,
