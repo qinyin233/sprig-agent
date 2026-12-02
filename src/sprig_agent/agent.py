@@ -3,7 +3,7 @@
 import copy
 from dataclasses import replace
 from contextlib import contextmanager, nullcontext
-from itertools import islice
+from itertools import chain, islice
 import json
 import os
 from pathlib import PurePosixPath
@@ -935,7 +935,7 @@ class Agent:
                 messages[0] = original
         return messages
 
-    def _request_schemas(self, messages, report):
+    def _request_schemas(self, messages, report, *, resumed_paths=()):
         if not isinstance(self.tools, Tools):
             return self.schemas
         optional = []
@@ -943,8 +943,12 @@ class Agent:
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
         if not self.config.read_only and self.config.tool_enabled("patch_files"):
-            if len(list(islice(self._visible_edit_reads(messages), 2))) == 2:
-                optional.append(PATCH_FILES_SCHEMA)
+            paths = chain(resumed_paths, (row["path"] for row in self._visible_edit_reads(messages)))
+            first = next(paths, None)
+            if first is not None:
+                key = path_key(PurePosixPath(first).parts)
+                if any(path_key(PurePosixPath(path).parts) != key for path in paths):
+                    optional.append(PATCH_FILES_SCHEMA)
         schemas = self.schemas
         for schema in optional:
             candidate = [*schemas, copy.deepcopy(schema)]
@@ -1021,7 +1025,7 @@ class Agent:
 
     def _resume_read_context(self, messages, report, *, refresh):
         if not isinstance(self.tools, Tools) or not (refresh or self._resumed_reads):
-            return
+            return ()
         retained = {row["tool_call_id"] for row in report["retained_reads"]}
         observations = recent_visible_reads(messages, self._check_cancelled, retained=retained)
         if refresh:
@@ -1038,7 +1042,7 @@ class Agent:
                 if old_id is not None:
                     row.setdefault("previous_read_id", old_id)
         if not rows:
-            return
+            return ()
         system = messages[0]
         prefix = system["content"] + (
             "\nRevalidated source from this continuation. Use the new read_id for previously observed lines; "
@@ -1069,6 +1073,9 @@ class Agent:
                 if identity not in offered:
                     self.tools.read_versions.forget(identity)
                     del self._resumed_reads[source]
+        if count and redact(messages[0]["content"], self.config.secrets).endswith("\n" + notice):
+            return tuple(row["path"] for row in candidates[:count])
+        return ()
 
     def _clear_resumed_reads(self):
         for identity, _ in self._resumed_reads.values():
@@ -1092,8 +1099,8 @@ class Agent:
             if report["after_bytes"] > report["budget_bytes"]:
                 raise ProviderError("recovered request is no longer smaller than the rejected request. "
                                     "Use /context to inspect the current request.", code="request_budget")
-        self._resume_read_context(messages, report, refresh=resume_reads)
-        schemas = self._request_schemas(messages, report)
+        resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads)
+        schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths)
         self._show_edit_reads(messages, report, schemas)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:

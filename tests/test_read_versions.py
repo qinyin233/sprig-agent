@@ -301,13 +301,14 @@ class ReadVersionTests(unittest.TestCase):
         provider = Mock()
         provider.complete.return_value = {"role": "assistant", "content": "Done"}
         with closing(Tools(config, self.approve)) as tools:
-            Agent(config, provider, tools, lambda _: None).run(messages=copy.deepcopy(history))
-        projected, schemas = provider.complete.call_args.args
+            control = Agent(config, provider, tools, lambda _: None)
+            control.run(messages=copy.deepcopy(history))
+        projected, _ = provider.complete.call_args.args
         prefix, _, notice = projected[0]["content"].rpartition("\n")
         rows = json.loads(notice)
         self.assertEqual([row["path"] for row in rows], ["recent.txt", "earlier.txt"])
         projected[0]["content"] = prefix + "\n" + json.dumps(rows[:1], ensure_ascii=False, separators=(",", ":"))
-        history[1]["content"] += "x" * (config.max_context_bytes - request_size(config, projected, schemas))
+        history[1]["content"] += "x" * (config.max_context_bytes - request_size(config, projected, control.schemas))
 
         with closing(Tools(config, self.approve)) as tools:
             def respond(payload, schemas):
@@ -318,6 +319,7 @@ class ReadVersionTests(unittest.TestCase):
                 active = tools.read_versions.snapshot()
                 self.assertEqual([(identity, parts) for identity, (parts, _) in active],
                                  [(offered[0]["read_id"], ("recent.txt",))])
+                self.assertNotIn("patch_files", {row["function"]["name"] for row in schemas})
                 self.assertEqual(request_size(config, payload, schemas), config.max_context_bytes)
                 return {"role": "assistant", "content": "Done"}
 

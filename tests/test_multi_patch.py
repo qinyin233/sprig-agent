@@ -12,11 +12,13 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_size
 from sprig_agent.provider import Provider
+from sprig_agent.session import SessionStore
 from sprig_agent.tools import PATCH_FILES_SCHEMA, Tools
 from sprig_agent.tui import ApprovalScreen, TaskInput
 from tests import test_tui as ui
 from tests.test_glob_protocols import answer, values
 from tests.test_native_protocols import backend
+from tests.test_named_reads import call
 
 
 FILES = {"registry.py": "REGISTRY", "dispatch.py": "COMMAND", "exports.py": "PUBLIC"}
@@ -123,6 +125,9 @@ class MultiPatchTests(unittest.TestCase):
             report["budget_bytes"] = self.config.max_context_bytes
             self.assertEqual(agent._request_schemas(history, report)[-1], PATCH_FILES_SCHEMA)
             self.assertGreater(report["after_bytes"], base_size)
+            single = [*history[:2], {**history[2], "tool_calls": history[2]["tool_calls"][:1]}, history[3]]
+            self.assertIs(agent._request_schemas(single, report, resumed_paths=("./registry.py",)), agent.schemas)
+            self.assertEqual(agent._request_schemas(single, report, resumed_paths=("dispatch.py",))[-1], PATCH_FILES_SCHEMA)
 
     def test_three_protocols_prepare_one_patch_with_independent_stage_and_final_checks(self):
         for protocol in ("chat_completions", "messages", "responses"):
@@ -130,6 +135,43 @@ class MultiPatchTests(unittest.TestCase):
                 with self.subTest(protocol=protocol, stream=stream):
                     prepare(self.root)
                     self.run_protocol(protocol, stream)
+
+    def test_saved_task_offers_multi_patch_with_revalidated_source_on_first_request(self):
+        protocol, captured, approvals, old_ids = "chat_completions", [], [], {}
+        history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Coordinate the three files"}]
+        with closing(Tools(self.config, self.fail)) as tools:
+            for index, path in enumerate(FILES):
+                identity = f"old-read-{index}"
+                result = tools.read_file(path)
+                old_ids[path] = result["read_id"]
+                history.extend([call(identity, "read_file", {"path": path}),
+                                {"role": "tool", "tool_call_id": identity, "content": json.dumps(result)}])
+
+        def patch(payload):
+            self.assertIn("patch_files", offered(payload))
+            prompt = payload["messages"][0]["content"]
+            rows = json.loads(prompt.rsplit("\n", 1)[-1])
+            identities = {row["path"]: row["read_id"] for row in rows}
+            self.assertEqual({row["path"]: row["previous_read_id"] for row in rows}, old_ids)
+            self.assertTrue(set(identities.values()).isdisjoint(old_ids.values()))
+            return answer(protocol, False, calls=[("resumed-patch", "patch_files", {"files": manifest(identities)})])
+
+        checks = ((sys.executable, "-I", "-B", "-c",
+                   "from pathlib import Path; assert all('new' in Path(p).read_text() for p in " + repr(list(FILES)) + ")"),)
+        with tempfile.TemporaryDirectory() as folder, backend(protocol, [patch], captured) as url:
+            config = replace(self.config, base_url=url, proxy="direct", checks=checks, max_steps=1)
+            with closing(SessionStore(Path(folder) / "sessions", config)) as store:
+                store.ensure_new("task")
+                store.save("task", history)
+                restored = store.load("task")
+            with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                result, complete = Agent(config, Provider(config), tools, lambda _: None).run(messages=restored)
+        self.assertTrue(complete)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(tool_result(result, "resumed-patch")["changed_files"], 3)
+        self.assertEqual([prompt.split()[0] for prompt in approvals], ["WRITE", "WRITE", "WRITE", "RUN"])
+        self.assertEqual([row["sprig_check"] for row in result if "sprig_check" in row], ["acceptance"])
+        self.assertEqual(self.source(), [b'REGISTRY = "new"\n', b'COMMAND = "new"\r\n', b'PUBLIC = "new"\n'])
 
     def run_protocol(self, protocol, stream, *, steer=False):
         captured, approvals, pending, dispatched = [], [], [], []
