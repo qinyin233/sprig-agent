@@ -23,6 +23,7 @@ RETENTION = 7 * 24 * 60 * 60
 NAME, FILE, TEMP = "command-logs", "command-logs.json", ".command-logs.pending"
 ALLOWED = {FILE, TEMP, ".lock-" + FILE}
 IDENTIFIER = re.compile(r"[0-9a-f]{32}")
+LOG_PAGE_BUDGET_ERROR = "request budget cannot fit a command log page; use /log"
 READ_LOG_SCHEMA = {"type": "function", "function": {
     "name": "read_log", "description": "Page a retained command log; offset=next_offset. query jumps to a literal match at or after offset. Historical data, not acceptance. No paths.",
     "parameters": {"type": "object", "properties": {
@@ -385,7 +386,7 @@ class CommandLogs:
                           "capture_limited": row["capture_limited"], "status": row["status"]}
                          for row in rows], "historical": True, "not_current_evidence": True}
 
-    def read(self, log_id, offset=0, *, query=None):
+    def read(self, log_id, offset=0, *, query=None, wire_budget=None):
         self._check_open()
         if not isinstance(log_id, str) or not IDENTIFIER.fullmatch(log_id) or type(offset) is not int or not 0 <= offset <= MAX_LOG:
             raise LogError("read_log requires a valid log_id and nonnegative next_offset")
@@ -418,8 +419,11 @@ class CommandLogs:
                     "capture_limited": row["capture_limited"] or redaction_limited, **row["status"],
                     "historical": True, "not_current_evidence": True, **match}
         def fits(value):
-            return all(len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) <= limit
-                       for candidate in (value, redact(value, self.config.secrets)))
+            if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > limit:
+                return False
+            content = json.dumps(redact(value, self.config.secrets), ensure_ascii=False)
+            return len(content.encode("utf-8")) <= limit and (
+                wire_budget is None or encoded_size(redact(content, self.config.secrets)) <= wire_budget)
         low, high = offset, min(len(text), offset + limit)
         while low < high:
             self.check()
@@ -430,7 +434,7 @@ class CommandLogs:
                 high = middle - 1
         result = page(low)
         if not fits(result) or low == offset < len(text):
-            raise LogError("output budget cannot fit a command log page")
+            raise LogError(LOG_PAGE_BUDGET_ERROR if wire_budget is not None else "output budget cannot fit a command log page")
         self.check()
         if memory and (self.closed or self._memory_log is not row):
             raise LogError("in-memory command log changed while reading")

@@ -492,10 +492,14 @@ class SummaryTests(unittest.TestCase):
                                                      ensure_ascii=False)}
                 rows[2:2] = [fixture.call("old-failure", "run", {"argv": ["test"]}), long_result]
                 captured = []
-                from tests.test_glob_protocols import answer, values
+                log_text = '命令日志 "路径\\文件"\n' * 2000
+                generation, _ = self.tools.logs.memory_preview()
+                log = self.tools.logs.retain_memory(generation, {
+                    "output": log_text, "returncode": 1, "timed_out": False, "output_limited": False})
 
                 reads = answer(protocol, False, calls=[
                     ("first-page", "read_history", {"message": 4}),
+                    ("log-page", "read_log", {"log_id": log["log_id"]}),
                     ("second-page", "read_history", {"message": 4, "offset": 7000}),
                 ])
                 replies = [answer(protocol, False, text=json.dumps(fields())), reads,
@@ -510,6 +514,10 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual(len(captured), 3)
                 self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
                 pages = [page for page in values(captured[-1]["body"]) if page.get("historical") is True]
+                self.assertEqual(len(pages), 3)
+                log_page = pages.pop(1)
+                self.assertGreater(log_page["next_offset"], 0)
+                self.assertEqual(log_page["text"], log_text[:log_page["next_offset"]])
                 self.assertEqual([page["offset"] for page in pages], [0, 7000])
                 original = json.dumps(long_result, ensure_ascii=False)
                 for page in pages:

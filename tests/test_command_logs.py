@@ -506,6 +506,47 @@ class CommandLogTests(unittest.TestCase):
             self.assertEqual("text" in result, code != 0)
             self.assertIn("ORIGINAL", original[3]["content"])
 
+    def test_log_pages_share_the_next_request_budget(self):
+        source = ('输出 "路径\\文件"\n' * 2000) + 'MATCH ' + ('尾部 "路径\\文件"\n' * 2000)
+        for protocol in ("chat_completions", "messages", "responses"):
+            for persistent, streamed in ((True, False), (False, True)):
+                with self.subTest(protocol=protocol, persistent=persistent, stream=streamed):
+                    captured = []
+
+                    def read_request(data):
+                        self.assertTrue(any(row.get("name") == "read_log" for row in values(data)))
+                        return answer(protocol, streamed, calls=[
+                            ("first-page", "read_log", {"log_id": identity}),
+                            ("match-page", "read_log", {"log_id": identity, "query": "MATCH"}),
+                        ])
+
+                    with backend(protocol, [read_request, answer(protocol, streamed, text="Done")],
+                                 captured, stream=streamed) as url:
+                        config = replace(self.config, base_url=url, wire_api=protocol, proxy="direct", max_steps=2,
+                                         command_log_dir=self.parent / protocol if persistent else None,
+                                         max_output=8192, max_context_bytes=18000, stream=streamed)
+                        tools = self.tools(config, lambda _: self.fail("reading retained logs must not ask for approval"))
+                        if persistent:
+                            saved = self.save(tools.logs, source)
+                        else:
+                            generation, _ = tools.logs.memory_preview()
+                            saved = tools.logs.retain_memory(generation, {"output": source, **STATUS})
+                        identity = saved["log_id"]
+                        local = tools.log_control("read", log_id=identity)["text"]
+                        _, done = Agent(config, Provider(config), tools, lambda _: None).run("Inspect log. " + "A" * 7200)
+                        self.assertEqual(tools.log_control("read", log_id=identity)["text"], local)
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
+                    self.assertTrue(any(row.get("name") == "read_log" for row in values(captured[-1]["body"])))
+                    pages = [row for row in values(captured[-1]["body"]) if row.get("historical") and "text" in row]
+                    self.assertEqual([page["offset"] for page in pages], [0, source.index("MATCH")])
+                    self.assertEqual(pages[1]["match_offset"], source.index("MATCH"))
+                    for page in pages:
+                        self.assertGreater(page["next_offset"], page["offset"])
+                        self.assertLess(len(page["text"]), len(local))
+                        self.assertEqual(page["text"], source[page["offset"]:page["next_offset"]])
+
     def test_actual_protocol_loop_recovers_middle_without_more_command_approvals(self):
         script = "import sys;sys.stdout.write('A'*2048+'MIDDLE_FAILURE_MARKER'+'B'*2048)"
         cases = ((protocol, persistent, streamed) for protocol in ("chat_completions", "messages", "responses")

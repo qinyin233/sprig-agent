@@ -164,6 +164,7 @@ class Tools:
         self._edit_batch = None
         self._action_observer = None
         self._patch_superseded = None
+        self._log_wire_budget = None
         self.emit_output = emit_output
         self.instructions = ProjectInstructions(self._read_instruction, self._check_cancelled,
                                                 config.project_instructions, config.instruction_files)
@@ -307,6 +308,14 @@ class Tools:
             yield
         finally:
             self._patch_superseded = previous
+
+    @contextmanager
+    def limit_log_page(self, wire_budget):
+        previous, self._log_wire_budget = self._log_wire_budget, wire_budget
+        try:
+            yield
+        finally:
+            self._log_wire_budget = previous
 
     def request_approval(self, description):
         observer = self._action_observer
@@ -1838,7 +1847,7 @@ class Tools:
 
     def read_log(self, log_id, offset=0, *, query=None):
         self._require_tool("read_log")
-        return self.logs.read(log_id, offset, query=query)
+        return self.logs.read(log_id, offset, query=query, wire_budget=self._log_wire_budget)
 
     def log_control(self, action="list", **arguments):
         self.root.ensure_open()

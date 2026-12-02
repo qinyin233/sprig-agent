@@ -24,7 +24,7 @@ from .session import CHECK_PREFIXES, MAX_HISTORY_MESSAGES, MAX_SESSION, validate
 from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PROMPT as SUMMARY_PROMPT,
                       binding_digest, closed_end, fingerprint, history_page, project as project_summary,
                       summary_fields, summary_source_message, summary_state)
-from .command_logs import READ_LOG_SCHEMA
+from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_SCHEMA, available as exploration_available, explore
 from .work_progress import WorkProgress
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
@@ -805,14 +805,14 @@ class Agent:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise KeyboardInterrupt
 
-    def _execute_model_tool(self, name, arguments, *, history_wire_budget=None):
+    def _execute_model_tool(self, name, arguments, *, page_wire_budget=None):
         if name == "explore":
             return explore(self, arguments)
         if name == "read_history":
             try:
                 if not isinstance(arguments, dict):
                     raise ValueError("history arguments must be an object")
-                return self.read_history(**arguments, model=True, wire_budget=history_wire_budget)
+                return self.read_history(**arguments, model=True, wire_budget=page_wire_budget)
             except (ValueError, TypeError, OSError) as error:
                 return {"error": redact(str(error), self.config.secrets)}
         if name == "file_action":
@@ -821,10 +821,10 @@ class Agent:
             except ValueError as error:
                 return {"changed": False, "error": str(error)}
         instructions = getattr(self.tools, "instructions", None)
-        if isinstance(instructions, ProjectInstructions):
-            with instructions.model_action():
-                result = self.tools.execute(name, arguments)
-        else:
+        action = instructions.model_action() if isinstance(instructions, ProjectInstructions) else nullcontext()
+        page = (self.tools.limit_log_page(page_wire_budget)
+                if name == "read_log" and page_wire_budget is not None else nullcontext())
+        with action, page:
             result = self.tools.execute(name, arguments)
         if name == "read_file" and isinstance(result, ImageReadResult) and result.get("approved") is True:
             try:
@@ -1008,20 +1008,22 @@ class Agent:
         with self.tools.instructions.model_action(), self.tools.guard_patch(superseded):
             return self.tools.execute("patch_files", arguments), pending
 
-    def _history_wire_budget(self, messages, pending_calls, step):
+    def _page_wire_budget(self, messages, pending_calls, step, errors):
         # Complete the protocol batch for sizing only. Existing results count
         # in full unless ordinary request projection can elide them.
-        error = json.dumps({"error": HISTORY_PAGE_BUDGET_ERROR}, ensure_ascii=False)
-        history_count = sum(call["function"]["name"] == "read_history" for call in pending_calls)
+        placeholders = {name: json.dumps({"error": error}, ensure_ascii=False) for name, error in errors.items()}
+        page_count = sum(call["function"]["name"] in placeholders for call in pending_calls)
         history = [*messages, *({"role": "tool", "tool_call_id": call["id"],
-                                "content": error if call["function"]["name"] == "read_history" else "{}"}
+                                "content": placeholders.get(call["function"]["name"], "{}")}
                                for call in pending_calls)]
         request = self._request_messages(history, step, reference_context=self._prepared_reference_context)
-        _, report = prepare_context(self.config, request, self.schemas, self.compact_context,
-                                    check_cancelled=self._check_cancelled)
+        projected, report = prepare_context(self.config, request, self.schemas, self.compact_context,
+                                            check_cancelled=self._check_cancelled)
+        self._request_schemas(projected, report)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
-        return encoded_size(redact(error, self.config.secrets)) + available // history_count
+        content = placeholders[pending_calls[0]["function"]["name"]]
+        return encoded_size(redact(content, self.config.secrets)) + available // page_count
 
     def _resume_read_context(self, messages, report, *, refresh):
         if not isinstance(self.tools, Tools) or not (refresh or self._resumed_reads):
@@ -1606,6 +1608,11 @@ class Agent:
             edited, batch_steered = False, False
             batch_completed = True
             requests = [tool_arguments(call["function"]) for call in calls]
+            page_errors = {}
+            if self.summary is not None and self.config.tool_enabled("read_history"):
+                page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
+            if step < self.config.max_steps and isinstance(self.tools, Tools) and self.config.tool_enabled("read_log"):
+                page_errors["read_log"] = LOG_PAGE_BUDGET_ERROR
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)
             with batch as blocked:
                 for index, call in enumerate(calls):
@@ -1622,9 +1629,10 @@ class Agent:
                             result = blocked[index]
                         elif error is not None:
                             result = error
-                        elif name == "read_history" and self.summary is not None and self.config.tool_enabled(name):
-                            budget = self._history_wire_budget(messages, calls[index:], min(step + 1, self.config.max_steps))
-                            result = self._execute_model_tool(name, arguments, history_wire_budget=budget)
+                        elif name in page_errors:
+                            budget = self._page_wire_budget(messages, calls[index:], min(step + 1, self.config.max_steps),
+                                                            page_errors)
+                            result = self._execute_model_tool(name, arguments, page_wire_budget=budget)
                         elif name == "patch_files":
                             result, patch_guidance = self._apply_patch_files(arguments)
                         else:
