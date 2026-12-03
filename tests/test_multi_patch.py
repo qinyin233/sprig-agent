@@ -253,6 +253,60 @@ class MultiPatchTests(unittest.TestCase):
         self.assertEqual([row["sprig_check"] for row in result if "sprig_check" in row], ["acceptance"])
         self.assertEqual(self.source(), [b'REGISTRY = "new"\n', b'COMMAND = "new"\r\n', b'PUBLIC = "new"\n'])
 
+    def test_saved_patch_receipts_restore_current_versions_and_skip_a_changed_file(self):
+        paths = tuple(FILES)
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as folder:
+                prepare(self.root)
+                captured, approvals = [], []
+
+                def repair(payload):
+                    if "patch_files" not in offered(payload):
+                        return answer(protocol, False, text="No batch repair available")
+                    if protocol == "messages":
+                        prompt = payload["system"][0]["text"]
+                    else:
+                        prompt = payload["input" if protocol == "responses" else "messages"][0]["content"]
+                    rows = json.loads(prompt.rsplit("\n", 1)[-1])
+                    self.assertEqual({row["path"]: row["previous_read_id"] for row in rows},
+                                     {row["path"]: row["read_id"] for row in receipt["files"] if row["path"] in paths[:2]})
+                    self.assertTrue(all(row["read_id"] != row["previous_read_id"] for row in rows))
+                    proposals = [{"path": row["path"], "read_id": row["read_id"],
+                                  "patch": f'@@\n-{FILES[row["path"]]} = "new"\n+{FILES[row["path"]]} = "final"\n'}
+                                 for row in rows]
+                    return answer(protocol, False, calls=[("repair", "patch_files", {"files": proposals})])
+
+                check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                         f"assert all('final' in Path(p).read_text() for p in {paths[:2]!r}); "
+                         f"assert 'old' in Path({paths[2]!r}).read_text()")
+                with backend(protocol, [repair], captured) as url:
+                    config = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, checks=(check,), max_steps=1)
+                    history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Coordinate updates"}]
+                    with closing(Tools(config, lambda _: True)) as initial:
+                        for index, path in enumerate(paths):
+                            identity = f"read-{index}"
+                            result = initial.read_file(path)
+                            history.extend([call(identity, "read_file", {"path": path}),
+                                            {"role": "tool", "tool_call_id": identity, "content": json.dumps(result)}])
+                        args = {"files": self.live_manifest(initial)}
+                        receipt = initial.execute("patch_files", args)
+                        self.assertEqual(receipt["changed_files"], 3)
+                        history.extend([call("first", "patch_files", args),
+                                        {"role": "tool", "tool_call_id": "first", "content": json.dumps(receipt)}])
+                    with closing(SessionStore(Path(folder) / "sessions", config)) as store:
+                        store.ensure_new("task")
+                        store.save("task", history)
+                        restored = store.load("task")
+                    # The third file now matches its older read, but not its latest edit receipt.
+                    (self.root / paths[2]).write_bytes(b'PUBLIC = "old"\n')
+                    with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        result, done = Agent(config, Provider(config), tools, lambda _: None).run(messages=restored)
+                self.assertTrue(done)
+                self.assertEqual(len(captured), 1)
+                self.assertEqual(tool_result(result, "repair")["changed_files"], 2)
+                self.assertEqual([prompt.split()[0] for prompt in approvals], ["WRITE", "WRITE", "RUN"])
+                self.assertEqual(self.source(), [b'REGISTRY = "final"\n', b'COMMAND = "final"\r\n', b'PUBLIC = "old"\n'])
+
     def run_protocol(self, protocol, stream, *, steer=False):
         captured, approvals, pending, dispatched = [], [], [], []
         reads = [("read" + str(index), "read_file", {"path": path}) for index, path in enumerate(FILES)]

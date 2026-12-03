@@ -1035,7 +1035,7 @@ class Agent:
         if not isinstance(self.tools, Tools) or not (refresh or self._resumed_reads):
             return ()
         retained = {row["tool_call_id"] for row in report["retained_reads"]}
-        observations = recent_visible_reads(messages, self._check_cancelled, retained=retained)
+        observations = recent_visible_reads(messages, self._check_cancelled, retained=retained, include_edit_results=True)
         if refresh:
             observations = list(observations)
             self._resumed_reads = self.tools.revalidate_resume_reads(observations)

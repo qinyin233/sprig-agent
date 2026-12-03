@@ -993,7 +993,7 @@ class Tools:
             if key in seen or redact(path, secrets) != path:
                 continue
             seen.add(key)
-            if self._matching_read_version(path, digest, secrets):
+            if digest is not None and self._matching_read_version(path, digest, secrets):
                 verified[path, digest] = parts
             if len(seen) >= MAX_RESUME_READS:
                 break
@@ -1896,9 +1896,11 @@ class Tools:
         if (self.config is config and self._conversation_version == version
                 and config.tool_enabled("read_file") and config.tool_enabled("edit_lines")
                 and not any(secret in after for secret in config.secrets)):
+            def fits(value):
+                return max(encoded_size(value), encoded_size(redact(value, config.secrets))) <= config.max_output
+
             def fit(identity):
-                candidate = {**result, "read_id": identity}
-                if max(encoded_size(candidate), encoded_size(redact(candidate, config.secrets))) > config.max_output:
+                if not fits({**result, "read_id": identity}):
                     raise ToolError("edit result has no space for a read identifier")
 
             try:
@@ -1907,6 +1909,8 @@ class Tools:
                 pass
             else:
                 result["read_id"] = new_id
+                if not by_line and fits({**result, "sha256": written_digest}):
+                    result["sha256"] = written_digest
         return result
 
     def mcp(self, action="status", **arguments):

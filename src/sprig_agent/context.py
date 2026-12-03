@@ -391,24 +391,28 @@ def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size
         if _fixed_check(config, call["tool_calls"][0]["function"], content) is None:
             continue
         result = redact(_result(content), config.secrets)
-        if len(result["output"]) <= CHECK_DIAGNOSTIC_TAIL:
+        output = result["output"]
+        if len(output) <= CHECK_DIAGNOSTIC_TAIL:
             continue
-        floor = _check_output_sample(result, CHECK_DIAGNOSTIC_TAIL)
+        final_line = output.rstrip("\r\n")
+        line_start = max(final_line.rfind("\r"), final_line.rfind("\n")) + 1
+        floor_chars = min(CHECK_DIAGNOSTIC_TAIL, len(output) - line_start)
+        floor = _check_output_sample(result, floor_chars)
         original_bytes, floor_bytes = wire_size(content), wire_size(floor)
         if floor_bytes < original_bytes:
-            candidates.append((index + 1, identity, result, original_bytes, floor, floor_bytes))
+            candidates.append((index + 1, identity, result, original_bytes, floor, floor_bytes, floor_chars))
     available = config.max_context_bytes - size + sum(row[3] - row[5] for row in candidates)
     if not candidates or available < 0:
         return messages, size, []
     # Leave space for the model to submit a focused repair and see its result.
     available -= min(CHECK_REPAIR_RESERVE, available // 2)
     selected, changes = messages[:], []
-    for number, (index, identity, result, original_bytes, floor, floor_bytes) in enumerate(candidates):
+    for number, (index, identity, result, original_bytes, floor, floor_bytes, floor_chars) in enumerate(candidates):
         allowance = floor_bytes + available // (len(candidates) - number)
         if original_bytes <= allowance:
             available -= original_bytes - floor_bytes
             continue
-        low, high = CHECK_DIAGNOSTIC_TAIL + 1, len(result["output"]) - 1
+        low, high = floor_chars + 1, len(result["output"]) - 1
         content, measured = floor, floor_bytes
         while low <= high:
             middle = (low + high) // 2
@@ -437,13 +441,14 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
     retained_bytes = 0
     def wire_size(value):
         return encoded_size(redact(value, config.secrets), check_cancelled=check_cancelled)
-    def replace_string(container, field, value, index, identity, fields):
+    def replace_string(container, field, value, index, identity, fields, *, min_savings=128):
         old_bytes, new_bytes = wire_size(container[field]), wire_size(value)
-        if old_bytes - new_bytes < 128:
-            return
+        if old_bytes - new_bytes < min_savings:
+            return 0
         container[field] = value
         changes.append({"message": index, "tool_call_id": identity, "fields": fields,
                         "before_bytes": old_bytes, "after_bytes": new_bytes})
+        return old_bytes - new_bytes
     triggered = compact and (force or before >= config.max_context_bytes * config.context_trigger_ratio)
     if triggered:
         cutoff = max(0, len(selected) - config.context_keep_recent_messages)
@@ -497,6 +502,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 latest_checks[check] = (index, identity)
         superseded_checks = {index: latest_checks[check][1] for index, check in check_results.items()
                              if index != latest_checks[check][0]}
+        edit_receipts = []
         for identity, (index, call) in calls.items():
             result_index, content = results.get(identity, (len(selected), None))
             function = call.get("function", {})
@@ -544,7 +550,9 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 continue
             marker = json.dumps({"path": path, "context_elided": True,
                 "note": "Approved edit completed. See saved history for omitted text. Read source if needed."}, ensure_ascii=False)
-            replace_string(function, "arguments", marker, index, identity, ["arguments"])
+            saved = replace_string(function, "arguments", marker, index, identity, ["arguments"])
+            if saved and name == "edit_file" and "sha256" in result:
+                edit_receipts.append((result_index, identity))
         continued_pages = _continued_byte_pages(selected, calls, results, ambiguous, pending_byte_call, check_cancelled)
         for index, message in enumerate(selected):
             if index >= cutoff and index not in continued_pages:
@@ -740,6 +748,20 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 already["windows"] = len(entries)
             body_changes[index].update(fields=fields, after_bytes=new_bytes, retained_read=True)
         if retained_reads:
+            size = request_size(config, selected, tools, check_cancelled=check_cancelled)
+        if size > config.max_context_bytes and edit_receipts:
+            # Old receipt digests are optional on the wire. Retain the result
+            # and live handle, and leave the full receipt in saved history.
+            for index, identity in sorted(edit_receipts):
+                if check_cancelled:
+                    check_cancelled()
+                message = selected[index]
+                receipt = _result(message["content"])
+                del receipt["sha256"]
+                content = json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))
+                size -= replace_string(message, "content", content, index, identity, ["sha256"], min_savings=1)
+                if size <= config.max_context_bytes:
+                    break
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
         continued_ids = {selected[index]["tool_call_id"] for index in continued_pages}
         if size > config.max_context_bytes and not config.preserve_reasoning:

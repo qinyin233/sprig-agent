@@ -40,13 +40,23 @@ def _bounded(tools, summary, details, error=None):
     if details and fits({**summary, "files_omitted": len(details)}):
         summary["files_omitted"] = len(details)
         for detail in details:
-            candidate = {**summary, "files": [*summary.get("files", []), detail]}
+            basic = {key: value for key, value in detail.items() if key != "sha256"}
+            candidate = {**summary, "files": [*summary.get("files", []), basic]}
             candidate["files_omitted"] -= 1
             if not candidate["files_omitted"]:
                 del candidate["files_omitted"]
             if not fits(candidate):
                 break
             summary = candidate
+        # Keep immediate read handles even when extra recovery metadata will not fit.
+        for index, detail in enumerate(details[:len(summary.get("files", []))]):
+            if "sha256" not in detail:
+                continue
+            enriched = summary["files"][:]
+            enriched[index] = detail
+            candidate = {**summary, "files": enriched}
+            if fits(candidate):
+                summary = candidate
     return summary
 
 
@@ -88,5 +98,7 @@ def apply(tools, files, *, superseded=None):
             detail = {"file": index, "changed": changed}
             if changed and valid_read_id(result.get("read_id")):
                 detail.update(path=arguments["path"], read_id=result["read_id"])
+                if "sha256" in result:
+                    detail["sha256"] = result["sha256"]
             details.append(detail)
     return _bounded(tools, summary, details)
