@@ -516,6 +516,8 @@ def main(argv=None):
     parser.add_argument("--file", action="append", default=[], metavar="RELATIVE_PATH", help="attach a complete workspace text or image snapshot before the task; repeatable, privacy and context limits apply")
     parser.add_argument("--reference-file", "--ref-file", dest="reference_files", action="append", metavar="PATH",
                         help="explicit live workspace file reference; refresh small complete files, attach path/size only for larger files")
+    parser.add_argument("--reference-budget-fallback", action=argparse.BooleanOptionalAction, default=None,
+                        help="send path/size for live references whose complete contents exceed the request budget")
     configuration = parser.add_mutually_exclusive_group()
     configuration.add_argument("--config", type=Path, help="explicit trusted TOML path (or SPRIG_CONFIG); default: ~/.sprig/config.toml")
     configuration.add_argument("--no-config", action="store_true", help="ignore configuration files, including SPRIG_CONFIG")

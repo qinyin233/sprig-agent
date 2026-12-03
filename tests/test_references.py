@@ -25,6 +25,8 @@ from sprig_agent.session import SessionError, SessionStore, validate_history
 from sprig_agent.settings import load_settings, public_config
 from sprig_agent.tools import Tools
 from tests.test_edit_checks import DONE, response
+from tests.test_glob_protocols import answer
+from tests.test_native_protocols import backend
 from tests.test_planning import replies
 from tests import test_settings as settings_fixtures
 from sprig_agent.tui import SprigApp
@@ -35,6 +37,14 @@ def frames(payload):
     content = next(message["content"] for message in reversed(payload["messages"])
                    if message.get("role") == "user" and message.get("content", "").startswith("Application-prepared context"))
     return json.loads(content.split("\n", 1)[1])
+
+
+def reference_frames(value):
+    if isinstance(value, str) and value.startswith("Application-prepared context for explicitly user-selected file references"):
+        yield from json.loads(value.split("\n", 1)[1])
+    elif isinstance(value, (dict, list)):
+        for part in value.values() if isinstance(value, dict) else value:
+            yield from reference_frames(part)
 
 
 class FileReferenceTests(unittest.TestCase):
@@ -151,6 +161,54 @@ class FileReferenceTests(unittest.TestCase):
             agent.update_references([paths[0]])
         self.assertEqual(agent.reference_state()["files"], [])
         self.provider.complete.assert_not_called()
+
+        config = replace(config, max_context_bytes=1048576, reference_budget_fallback=True)
+        self.tools.config = config
+        agent = Agent(config, self.provider, self.tools, lambda _: None)
+        _, summary = agent.update_references(paths)
+        self.assertEqual([row["path"] for row in summary["observed"] if row["content_attached"]], paths[:13])
+        self.assertEqual(summary["file_references"], paths)
+
+    def test_budget_fallback_keeps_complete_first_reference_and_can_read_omitted_file(self):
+        first, second = "first.txt", "second.txt"
+        body = 'START 🙂\\"\n'
+        (self.root / first).write_bytes(body.encode() * 110)
+        (self.root / second).write_bytes(b"EXPLICIT_LINE\n" + "保留出处🙂\n".encode() * 440)
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol):
+                captured, approvals = [], []
+
+                def read(payload):
+                    first_row, second_row = reference_frames(payload)
+                    self.assertEqual(first_row["content"], body * 110)
+                    self.assertEqual(second_row["path"], second)
+                    self.assertFalse(second_row["content_attached"])
+                    self.assertTrue({"content", "sha256", "read_id"}.isdisjoint(second_row))
+                    self.assertEqual([parts for _, (parts, _) in tools.read_versions.snapshot()], [(first,)])
+                    return answer(protocol, True, calls=[("read", "read_file", {"path": second, "offset": 1, "limit": 1})])
+
+                with backend(protocol, [read, answer(protocol, True, text="Inspected")], captured, stream=True) as url:
+                    config = replace(self.config, proxy="direct", wire_api=protocol, base_url=url, stream=True,
+                                     max_output=16000, max_context_bytes=11000, reference_budget_fallback=True)
+                    strict = replace(config, reference_budget_fallback=False)
+                    with closing(Tools(strict, self.fail)) as strict_tools:
+                        strict_agent = Agent(strict, Provider(strict), strict_tools, lambda _: None)
+                        with self.assertRaisesRegex(ValueError, "context budget"):
+                            strict_agent.update_references([first, second])
+                    with closing(Tools(config, lambda message: approvals.append(message) or False)) as tools:
+                        agent = Agent(config, Provider(config), tools, lambda _: None)
+                        history, result = agent.update_references([first, second])
+                        preview = agent.context_preview(history)
+                        self.assertEqual(preview["file_references"], result["observed"])
+                        history, complete = agent.run("Inspect the selected sources", history)
+                        self.assertEqual([row["content_attached"] for row in agent.references.observed], [True, False])
+                self.assertTrue(complete)
+                self.assertEqual(len(captured), 2)
+                self.assertTrue(all(row["bytes"] <= 11000 for row in captured))
+                self.assertFalse(approvals)
+                self.assertNotIn("保留出处", json.dumps(history, ensure_ascii=False))
+                observed = next(json.loads(message["content"]) for message in history if message.get("tool_call_id") == "read")
+                self.assertIn("EXPLICIT_LINE", observed["content"])
 
     def test_removed_or_newly_private_references_stop_before_provider_and_can_be_cleared(self):
         history, _ = self.select()
@@ -315,16 +373,20 @@ class ReferenceConfigurationTests(unittest.TestCase):
     def test_config_profile_cli_sources_and_native_cli_paths(self):
         (self.root / "source.py").write_text("value=1", encoding="utf-8")
         self.write('provider="x"\n[providers.x]\nmodel="fixture"\n[context]\nfiles=["source.py"]\n'
-                   '[profiles.empty.context]\nfiles=[]\n')
+                   '[profiles.empty.context]\nfiles=[]\nreference_budget_fallback=true\n')
         config, details = self.resolve(load_settings(self.path))
         self.assertEqual(config.reference_files, ("source.py",))
         self.assertEqual(dict(config.setting_sources)["reference_files"], "user")
         config, _ = self.resolve(load_settings(self.path), profile="empty")
         self.assertEqual(config.reference_files, ())
-        status, output, _ = self.invoke(["--config", str(self.path), "--ref-file", str(self.root / "source.py"), "--show-config"])
+        self.assertTrue(config.reference_budget_fallback)
+        status, output, _ = self.invoke(["--config", str(self.path), "--ref-file", str(self.root / "source.py"),
+                                         "--profile", "empty", "--no-reference-budget-fallback", "--show-config"])
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output)["context"]["files"], ["source.py"])
         self.assertEqual(json.loads(output)["setting_sources"]["reference_files"], "CLI")
+        self.assertFalse(json.loads(output)["context"]["reference_budget_fallback"])
+        self.assertEqual(json.loads(output)["setting_sources"]["reference_budget_fallback"], "CLI")
 
     def test_invalid_paths_counts_types_and_observation_fields_are_rejected(self):
         for value in ("file.py", None, ["../outside"], ["/absolute"], ["a\\b"], ["a\nb"], ["a" * 4097], ["a"] * 17):
@@ -494,6 +556,29 @@ class FileReferenceTuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.query_one("#task", TextArea).text, "")
             self.assertEqual(sum(message.get("role") == "user" and message.get("content") == task.strip()
                                  for message in app.messages), 1)
+
+    async def test_enter_sends_with_reference_budget_fallback(self):
+        path = self.root / "context.txt"
+        path.write_text("x" * 3000, encoding="utf-8")
+        captured = []
+        with backend("chat_completions", [answer("chat_completions", False, text="Inspected")], captured) as url:
+            self.config = replace(self.config, base_url=url, proxy="direct", max_context_bytes=15000,
+                                  reference_budget_fallback=True)
+            app = self.app(Provider(self.config))
+            async with app.run_test(size=(110, 36)) as pilot:
+                await self.submit(pilot, "/ref context.txt")
+                self.assertTrue(app.agent.references.observed[0]["content_attached"])
+                await self.submit(pilot, "long user request " * 350)
+                self.assertEqual(app.query_one("#task", TextArea).text, "")
+                self.assertFalse(app.agent.references.observed[0]["content_attached"])
+                self.assertEqual(app.agent.reference_state()["files"], ["context.txt"])
+                oversized = "Keep this larger draft " * 400
+                await self.submit(pilot, oversized)
+                self.assertEqual(app.query_one("#task", TextArea).text, oversized)
+                self.assertIn("context byte budget exceeded", app.task_message)
+        self.assertEqual(len(captured), 1)
+        self.assertLessEqual(captured[0]["bytes"], 15000)
+        self.assertFalse(frames(captured[0]["body"])[0]["content_attached"])
 
 
 if __name__ == "__main__":

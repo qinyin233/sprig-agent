@@ -178,6 +178,7 @@ class Config:
     setting_sources: tuple = field(default=(), repr=False, compare=False)
     command_output_limit: int | None = DEFAULT_COMMAND_OUTPUT_LIMIT
     reference_files: tuple = ()
+    reference_budget_fallback: bool = field(default=False, kw_only=True)
     preserve_reasoning: bool = False
     check_history_format: str = "tool_calls"
     wire_api: str = "chat_completions"
@@ -277,6 +278,8 @@ class Config:
             raise ValueError("context-keep-recent-messages must be between 6 and 1000")
         if type(self.context_keep_read_bytes) is not int or not 0 <= self.context_keep_read_bytes <= 262144:
             raise ValueError("context-keep-read-bytes must be between 0 and 262144")
+        if type(self.reference_budget_fallback) is not bool:
+            raise ValueError("reference-budget-fallback must be a boolean")
         for name, high in (("session_max_age_days", 36500), ("session_max_count", 256)):
             value = getattr(self, name)
             if value is not None and (type(value) is not int or not 1 <= value <= high):

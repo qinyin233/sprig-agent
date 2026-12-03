@@ -73,6 +73,8 @@ def configuration_schema():
         "context": obj({"max_bytes": integer(4096, 2097152), "compact": boolean,
                         "trigger_ratio": number(0, 1), "keep_recent_messages": integer(6, 1000),
                         "keep_read_bytes": integer(0, 262144),
+                        "reference_budget_fallback": {**boolean, "default": False,
+                                                      "description": "Keep path/size for live references when their complete contents exceed the content or request budget."},
                         "files": {"type": "array", "maxItems": 16, "items": text,
                                   "description": "Initial workspace-relative POSIX file references; <=8 KiB total paths. Runtime selections are saved separately. Small complete snapshots refresh before requests; larger files attach path/size only."}}),
         "instructions": obj({"files": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 256},

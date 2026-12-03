@@ -431,6 +431,11 @@
           "minimum": 0,
           "maximum": 262144
         },
+        "reference_budget_fallback": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep path/size for live references when their complete contents exceed the content or request budget."
+        },
         "files": {
           "type": "array",
           "maxItems": 16,
@@ -1702,6 +1707,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 262144
+              },
+              "reference_budget_fallback": {
+                "type": "boolean",
+                "default": false,
+                "description": "Keep path/size for live references when their complete contents exceed the content or request budget."
               },
               "files": {
                 "type": "array",
