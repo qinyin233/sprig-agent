@@ -19,6 +19,8 @@ from .requirement_edits import EDIT_SCOPE
 
 MAX_READ_METADATA_CHARS = 32768
 MAX_WINDOW_RESULT_CHARS = 65536
+CHECK_DIAGNOSTIC_TAIL = 128
+CHECK_REPAIR_RESERVE = 1024
 _LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY}
 
 
@@ -365,6 +367,67 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
     return continued
 
 
+def _check_output_sample(result, characters):
+    output = result["output"]
+    head = max(0, (characters - CHECK_DIAGNOSTIC_TAIL) // 4)
+    sampled = output[:head] + "\n[... fixed check output shortened for this request ...]\n" + output[-(characters - head):]
+    return json.dumps({**result, "output": sampled, "output_context_truncated": True}, **JSON_OPTIONS)
+
+
+def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size, check_cancelled):
+    """Fit the current task's completed application checks without rewriting their history."""
+    last_user = next((index for index in range(len(messages) - 1, -1, -1) if user_request(messages[index])), -1)
+    candidates = []
+    for index in range(last_user + 1, len(messages) - 1):
+        if check_cancelled:
+            check_cancelled()
+        call, message = messages[index:index + 2]
+        phase = application_check(call)
+        identity = message.get("tool_call_id")
+        if (phase not in {"baseline", "edit-check", "acceptance"} or message.get("role") != "tool"
+                or identity in ambiguous or call["tool_calls"][0]["id"] != identity):
+            continue
+        content = message.get("content")
+        if _fixed_check(config, call["tool_calls"][0]["function"], content) is None:
+            continue
+        result = redact(_result(content), config.secrets)
+        if len(result["output"]) <= CHECK_DIAGNOSTIC_TAIL:
+            continue
+        floor = _check_output_sample(result, CHECK_DIAGNOSTIC_TAIL)
+        original_bytes, floor_bytes = wire_size(content), wire_size(floor)
+        if floor_bytes < original_bytes:
+            candidates.append((index + 1, identity, result, original_bytes, floor, floor_bytes))
+    available = config.max_context_bytes - size + sum(row[3] - row[5] for row in candidates)
+    if not candidates or available < 0:
+        return messages, size, []
+    # Leave space for the model to submit a focused repair and see its result.
+    available -= min(CHECK_REPAIR_RESERVE, available // 2)
+    selected, changes = messages[:], []
+    for number, (index, identity, result, original_bytes, floor, floor_bytes) in enumerate(candidates):
+        allowance = floor_bytes + available // (len(candidates) - number)
+        if original_bytes <= allowance:
+            available -= original_bytes - floor_bytes
+            continue
+        low, high = CHECK_DIAGNOSTIC_TAIL + 1, len(result["output"]) - 1
+        content, measured = floor, floor_bytes
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = _check_output_sample(result, middle)
+            candidate_bytes = wire_size(candidate)
+            if candidate_bytes <= allowance:
+                content, measured, low = candidate, candidate_bytes, middle + 1
+            else:
+                high = middle - 1
+        available -= measured - floor_bytes
+        selected[index] = {**messages[index], "content": content}
+        changes.append({"message": index, "tool_call_id": identity, "fields": ["output"],
+                        "operation": "fit_fixed_check_output", "before_bytes": original_bytes, "after_bytes": measured})
+    measured_size = request_size(config, selected, tools, check_cancelled=check_cancelled)
+    if measured_size > config.max_context_bytes:
+        return messages, size, []
+    return selected, measured_size, changes
+
+
 def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
                     pending_byte_call=None):
     """Keep the saved transcript intact; never discard user instructions or refusals."""
@@ -697,6 +760,10 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                     changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
                                     "operation": "fold_byte_pages", "before_bytes": group["before_bytes"],
                                     "after_bytes": group["after_bytes"]} for group in byte_folds)
+        if size > config.max_context_bytes and config.checks:
+            selected, size, clipped = _fit_fixed_check_outputs(config, selected, tools, size, ambiguous,
+                                                               wire_size, check_cancelled)
+            changes.extend(clipped)
     return selected, {"before_bytes": before, "after_bytes": size, "budget_bytes": config.max_context_bytes,
                       "within_budget": size <= config.max_context_bytes, "changes": changes,
                       "compaction_triggered": triggered, "trigger_ratio": config.context_trigger_ratio,

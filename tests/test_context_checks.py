@@ -19,6 +19,8 @@ from sprig_agent.tools import TOOL_SCHEMAS, Tools
 from tests.test_named_reads import call
 from tests.test_planning import replies
 from tests.test_context_folding import projected_inspections
+from tests.test_glob_protocols import answer, values
+from tests.test_native_protocols import backend
 
 
 class FixedCheckContextTests(unittest.TestCase):
@@ -198,6 +200,84 @@ class FixedCheckContextTests(unittest.TestCase):
         self.assertEqual(approve.call_count, 5)  # four commands and one edit, each fresh
         self.assertEqual(result[3], original[3])
         self.assertEqual((workspace / "state.txt").read_text(), "1")
+
+    def test_verbose_fixed_failure_reaches_repair_and_independent_acceptance_near_budget(self):
+        target = self.root / "state.txt"
+        progress = '中文 "路径\\文件" '
+        (self.root / "check.py").write_text(
+            "from pathlib import Path\n"
+            "if Path('state.txt').read_text() != '2':\n"
+            f"    print('开始 ' + {progress!r} * 1800)\n"
+            "    print('AssertionError: state must equal 2')\n"
+            "    raise SystemExit(1)\n"
+            "print('PASS state is 2')\n", encoding="utf-8")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, stream=streamed):
+                    target.write_text("0", encoding="utf-8")
+                    captured, approvals = [], []
+
+                    def edit(identity, before, after):
+                        return answer(protocol, streamed, calls=[(identity, "edit_file", {
+                            "path": "state.txt", "old": before, "new": after,
+                        })])
+
+                    def repair(data):
+                        failure = next(row for row in values(data) if row.get("returncode") == 1)
+                        self.assertTrue(failure["approved"])
+                        self.assertTrue(failure["output_context_truncated"])
+                        self.assertIn("AssertionError: state must equal 2", failure["output"])
+                        self.assertFalse(failure["timed_out"] or failure["output_limited"])
+                        return edit("repair", "1", "2")
+
+                    with backend(protocol, [edit("edit", "0", "1"), repair, answer(protocol, streamed, text="Done")],
+                                 captured, stream=streamed) as url:
+                        config = replace(self.config, base_url=url, wire_api=protocol, stream=streamed, proxy="direct",
+                                         checks=((sys.executable, "-I", "-B", "-X", "utf8", "check.py"),),
+                                         compact_context=True, check_after_edit=True, max_steps=3,
+                                         check_history_format="observations" if streamed else "tool_calls",
+                                         max_output=8192, max_context_bytes=20000)
+                        with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                            history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Fix state. " + "A" * 8200)
+                    self.assertTrue(complete)
+                    self.assertEqual(len(captured), 3)
+                    self.assertTrue(all(request["bytes"] <= config.max_context_bytes for request in captured))
+                    self.assertEqual(len(approvals), 5)
+                    self.assertEqual(target.read_text(encoding="utf-8"), "2")
+                    self.assertTrue(any(row.get("sprig_check") == "acceptance" for row in history))
+                    original = next(json.loads(row["content"]) for row in history if row["role"] == "tool"
+                                    and json.loads(row["content"]).get("returncode") == 1)
+                    self.assertNotIn("output_context_truncated", original)
+                    self.assertGreater(len(original["output"].encode()), 7500)
+
+    def test_request_fits_multiple_fixed_diagnostics_and_preserves_other_failures(self):
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "preserve my task"}]
+        checks = (tuple(self.argv), (sys.executable, "verify_other.py"))
+        fixed_ids = ["sprig-edit-check-" + char * 32 for char in "ab"]
+        for index, (identity, argv) in enumerate(zip(fixed_ids, checks), 1):
+            self.append(history, identity, "run", {"argv": list(argv)},
+                        self.result(output='progress "路径\\文件"\r\n' * 600 + f"\nFAILURE {index}\n"))
+            history[-2]["sprig_check"] = "edit-check"
+        self.append(history, "model-run", "run", {"argv": list(checks[0])}, self.result(output="ordinary " * 70))
+        self.append(history, "sprig-edit-check-" + "c" * 32, "run", {"argv": list(checks[0])},
+                    {**self.result(output="uncertain " * 70), "output_limited": True})
+        history[-2]["sprig_check"] = "edit-check"
+        saved = copy.deepcopy(history)
+        config = replace(self.config, checks=checks, max_context_bytes=6000, context_keep_recent_messages=48)
+        selected, report = prepare_context(config, history, [], compact=True)
+        self.assertTrue(report["within_budget"])
+        self.assertEqual(report["after_bytes"], len(request_body(config, selected, [])))
+        self.assertEqual([row["tool_call_id"] for row in report["changes"]], fixed_ids)
+        for index, message in enumerate((selected[3], selected[5]), 1):
+            result = json.loads(message["content"])
+            self.assertTrue(result["output_context_truncated"])
+            self.assertEqual(result["returncode"], 1)
+            self.assertTrue(result["output"].endswith(f"FAILURE {index}\n"))
+        self.assertEqual(selected[-4:], saved[-4:])
+        self.assertEqual(history, saved)
+        uncompressed, unchanged = prepare_context(config, history, [], compact=False)
+        self.assertEqual(uncompressed, saved)
+        self.assertFalse(unchanged["within_budget"])
 
 
 if __name__ == "__main__":
