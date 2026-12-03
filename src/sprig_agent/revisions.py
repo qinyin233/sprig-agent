@@ -5,6 +5,7 @@ import json
 import re
 import uuid
 
+from .edit_batch import MAX_BATCH_FILES
 from .message_origin import user_request
 from .search import search_window_rows
 
@@ -69,11 +70,28 @@ def _visible_edit_results(function, message):
     if name not in {"edit_file", "edit_lines", "patch_files"}:
         return
     result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
-    if (result.get("approved") is not True or result.get("changed") is not True or "error" in result
-            or any(result.get(flag) for flag in ("context_elided", "partial", "outcome", "cancelled", "interrupted", "skipped"))):
+    if (result.get("changed") is not True or "outcome" in result
+            or any(result.get(flag) for flag in ("context_elided", "cancelled", "interrupted", "skipped"))):
         return
     rows = result.get("files") if name == "patch_files" else [result]
     if not isinstance(rows, list):
+        return
+    if name == "patch_files" and result.get("partial") is True:
+        # A refusal or failure at the next target does not erase the prior writes.
+        requested, stopped, changed, unchanged, omitted = (
+            result.get("requested_files"), result.get("stopped_file"), result.get("changed_files"),
+            result.get("unchanged_files"), result.get("files_omitted", 0))
+        if (any(type(count) is not int for count in (requested, stopped, changed, unchanged, omitted))
+                or not 0 < changed <= changed + unchanged == stopped - 1 < requested <= MAX_BATCH_FILES
+                or not 0 <= omitted <= stopped - 1 or len(rows) + omitted != stopped - 1
+                or any(not isinstance(row, dict) or type(row.get("file")) is not int or row["file"] != index
+                       or type(row.get("changed")) is not bool
+                       for index, row in enumerate(rows, 1))):
+            return
+        visible_changes = sum(row["changed"] for row in rows)
+        if not visible_changes <= changed <= visible_changes + omitted:
+            return
+    elif result.get("approved") is not True or "error" in result or result.get("partial"):
         return
     for row in rows:
         if not isinstance(row, dict) or row.get("changed") is not True:

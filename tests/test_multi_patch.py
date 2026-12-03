@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from dataclasses import replace
+from itertools import product
 import json
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_size
 from sprig_agent.provider import Provider
+from sprig_agent.revisions import recent_visible_reads
 from sprig_agent.session import SessionStore
 from sprig_agent.tools import PATCH_FILES_SCHEMA, Tools
 from sprig_agent.tui import ApprovalScreen, TaskInput
@@ -92,6 +94,20 @@ class MultiPatchTests(unittest.TestCase):
             self.assertEqual(retained[0]["batch"]["id"], result["batch_id"])
         self.assertEqual(len(approvals), 2)
         self.assertEqual(self.source(), [b'REGISTRY = "new"\n', b'COMMAND = "old"\r\n', b'PUBLIC = "old"\n'])
+
+    def test_partial_receipts_exclude_uncertain_or_unsettled_entries(self):
+        decisions = iter((True, False))
+        with closing(Tools(self.config, lambda _: next(decisions))) as tools:
+            arguments = {"files": self.live_manifest(tools)}
+            result = tools.execute("patch_files", arguments)
+        intent = call("partial", "patch_files", arguments)
+        row = result["files"][0]
+        for override in ({}, {"outcome": "uncertain"}, {"stopped_file": 3}, {"files": [{**row, "file": 2}]}):
+            with self.subTest(override=override):
+                history = [intent, {"role": "tool", "tool_call_id": "partial",
+                                    "content": json.dumps({**result, **override})}]
+                expected = [] if override else [(row["path"], row["sha256"], row["read_id"])]
+                self.assertEqual(list(recent_visible_reads(history, lambda: None, include_edit_results=True)), expected)
 
     def test_external_change_during_approval_stops_before_any_patch_write(self):
         def decide(_):
@@ -255,8 +271,8 @@ class MultiPatchTests(unittest.TestCase):
 
     def test_saved_patch_receipts_restore_current_versions_and_skip_a_changed_file(self):
         paths = tuple(FILES)
-        for protocol in ("chat_completions", "messages", "responses"):
-            with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as folder:
+        for protocol, refused in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, refused=refused), tempfile.TemporaryDirectory() as folder:
                 prepare(self.root)
                 captured, approvals = [], []
 
@@ -282,28 +298,40 @@ class MultiPatchTests(unittest.TestCase):
                 with backend(protocol, [repair], captured) as url:
                     config = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, checks=(check,), max_steps=1)
                     history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Coordinate updates"}]
-                    with closing(Tools(config, lambda _: True)) as initial:
-                        for index, path in enumerate(paths):
+                    initial_approvals = []
+
+                    def decide(prompt):
+                        initial_approvals.append(prompt)
+                        return not refused or len(initial_approvals) <= 2
+
+                    with closing(Tools(config, decide)) as initial:
+                        for index, path in enumerate(paths[:2] if refused else paths):
                             identity = f"read-{index}"
                             result = initial.read_file(path)
                             history.extend([call(identity, "read_file", {"path": path}),
                                             {"role": "tool", "tool_call_id": identity, "content": json.dumps(result)}])
                         args = {"files": self.live_manifest(initial)}
                         receipt = initial.execute("patch_files", args)
-                        self.assertEqual(receipt["changed_files"], 3)
+                        self.assertEqual(receipt["changed_files"], 2 if refused else 3)
+                        self.assertEqual(receipt["approved"], not refused)
+                        self.assertEqual(len(initial_approvals), 3)
+                        if refused:
+                            self.assertEqual(receipt["stopped_file"], 3)
                         history.extend([call("first", "patch_files", args),
                                         {"role": "tool", "tool_call_id": "first", "content": json.dumps(receipt)}])
                     with closing(SessionStore(Path(folder) / "sessions", config)) as store:
                         store.ensure_new("task")
                         store.save("task", history)
                         restored = store.load("task")
-                    # The third file now matches its older read, but not its latest edit receipt.
-                    (self.root / paths[2]).write_bytes(b'PUBLIC = "old"\n')
+                    if not refused:
+                        # The third file matches its older read, but not its latest edit receipt.
+                        (self.root / paths[2]).write_bytes(b'PUBLIC = "old"\n')
                     with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
                         result, done = Agent(config, Provider(config), tools, lambda _: None).run(messages=restored)
                 self.assertTrue(done)
                 self.assertEqual(len(captured), 1)
                 self.assertEqual(tool_result(result, "repair")["changed_files"], 2)
+                self.assertEqual(tool_result(result, "first"), receipt)
                 self.assertEqual([prompt.split()[0] for prompt in approvals], ["WRITE", "WRITE", "RUN"])
                 self.assertEqual(self.source(), [b'REGISTRY = "final"\n', b'COMMAND = "final"\r\n', b'PUBLIC = "old"\n'])
 
