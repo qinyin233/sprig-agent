@@ -943,7 +943,7 @@ class Agent:
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
         if not self.config.read_only and self.config.tool_enabled("patch_files"):
-            paths = chain(resumed_paths, (row["path"] for row in self._visible_edit_reads(messages)))
+            paths = chain(resumed_paths, (row["path"] for row in self._visible_edit_reads(messages, include_edit_results=True)))
             first = next(paths, None)
             if first is not None:
                 key = path_key(PurePosixPath(first).parts)
@@ -961,15 +961,17 @@ class Agent:
             schemas = candidate
         return schemas
 
-    def _visible_edit_reads(self, messages):
+    def _visible_edit_reads(self, messages, *, include_edit_results=False):
         known = dict(self.tools.read_versions.snapshot())
         if not known:
             return
         seen = set()
-        for source, digest, identity in recent_visible_reads(messages, self._check_cancelled):
+        for source, digest, identity in recent_visible_reads(messages, self._check_cancelled,
+                                                              include_edit_results=include_edit_results):
             version = known.get(identity)
             key = path_key(PurePosixPath(source).parts)
-            if key not in seen and version is not None and version[1] == digest and path_key(version[0]) == key:
+            if (key not in seen and version is not None and (digest is None or version[1] == digest)
+                    and path_key(version[0]) == key):
                 seen.add(key)
                 yield {"path": source, "read_id": identity}
 

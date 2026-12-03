@@ -64,8 +64,28 @@ def _visible_reads(function, message, retained):
         yield source, digest, identity
 
 
-def recent_visible_reads(messages, check_cancelled, *, retained=()):
-    """Yield source observations from closed tool groups in the current request."""
+def _visible_edit_results(function, message):
+    name = function.get("name")
+    if name not in {"edit_file", "edit_lines", "patch_files"}:
+        return
+    result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
+    if (result.get("approved") is not True or result.get("changed") is not True or "error" in result
+            or any(result.get(flag) for flag in ("context_elided", "partial", "outcome", "cancelled", "interrupted", "skipped"))):
+        return
+    rows = result.get("files") if name == "patch_files" else [result]
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if not isinstance(row, dict) or row.get("changed") is not True:
+            continue
+        source, digest, identity = (row.get(key) for key in ("path", "sha256", "read_id"))
+        if (isinstance(source, str) and source and valid_read_id(identity)
+                and (digest is None or isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest))):
+            yield source, digest, identity
+
+
+def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit_results=False):
+    """Yield observations from closed tool groups in the current request."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     for index in range(len(tail) - 1, -1, -1):
         check_cancelled()
@@ -82,6 +102,8 @@ def recent_visible_reads(messages, check_cancelled, *, retained=()):
             continue
         for call, result in reversed(list(zip(calls, results))):
             yield from _visible_reads(call["function"], result, call["id"] in retained)
+            if include_edit_results:
+                yield from _visible_edit_results(call["function"], result)
 
 
 class ReadVersions:

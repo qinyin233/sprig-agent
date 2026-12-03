@@ -136,6 +136,86 @@ class MultiPatchTests(unittest.TestCase):
                     prepare(self.root)
                     self.run_protocol(protocol, stream)
 
+    def test_stage_failure_keeps_batch_repair_available_with_verified_edit_receipts(self):
+        paths = tuple(FILES)[:2]
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    prepare(self.root)
+                    captured, approvals = [], []
+
+                    def patch(identity, previous, replacement, ids):
+                        files = [{"path": path, "read_id": ids[path],
+                                  "patch": f'@@\n-{FILES[path]} = "{previous}"\n+{FILES[path]} = "{replacement}"\n'}
+                                 for path in paths]
+                        return answer(protocol, stream, calls=[(identity, "patch_files", {"files": files})])
+
+                    def first(payload):
+                        ids = {row["path"]: row["read_id"] for row in values(payload)
+                               if row.get("path") in paths and "read_id" in row}
+                        return patch("first", "old", "draft", ids)
+
+                    def repair(payload):
+                        failure = next(row for row in values(payload) if row.get("returncode") == 1)
+                        self.assertIn("INCOMPLETE_VARIANT", failure["output"])
+                        if "patch_files" not in offered(payload):
+                            return answer(protocol, stream, text="Batch repair unavailable")
+                        receipt = next(row for row in values(payload) if row.get("changed_files") == 2 and "files" in row)
+                        ids = {entry["path"]: entry["read_id"] for entry in receipt["files"]}
+                        self.assertEqual(set(ids), set(paths))
+                        return patch("repair", "draft", "new", ids)
+
+                    reads = answer(protocol, stream, calls=[(f"read-{index}", "read_file", {"path": path})
+                                                            for index, path in enumerate(paths)])
+                    check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; import sys; "
+                             f"ok = all('new' in Path(p).read_text() for p in {paths!r}); "
+                             "print('PASS' if ok else 'INCOMPLETE_VARIANT'); sys.exit(0 if ok else 1)")
+                    with backend(protocol, [reads, first, repair], captured, stream=stream) as url:
+                        config = replace(self.config, base_url=url, wire_api=protocol, stream=stream, proxy="direct",
+                                         checks=(check,), check_after_edit=True, max_steps=3, max_context_bytes=20000)
+                        with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
+                            history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Update both files")
+                    self.assertTrue(complete)
+                    self.assertEqual(len(captured), 3)
+                    self.assertEqual(len(approvals), 6)
+                    self.assertIn("patch_files", offered(captured[-1]["body"]))
+                    self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                     ["edit-check", "acceptance"])
+                    self.assertEqual(self.source(), [b'REGISTRY = "new"\n', b'COMMAND = "new"\r\n', b'PUBLIC = "old"\n'])
+
+    def test_edit_receipts_need_visible_current_handles_for_batch_availability(self):
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            agent = Agent(self.config, None, tools, lambda _: None)
+            history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"}]
+            paths = tuple(FILES)[:2]
+            for index, path in enumerate(paths):
+                arguments = {"path": path, "old": '"old"', "new": '"draft"'}
+                result = tools.execute("edit_file", arguments)
+                identity = f"edit-{index}"
+                history.extend([call(identity, "edit_file", arguments),
+                                {"role": "tool", "tool_call_id": identity, "content": json.dumps(result)}])
+
+            def schemas(messages):
+                size = request_size(self.config, messages, agent.schemas)
+                return agent._request_schemas(messages, {"budget_bytes": self.config.max_context_bytes,
+                                                         "after_bytes": size, "before_bytes": size})
+
+            self.assertIn(PATCH_FILES_SCHEMA, schemas(history))
+            self.assertEqual(list(agent._visible_edit_reads(history)), [])  # A receipt does not add visible source text.
+            final = json.loads(history[-1]["content"])
+            for override in ({"context_elided": True}, {"path": paths[0]}, {"partial": True}):
+                visible = [*history[:-1], {**history[-1], "content": json.dumps({**final, **override})}]
+                self.assertNotIn(PATCH_FILES_SCHEMA, schemas(visible))
+            self.assertNotIn(PATCH_FILES_SCHEMA, schemas([*history, {"role": "user", "content": "next task"}]))
+
+            recorded = tools.read_versions.snapshot()
+            owner = (tools.config, tools._conversation_version)
+            tools.read_versions.clear()
+            (self.root / paths[1]).write_bytes(b'COMMAND = "external"\r\n')
+            tools.revalidate_check_reads(recorded, owner, tools.jobs.revision)
+            self.assertNotIn(PATCH_FILES_SCHEMA, schemas(history))
+            self.assertIn(json.loads(history[3]["content"])["read_id"], dict(tools.read_versions.snapshot()))
+
     def test_saved_task_offers_multi_patch_with_revalidated_source_on_first_request(self):
         protocol, captured, approvals, old_ids = "chat_completions", [], [], {}
         history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Coordinate the three files"}]

@@ -87,6 +87,6 @@ def apply(tools, files, *, superseded=None):
                 summary["unchanged_files"] += 1
             detail = {"file": index, "changed": changed}
             if changed and valid_read_id(result.get("read_id")):
-                detail["read_id"] = result["read_id"]
+                detail.update(path=arguments["path"], read_id=result["read_id"])
             details.append(detail)
     return _bounded(tools, summary, details)
