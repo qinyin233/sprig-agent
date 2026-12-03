@@ -16,7 +16,7 @@ from sprig_agent.provider import Provider
 from sprig_agent.search import RegexBudgetExceeded, RegexMatcher
 from sprig_agent.session import validate_history
 from sprig_agent.settings import load_settings
-from sprig_agent.tools import TOOL_SCHEMAS, ToolError, Tools
+from sprig_agent.tools import SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools
 from tests import test_context_folding as folding, test_settings as settings_fixtures
 from tests.test_mcp_stdio import backend, objects, wire
 from tests.test_named_reads import call
@@ -495,6 +495,86 @@ class GrepTests(unittest.TestCase):
                     self.assertEqual((source / "b.py").read_bytes(), b"new_value = 1\n")
                     self.assertTrue(any(row.get("sprig_check") == "acceptance" for row in history))
                     validate_history(history)
+
+    def test_tight_request_still_delivers_two_complete_windows_for_verified_edits(self):
+        from tests.test_glob_protocols import answer, values
+        from tests.test_native_protocols import backend as native_backend
+
+        directory = self.root / "src"
+        directory.mkdir()
+        original = 'old_value = 0\r\n' + ('# trace ' + '中文 "路径\\文件" ' * 15 + '\r\n') * 20
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, stream=streamed):
+                    for name in ("a.py", "b.py"):
+                        (directory / name).write_bytes(original.encode("utf-8"))
+                    captured, approvals = [], []
+
+                    def edit(body):
+                        search = next(row for row in values(body) if row.get("output_mode") == "windows" and "files" in row)
+                        windows = search["files"]
+                        self.assertEqual({row["path"] for row in windows}, {"src/a.py", "src/b.py"})
+                        for row in windows:
+                            self.assertTrue(row["range_complete"])
+                            self.assertTrue(row["truncated"])
+                            self.assertTrue(row["next_cursor"])
+                            self.assertIn("1: old_value = 0\r\n", row["content"])
+                            self.assertLess(row["matched_lines"], 8)
+                        return answer(protocol, streamed, calls=[(f"edit-{index}", "edit_lines", {
+                            "path": row["path"], "read_id": row["read_id"],
+                            "edits": [{"start_line": 1, "end_line": 1, "new": "new_value = 1\r\n"}],
+                        }) for index, row in enumerate(windows)])
+
+                    inspect = answer(protocol, streamed, calls=[("find", "grep", {
+                        "path": "src", "pattern": "^old_value|^# trace", "output_mode": "windows",
+                        "matches_per_file": 8, "limit": 2,
+                    })])
+                    with native_backend(protocol, [inspect, edit], captured, stream=streamed) as url:
+                        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                                 "assert all(Path('src', name).read_bytes().startswith(b'new_value = 1\\r\\n') "
+                                 "for name in ('a.py', 'b.py'))")
+                        config = Config(self.root, "fixture", base_url=url, wire_api=protocol, stream=streamed,
+                                        proxy="direct", max_steps=2, checks=(check,), max_context_bytes=20000)
+                        with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
+                            _, done = Agent(config, Provider(config), tools, lambda _: None).run("Edit both values. " + "A" * 9400)
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
+                    self.assertEqual(len(approvals), 3)
+                    expected = original.replace("old_value = 0", "new_value = 1").encode("utf-8")
+                    self.assertTrue(all((directory / name).read_bytes() == expected for name in ("a.py", "b.py")))
+
+    def test_wire_budget_shortens_single_file_search_without_losing_cursor_or_issuing_hidden_ids(self):
+        line = 'alpha 中文 "路径\\文件" ' * 10 + '\r\n'
+        (self.root / "source.py").write_bytes((line * 20).encode("utf-8"))
+        def wire_size(value):
+            return len(json.dumps(json.dumps(value, ensure_ascii=False), ensure_ascii=False).encode("utf-8"))
+
+        for tool, query in (("search", "query"), ("grep", "pattern")):
+            arguments = {query: "alpha", "path": "source.py", "limit": 20}
+            with self.subTest(tool=tool):
+                before = self.tools.read_versions.snapshot()
+                with self.tools.limit_page(tool, 180):
+                    rejected = self.tools.execute(tool, {**arguments, "output_mode": "read"})
+                self.assertEqual(rejected, {"error": SEARCH_RESULT_BUDGET_ERROR})
+                self.assertEqual(self.tools.read_versions.snapshot(), before)
+
+                with self.tools.limit_page(tool, 1500):
+                    window = self.tools.execute(tool, {**arguments, "output_mode": "read"})
+                    hits = self.tools.execute(tool, arguments)
+                self.assertLessEqual(wire_size(window), 1500)
+                self.assertTrue(window["range_complete"])
+                count = window["matched_lines"]
+                self.assertTrue(0 < count < 20)
+                self.assertEqual(window["content"], "".join(f"{i}: {line}" for i in range(1, count + 1)))
+                self.assertTrue(window["next_cursor"])
+                following = self.tools.execute(tool, {**arguments, "output_mode": "read", "cursor": window["next_cursor"]})
+                self.assertEqual(following["ranges"][0][0], count + 1)
+                self.assertEqual(following["read_id"], window["read_id"])
+                self.assertTrue(hits["truncated"])
+                self.assertGreater(len(hits["matches"]), 0)
+                self.assertLessEqual(wire_size(hits), 1500)
+        self.approve.assert_not_called()
 
 
 class GrepConfigurationTests(unittest.TestCase):

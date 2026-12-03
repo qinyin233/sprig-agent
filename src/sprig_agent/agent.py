@@ -35,7 +35,7 @@ from .web_fetch import WEB_SCHEMA
 from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
 from .tools import (FILE_PAGE_BUDGET_ERROR, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
-                    TOOL_SCHEMAS, ToolError, Tools)
+                    SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools)
 from .edit_batch import path_key
 from .attachments import snapshots as file_snapshots, snapshot_message
 from .message_origin import ORIGIN, application_message
@@ -1616,7 +1616,8 @@ class Agent:
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
             if step < self.config.max_steps and isinstance(self.tools, Tools):
-                for name, error in (("read_log", LOG_PAGE_BUDGET_ERROR), ("read_file", FILE_PAGE_BUDGET_ERROR)):
+                for name, error in (("read_log", LOG_PAGE_BUDGET_ERROR), ("read_file", FILE_PAGE_BUDGET_ERROR),
+                                    ("search", SEARCH_RESULT_BUDGET_ERROR), ("grep", SEARCH_RESULT_BUDGET_ERROR)):
                     if self.config.tool_enabled(name):
                         page_errors[name] = error
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)

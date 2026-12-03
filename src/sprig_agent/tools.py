@@ -53,6 +53,7 @@ MAX_SEARCH_WINDOW_BYTES = 4096
 MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
 FILE_PAGE_BUDGET_ERROR = "request budget cannot fit the file result; request fewer lines or use byte pages"
+SEARCH_RESULT_BUDGET_ERROR = "request budget cannot fit the search result; narrow the path, limit or context"
 _MISSING = object()
 SKIP_DIRS = {"node_modules", ".venv", "__pycache__"}
 
@@ -318,9 +319,9 @@ class Tools:
         finally:
             self._page_wire_budget = previous
 
-    def _wire_budget_for(self, name):
+    def _wire_budget_for(self, *names):
         scoped_name, budget = self._page_wire_budget
-        return budget if scoped_name == name else None
+        return budget if scoped_name in names else None
 
     def request_approval(self, description):
         observer = self._action_observer
@@ -868,11 +869,12 @@ class Tools:
 
     def _file_result_fits(self, result):
         budget = self._wire_budget_for("read_file")
-        if budget is None:
-            return True
+        return budget is None or self._result_wire_size(result) <= budget
+
+    def _result_wire_size(self, result):
         self._check_cancelled()
         content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
-        return encoded_size(redact(content, self.config.secrets)) <= budget
+        return encoded_size(redact(content, self.config.secrets))
 
     def _fit_file_prefix(self, maximum, render):
         low, high = 1, maximum
@@ -1059,7 +1061,7 @@ class Tools:
         raw, text = self._read_validated(path)
         return self._render_ranges(path, parts, ranges, raw, text)
 
-    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, **metadata):
+    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, **metadata):
         output_cap = self.config.max_output if output_cap is None else output_cap
         selected, content_bytes, range_index = [], 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
@@ -1093,6 +1095,8 @@ class Tools:
                 raise _RangeOutputLimit(output_error)
             if not self._file_result_fits(value):
                 raise ToolError(FILE_PAGE_BUDGET_ERROR)
+            if wire_cap is not None and self._result_wire_size(value) > wire_cap:
+                raise _RangeOutputLimit(SEARCH_RESULT_BUDGET_ERROR)
 
         if not ranges or any(secret in text for secret in secrets):
             result.pop("next_cursor", None)
@@ -1247,9 +1251,10 @@ class Tools:
         except RegexBudgetExceeded:
             return {"error": "read mode reached the regex work budget; no source window returned",
                     "truncated": True, "timed_out": True}
-        return self._render_search_page(path, parts, raw, text, prefixes, following, page_cursor)
+        return self._render_search_page(path, parts, raw, text, prefixes, following, page_cursor,
+                                        wire_cap=self._wire_budget_for("search", "grep"))
 
-    def _render_search_page(self, path, parts, raw, text, prefixes, following, cursor, *, window_cap=None):
+    def _render_search_page(self, path, parts, raw, text, prefixes, following, cursor, *, window_cap=None, wire_cap=None):
         count = len(prefixes)
         while True:
             ranges = prefixes[count - 1][1] if count else []
@@ -1260,7 +1265,7 @@ class Tools:
             if next_line is not None:
                 metadata["next_cursor"] = cursor(next_line)
             try:
-                return self._render_ranges(path, parts, ranges, raw, text, output_cap=window_cap, **metadata)
+                return self._render_ranges(path, parts, ranges, raw, text, output_cap=window_cap, wire_cap=wire_cap, **metadata)
             except _RangeOutputLimit:
                 if count <= 1:
                     raise
@@ -1320,16 +1325,25 @@ class Tools:
         envelope = {**result, "skipped_files": 5000, "files_read": 5000,
                     "bytes_read": 8 * 1024 * 1024 + 1, "entries_scanned": 5001}
         remaining = self.config.max_output - measure(envelope)
+        wire_budget = self._wire_budget_for("search", "grep")
+        wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
+        prior_ids = ({identity for identity, _ in self.read_versions.snapshot()}
+                     if wire_budget is not None and output_mode == "windows" else set())
         budget, stopped = 8 * 1024 * 1024, False
 
         def add_record(record):
-            nonlocal remaining, stopped
+            nonlocal remaining, wire_remaining, stopped
             size = measure(record) + 2
-            if len(result[field]) >= limit or size > remaining:
+            # The record's outer quotes account for the comma and space between entries.
+            wire_size = None if wire_remaining is None else self._result_wire_size(record)
+            if (len(result[field]) >= limit or size > remaining
+                    or wire_size is not None and wire_size > wire_remaining):
                 result["truncated"] = stopped = True
                 return False
             result[field].append(record)
             remaining -= size
+            if wire_size is not None:
+                wire_remaining -= wire_size
             return True
 
         def add_window(path, file_parts, raw, text, matches):
@@ -1344,9 +1358,18 @@ class Tools:
                 return self._search_cursor(file_parts, raw, query, ignore_case, context, regex, line)
             if self.config.project_instructions:
                 self.instructions.register(file_parts[:-1])
+            window_cap = min(MAX_SEARCH_WINDOW_BYTES, remaining - 2)
+            def render(wire_cap):
+                return self._render_search_page(path, file_parts, raw, text, prefixes, following, page_cursor,
+                                                window_cap=window_cap, wire_cap=wire_cap)
             try:
-                record = self._render_search_page(path, file_parts, raw, text, prefixes, following, page_cursor,
-                                                  window_cap=min(MAX_SEARCH_WINDOW_BYTES, remaining - 2))
+                share = None if wire_remaining is None else wire_remaining // (limit - len(result[field]))
+                try:
+                    record = render(share)
+                except _RangeOutputLimit:
+                    if share == wire_remaining:
+                        raise
+                    record = render(wire_remaining)  # A single useful window can exceed its share.
             except _RangeOutputLimit:
                 # Keep a location even when one complete window cannot fit.
                 result["truncated"] = True
@@ -1445,8 +1468,20 @@ class Tools:
             result[field] = visible
         if not result[field] and not regex and any(char in query for char in "|^$[]().*+?{}\\"):
             guidance = "Literal query; set regex=true for patterns. Not retried."
-            if measure({**result, "search_guidance": guidance}) <= self.config.max_output:
-                result["search_guidance"] = guidance
+            candidate = {**result, "search_guidance": guidance}
+            if measure(candidate) <= self.config.max_output and (
+                    wire_budget is None or self._result_wire_size(candidate) <= wire_budget):
+                result = candidate
+        if wire_budget is not None:
+            # Check the combined result after counters and redaction are final.
+            while self._result_wire_size(result) > wire_budget:
+                if not result[field]:
+                    raise ToolError(SEARCH_RESULT_BUDGET_ERROR)
+                dropped = result[field].pop()
+                identity = dropped.get("read_id")
+                if identity is not None and identity not in prior_ids:
+                    self.read_versions.forget(identity)
+                result["truncated"] = True
         return result
 
     def project_map(self, path=".", query="", include_calls=False):
