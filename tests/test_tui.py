@@ -162,6 +162,36 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.calls, [])
             self.assertEqual(git(self.root, "for-each-ref", "--format=%(objectname)", "refs/heads/sprig-worktree-*"), head)
 
+    async def test_integrate_worktree_enters_review_and_fast_forwards_current_branch(self):
+        from tests.test_worktrees import init_repo, git
+        head = init_repo(self.root)
+        target = self.parent / "reviewed task with spaces"
+        git(self.root, "worktree", "add", "--detach", str(target), head)
+        (target / "base.txt").write_text("delivered\n", encoding="utf-8")
+        git(target, "commit", "-qam", "reviewed edit")
+        tip = git(target, "rev-parse", "HEAD")
+        provider = ScriptedProvider([])
+        app = self.app(provider)
+        async with app.run_test(size=(110, 36)) as pilot:
+            await self.send_text(pilot, "/integrate-worktree " + str(target))
+            reviewed = False
+            for _ in range(16):
+                await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen) or not app.busy)
+                if not app.busy:
+                    break
+                previous = app.screen
+                if "--ff-only" in previous.description:
+                    self.assertIn(tip, previous.description)
+                    self.assertIn("M base.txt", previous.description)
+                    reviewed = True
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: app.screen is not previous)
+            await self.until(pilot, lambda: not app.busy)
+            self.assertTrue(reviewed)
+            self.assertEqual(app.last_operation_status, 0)
+            self.assertEqual(provider.calls, [])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), tip)
+
     async def test_remove_worktree_denial_preserves_files_without_model_requests(self):
         from tests.test_worktrees import init_repo, git
         head = init_repo(self.root)

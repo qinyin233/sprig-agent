@@ -12,7 +12,7 @@ import uuid
 
 from .filesystem import Directory
 from .config import redact
-from .tools import Tools
+from .tools import ToolError, Tools
 
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 FILTER = re.compile(r"filter\.(.+)\.(smudge|process|clean|required)\Z", re.IGNORECASE | re.DOTALL)
@@ -132,8 +132,8 @@ def parse_worktrees(output):
     return records
 
 
-def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, cancel_event=None):
-    """List, create, or retain HEAD and remove an explicit clean linked checkout.
+def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, integrate=False, cancel_event=None):
+    """List, create, remove, or integrate an explicit local checkout.
 
     Every Git process uses the normal approved, bounded process runner. Git's
     user/system config and inherited routing variables are deliberately absent.
@@ -141,13 +141,15 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
     """
     if config.read_only or not config.tool_enabled("run"):
         return {"error": "worktree management requires enabled command execution and writable mode", "approved": False}
-    if type(remove) is not bool or (remove and (path is None or ref != "HEAD")):
-        return {"error": "worktree removal requires a path and does not accept a revision", "approved": False}
+    if (type(remove) is not bool or type(integrate) is not bool or remove and integrate
+            or (remove or integrate) and (path is None or ref != "HEAD")):
+        return {"error": "worktree removal or integration requires a path and does not accept a revision", "approved": False}
     if not isinstance(ref, str) or not 1 <= len(ref) <= 256 or ref.startswith("-") or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in ref):
         return {"error": "worktree ref must be a local Git revision of at most 256 characters", "approved": False}
     created, commands, add_attempted = False, 0, False
     removed = removal_attempted = retained = retain_attempted = target_released = False
     removal_guard = None
+    integration_guard, integration_attempted = None, False
     recovery_ref, phase, review = None, None, ""
     recovery_parent = None
     target_config_guards = []
@@ -175,6 +177,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                                   config.change_history_dir, config.command_log_dir):
                     if protected is not None and _safe_path(protected, root).is_relative_to(target):
                         return {"error": "worktree contains configured private storage or configuration", "approved": False, "removed": False}
+            if remove or integrate:
                 target_pin = _PinnedDirectory(target, target_handles)
                 target_identity = _identity(target)
 
@@ -184,7 +187,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
             source.check()
             if target_parent:
                 target_parent.check()
-                if remove:
+                if remove or integrate:
                     if removed:
                         try:
                             target_parent.directory.stat(target.name)
@@ -221,6 +224,8 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                         raise WorktreeError("target Git configuration changed during approval")
             if phase in {"inspect", "retain", "remove"} and removal_guard is not None and not target_released:
                 removal_guard.check()
+            if phase in {"integration-inspect", "integrate"} and integration_guard is not None:
+                integration_guard.check()
             if recovery_parent is not None:
                 recovery_parent.check()
                 name = recovery_ref.rsplit("/", 1)[-1]
@@ -241,6 +246,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
 
         def confirm(description):
             nonlocal add_attempted, removal_attempted, retain_attempted, target_released, target_pin
+            nonlocal integration_attempted
             check()
             answer = approve(redact("LOCAL WORKTREE MANAGEMENT; does not switch the current conversation.\n" + review + description, config.secrets)) is True
             if answer:
@@ -249,6 +255,8 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                     add_attempted = True
                 if phase == "retain":
                     retain_attempted = True
+                if phase == "integrate":
+                    integration_attempted = True
                 if phase == "remove":
                     # Windows directory handles deny deletion. Release only
                     # the target capabilities after the final freshness check;
@@ -284,6 +292,9 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                 "-c", "core.quotePath=false", "-c", "core.hooksPath=" + str(hooks),
                 "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 "-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false"]
+        if integrate:
+            base[1:1] = ["--no-replace-objects", "--literal-pathspecs"]
+            base.extend(["-c", "core.ignorestat=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default"])
 
         def run(arguments):
             nonlocal commands
@@ -295,7 +306,8 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
             if ("error" in result or result.get("returncode") != 0 or result.get("timed_out")
                     or result.get("output_limited") or result.get("output_truncated") or result.get("outcome")):
                 raise _Stopped({"approved": result.get("approved", False),
-                    "error": "worktree command did not complete reliably; inspect Git state before retrying",
+                    "error": (result.get("error") if integrate else None)
+                    or "worktree command did not complete reliably; inspect Git state before retrying",
                     "timed_out": bool(result.get("timed_out")), "output_limited": bool(result.get("output_limited")),
                     **({"output_truncated": True} if result.get("output_truncated") else {})})
             if "[REDACTED]" in result["output"] or "\ufffd" in result["output"]:
@@ -325,12 +337,12 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                         raise WorktreeError("Git configuration exceeds the 1 MiB safety limit")
                     config_guards.append((pin, name, original))
             keys = run([*base, "config", "--no-includes", "--null", "--name-only", "--list"]).split("\0")
-            if remove:
+            if remove or integrate:
                 records = parse_worktrees(run([*base, "worktree", "list", "--porcelain", "-z"]))
                 record = next((row for row in records if Path(row["path"]) == target), None)
                 if (record is None or Path(records[0]["path"]) == target or record.get("bare")
                         or record.get("locked") or record.get("prunable")):
-                    raise WorktreeError("remove only an existing unlocked linked worktree of this repository")
+                    raise WorktreeError("select an existing unlocked linked worktree of this repository")
                 target_probe = run([*base, "-C", str(target), "rev-parse", "--path-format=absolute",
                     "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--verify", "HEAD^{commit}"]).splitlines()
                 common = _safe_path(probe[1], root)
@@ -366,6 +378,54 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
             overrides = [item for driver in sorted(drivers) for item in (
                 "-c", "filter." + driver + ".smudge=", "-c", "filter." + driver + ".process=",
                 "-c", "filter." + driver + ".required=false")]
+            if integrate:
+                from .worktree_integration import IntegrationGuard, changed_paths
+
+                current = next((row for row in records if Path(row["path"]) == root), None)
+                if (current is None or current["head"] != commit or not current.get("branch")
+                        or current.get("locked") or current.get("prunable")):
+                    raise WorktreeError("integration requires a current, registered branch checkout")
+                tip = record["head"]
+                ancestor = run([*base, "merge-base", commit, tip]).strip()
+                destination_git = _safe_path(probe[2], root)
+                if ancestor == tip:
+                    IntegrationGuard(tools, root, destination_git, common, current, target, gitdir, record, {})
+                    return {"approved": True, "integrated": False, "up_to_date": True, "path": str(target),
+                            "head": commit, "source_head": tip, "commands_approved": commands}
+                if ancestor != commit:
+                    raise WorktreeError("worktree histories have diverged; choose an explicit conflict resolution workflow")
+                if any(key.lower().endswith(".mergeoptions") or key.lower() == "merge.verifysignatures" for key in keys):
+                    raise WorktreeError("custom merge options or signature policy require manual Git integration")
+                overrides += [item for driver in sorted(drivers) for item in ("-c", "filter." + driver + ".clean=")]
+                changed = changed_paths(run([*base, *overrides, "diff", "--raw", "--no-abbrev", "--no-ext-diff",
+                                            "--no-textconv", "--no-renames", "-z", commit, tip, "--"]), tools)
+                integration_guard = IntegrationGuard(tools, root, destination_git, common,
+                                                     current, target, gitdir, record, changed)
+                phase = "integration-inspect"
+                tracked = {path: identity for path, (action, identity) in changed.items() if action != "A"}
+                paths = sorted(tracked)
+                if tracked:
+                    entries = run([*base, *overrides, "ls-files", "-v", "-z", "--", *paths])
+                    if not entries.endswith("\0") or sorted(entries.split("\0")[:-1]) != ["H " + path for path in paths]:
+                        raise WorktreeError("affected paths contain hidden, conflicted or missing index entries")
+                status = [*base, *overrides, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]
+                if run(status):
+                    raise WorktreeError("destination contains staged or modified tracked files")
+                if paths and run([*base, *overrides, "hash-object", "--", *paths]).splitlines() != [tracked[path] for path in paths]:
+                    raise WorktreeError("affected files do not match their current committed content")
+                review = (f"FAST-FORWARD {current['branch']} in {root}\n"
+                          f"From {commit}\nTo   {tip}\nSource checkout: {target}\n"
+                          + "".join(f"{action} {path}\n" for path, (action, _) in changed.items()))
+                phase = "integrate"
+                run([*base, *overrides, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore",
+                     "--no-edit", "--no-stat", tip])
+                phase = None
+                if run(status):
+                    raise WorktreeError("integrated checkout could not be verified at the reviewed commit")
+                integration_guard.verify(tip)
+                return {"approved": True, "integrated": True, "verified": True, "path": str(target),
+                        "branch": current["branch"], "previous_head": commit, "head": tip, "paths": len(changed),
+                        "commands_approved": commands, "git_network_disabled": True}
             if remove:
                 from .worktree_removal import RemovalGuard, clean_index
                 overrides += [item for driver in sorted(drivers) for item in ("-c", "filter." + driver + ".clean=")]
@@ -418,12 +478,17 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, can
                     "hooks_disabled": True, "content_filters_disabled": True,
                     "git_network_disabled": True, "working_changes_copied": False,
                     "start_argv": ["sprig", "--workdir", str(target)]}
-        except (_Stopped, ValueError, OSError, KeyboardInterrupt) as error:
-            if isinstance(error, KeyboardInterrupt) and not remove:
+        except (_Stopped, ToolError, ValueError, OSError, KeyboardInterrupt) as error:
+            if isinstance(error, KeyboardInterrupt) and not (remove or integrate):
                 raise
             result = (error.result if isinstance(error, _Stopped) else
-                      {"error": "worktree removal cancelled", "cancelled": True, "outcome": "cancelled"}
+                      {"error": "worktree operation cancelled", "cancelled": True, "outcome": "cancelled"}
                       if isinstance(error, KeyboardInterrupt) else {"error": str(error)})
+            if integrate:
+                return {**result, "integrated": None if integration_attempted else False, "verified": False,
+                        "path": str(target), "commands_approved": commands,
+                        **({"outcome": "uncertain", "recovery": "inspect the current branch, index and worktree"}
+                           if integration_attempted else {})}
             if remove:
                 recovery_valid = None
                 if retained:

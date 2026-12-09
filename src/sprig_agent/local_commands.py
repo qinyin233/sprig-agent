@@ -30,4 +30,5 @@ COMMANDS = {
     "discard-history": "清除修改备份", "sessions": "列出会话", "save": "保存会话",
     "restore": "恢复会话", "delete": "删除会话", "prune": "清理旧会话",
     "worktrees": "列出工作树", "worktree": "创建工作树", "remove-worktree": "移除干净工作树并保留恢复分支",
+    "integrate-worktree": "将关联工作树的提交快进到当前分支",
 }
