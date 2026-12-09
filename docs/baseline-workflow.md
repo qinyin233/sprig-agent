@@ -14,6 +14,8 @@ CLI 使用 `--check-before-task` / `--no-check-before-task` 覆盖。profile 可
 
 检查期间收到的新引导保留，等待用户显式继续。`/continue` 或恢复后重新提议基线，使用新动作 ID 和新批准，不重放保存的意图。基线通过也不能证明任务完成；模型宣布完成后，应用仍独立运行固定验收。
 
+模型在实现途中可用 `run_check` 请求一项已配置检查，例如 `{"index": 2}` 使用第二条命令。应用在工作区根目录提议运行完整 argv，每次重新批准。后台命令仍在运行或清理尚未确认时，检查请求会被拒绝，可在后台任务结算后重新提出。正常退出后，应用重新核对最近读取的文件版本，只有内容仍匹配的读取标识才能用于后续编辑。模型可继续根据输出修复，最终验收仍另行运行。
+
 `/status` 显示本次基线状态：`not_run`、`running`、`passed`、`failed`、`blocked`、`incomplete`、`steered`、`cancelled` 或 `error`。启用会话保存时，普通未加密的本地历史包含检查结果；开关和固定命令绑定会话。
 
 三个基准入口 `scripts/benchmark-tasks.py`、`scripts/benchmark-repository-task.py` 和 `benchmarks/clients/mini_task.py` 都接受 `--check-before-task`，报告保留开关和状态。mini 另保留实际送入 SDK 的 `model_task_sha256`。启用增加了模型可见信息、执行时间和审批，不能与未启用的历史运行声称输入完全相同。固定回复回归证明流程行为，不证明真实编码能力提升。

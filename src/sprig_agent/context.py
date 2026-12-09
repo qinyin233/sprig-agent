@@ -158,21 +158,33 @@ def _successful(result):
 
 def _fixed_check(config, function, content):
     """Only complete approved observations of a configured default-cwd check."""
-    if not config.checks or function.get("name") != "run":
+    name = function.get("name")
+    if not config.checks or name not in {"run", "run_check"}:
         return None
     arguments = _result(function.get("arguments"))
-    if (arguments is None or set(arguments) != {"argv"} or not isinstance(arguments["argv"], list)
-            or not all(isinstance(arg, str) for arg in arguments["argv"])):
+    if arguments is None:
         return None
-    argv = tuple(arguments["argv"])
-    if argv not in config.checks:
-        return None
+    if name == "run_check":
+        index = arguments.get("index")
+        if set(arguments) != {"index"} or type(index) is not int or not 1 <= index <= len(config.checks):
+            return None
+        argv = config.checks[index - 1]
+    else:
+        if (set(arguments) != {"argv"} or not isinstance(arguments["argv"], list)
+                or not all(isinstance(arg, str) for arg in arguments["argv"])):
+            return None
+        argv = tuple(arguments["argv"])
+        if argv not in config.checks:
+            return None
     result = _result(content)
     if (result is None or "error" in result or result.get("approved") is not True
             or type(result.get("returncode")) is not int or result["returncode"] < 0
             or not isinstance(result.get("output"), str) or result.get("context_elided")
             or any(result.get(flag, False) is not False for flag in (
                 "timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome"))):
+        return None
+    if name == "run_check" and (type(result.get("check")) is not int or result["check"] != index
+                                or result.get("overall_acceptance") is not False):
         return None
     return argv
 
@@ -375,20 +387,26 @@ def _check_output_sample(result, characters):
 
 
 def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size, check_cancelled):
-    """Fit the current task's completed application checks without rewriting their history."""
+    """Fit the current task's completed fixed checks without rewriting their history."""
     last_user = next((index for index in range(len(messages) - 1, -1, -1) if user_request(messages[index])), -1)
     candidates = []
-    for index in range(last_user + 1, len(messages) - 1):
+    calls = {}
+    for index in range(last_user + 1, len(messages)):
         if check_cancelled:
             check_cancelled()
-        call, message = messages[index:index + 2]
-        phase = application_check(call)
+        message = messages[index]
+        if message.get("role") == "assistant":
+            phase = application_check(message)
+            for call in message.get("tool_calls", []):
+                function = call["function"]
+                if phase in {"baseline", "edit-check", "acceptance"} or function.get("name") == "run_check":
+                    calls[call["id"]] = function
+            continue
         identity = message.get("tool_call_id")
-        if (phase not in {"baseline", "edit-check", "acceptance"} or message.get("role") != "tool"
-                or identity in ambiguous or call["tool_calls"][0]["id"] != identity):
+        if message.get("role") != "tool" or identity in ambiguous or identity not in calls:
             continue
         content = message.get("content")
-        if _fixed_check(config, call["tool_calls"][0]["function"], content) is None:
+        if _fixed_check(config, calls[identity], content) is None:
             continue
         result = redact(_result(content), config.secrets)
         output = result["output"]
@@ -400,7 +418,7 @@ def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size
         floor = _check_output_sample(result, floor_chars)
         original_bytes, floor_bytes = wire_size(content), wire_size(floor)
         if floor_bytes < original_bytes:
-            candidates.append((index + 1, identity, result, original_bytes, floor, floor_bytes, floor_chars))
+            candidates.append((index, identity, result, original_bytes, floor, floor_bytes, floor_chars))
     available = config.max_context_bytes - size + sum(row[3] - row[5] for row in candidates)
     if not candidates or available < 0:
         return messages, size, []
@@ -511,7 +529,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             result = _result(content)
             if result_index in superseded_checks:
                 marker = json.dumps({"context_elided": True,
-                    "note": "Past fixed-check argv omitted; not runnable."}, separators=(",", ":"))
+                    "note": "Past fixed-check arguments omitted; not runnable."}, separators=(",", ":"))
                 replace_string(function, "arguments", marker, index, identity, ["arguments"])
                 continue
             if function.get("name") == "update_plan" and result_index in plan_results and result_index != latest_plan:

@@ -225,6 +225,9 @@
         "run": {
           "type": "boolean"
         },
+        "run_check": {
+          "type": "boolean"
+        },
         "update_plan": {
           "type": "boolean"
         },
@@ -1502,6 +1505,9 @@
                 "type": "boolean"
               },
               "run": {
+                "type": "boolean"
+              },
+              "run_check": {
                 "type": "boolean"
               },
               "update_plan": {

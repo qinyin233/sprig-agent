@@ -102,6 +102,7 @@ edit_lines = true # also disabled when edit_file=false
 patch_files = true # needs read_file, edit_file and edit_lines
 file_action = true # mkdir/delete/move; also disabled when edit_file=false
 run = true
+run_check = true # model may propose a configured check by its 1-based index
 update_plan = true # bounded task checklist, not approval or acceptance
 question = true # exposed only with an interactive callback; human answers never approve actions
 skill = true # exposed only with explicit skills.dirs; loading never executes scripts

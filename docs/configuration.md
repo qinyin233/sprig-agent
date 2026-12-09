@@ -55,6 +55,8 @@ Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显�
 
 `[agent].check_after_edit=true` 可在模型一次工具响应中的文件编辑完成后运行同一组固定检查；默认关闭，要求非空 `checks`。CLI 用 `--check-after-edit` / `--no-check-after-edit` 覆盖。它让失败证据在模型宣布完成前进入正常循环，每条命令仍需新批准；最后一次模型请求后也不增加请求预算。阶段检查通过不能替代最终验收，详见[编辑后检查](edit-checks.md)。
 
+任务中，模型可以用 `run_check(index)` 按配置顺序请求一项固定检查，编号从 1 开始。批准界面显示实际 argv 和工作目录，模型只提供编号。工具定义按请求预留空间决定是否提供。执行结果用于本轮调试，任务结束时仍独立提议验收。可通过 `[tools].run_check=false` 或 `--disable-tool run_check` 关闭模型入口。
+
 `[agent].recover_output_limit=true` 允许一次输出截断恢复，占用 `max_steps` 中尚未使用的一步。它默认关闭，可由可信用户配置、profile 或 `--recover-output-limit` 开启。CLI 可用 `--no-recover-output-limit` 关闭。[模型输出配置](model-generation.md)
 
 ```sh

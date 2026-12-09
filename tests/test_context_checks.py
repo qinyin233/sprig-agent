@@ -279,6 +279,27 @@ class FixedCheckContextTests(unittest.TestCase):
         self.assertEqual(uncompressed, saved)
         self.assertFalse(unchanged["within_budget"])
 
+    def test_numbered_check_in_a_tool_batch_fits_without_changing_the_saved_failure(self):
+        path = "fixture.txt"
+        check = call("chosen", "run_check", {"index": 1})
+        check["tool_calls"].insert(0, call("read", "read_file", {"path": path})["tool_calls"][0])
+        long_output = 'progress "路径\\文件"\r\n' * 600 + "FIXTURE CHECK FAILURE\n"
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "Inspect the failure"},
+                   check, {"role": "tool", "tool_call_id": "read", "content": json.dumps({"path": path})},
+                   {"role": "tool", "tool_call_id": "chosen", "content": json.dumps(
+                       self.result(check=1, overall_acceptance=False, output=long_output))}]
+        original = copy.deepcopy(history)
+        config = replace(self.config, max_context_bytes=6000, context_keep_recent_messages=48)
+        selected, report = prepare_context(config, history, [], compact=True)
+        self.assertTrue(report["within_budget"])
+        self.assertEqual(report["after_bytes"], len(request_body(config, selected, [])))
+        self.assertEqual([row["tool_call_id"] for row in report["changes"]], ["chosen"])
+        observed = json.loads(selected[-1]["content"])
+        self.assertEqual((observed["check"], observed["returncode"], observed["overall_acceptance"]), (1, 1, False))
+        self.assertTrue(observed["output_context_truncated"])
+        self.assertTrue(observed["output"].endswith("FIXTURE CHECK FAILURE\n"))
+        self.assertEqual(history, original)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,7 @@ from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
 from .tools import (FILE_PAGE_BUDGET_ERROR, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
                     SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools)
+from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .attachments import snapshots as file_snapshots, snapshot_message
 from .message_origin import ORIGIN, application_message
@@ -599,7 +600,7 @@ class Agent:
         if self.config.read_only:
             prompt += "\nRead-only mode: inspect files and explain a plan. File writes and every command are disabled by the application."
         if self.config.checks:
-            prompt += "\nUser-defined acceptance argv (after you finish or a successful final-step edit): " + json.dumps(self.config.checks)
+            prompt += "\nConfigured checks in 1-based order; final acceptance runs independently: " + json.dumps(self.config.checks)
         if self.config.check_before_task:
             prompt += ("\nThe application also runs these checks before your first response as a baseline. "
                        "A baseline pass does not prove the requested work is complete. Use observed failures to guide "
@@ -812,6 +813,8 @@ class Agent:
     def _execute_model_tool(self, name, arguments, *, page_wire_budget=None):
         if name == "explore":
             return explore(self, arguments)
+        if name == "run_check" and not any(row["function"]["name"] == name for row in self._offered_schemas):
+            return {"error": "no configured check was offered in this request"}
         if name == "read_history":
             try:
                 if not isinstance(arguments, dict):
@@ -980,6 +983,10 @@ class Agent:
                 key = path_key(PurePosixPath(first).parts)
                 if any(path_key(PurePosixPath(path).parts) != key for path in paths):
                     optional.append(PATCH_FILES_SCHEMA)
+        if self.config.checks and self.config.tool_enabled("run_check"):
+            optional.append(tool_schema("run_check",
+                "Request a configured check by 1-based index. Requires fresh approval; final acceptance runs independently.",
+                {"index": {"type": "integer", "minimum": 1, "maximum": len(self.config.checks)}}, ["index"]))
         schemas = self.schemas
         for schema in optional:
             candidate = [*schemas, copy.deepcopy(schema)]
@@ -1712,7 +1719,7 @@ class Agent:
                                   + json.dumps(redact(result["syntax"], self.config.secrets), ensure_ascii=False))
                     elif name in {"file_action", "patch_files"}:
                         self.emit(content)
-                    elif name == "run":
+                    elif name in {"run", "run_check"}:
                         self.emit(json.dumps({key: value for key, value in result.items() if key != "output"}, ensure_ascii=False)
                                   if result.get("streamed") else content)
                     if patch_guidance and self._steer(messages, calls[index + 1:], tasks=patch_guidance):

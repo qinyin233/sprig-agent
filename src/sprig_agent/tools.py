@@ -529,7 +529,8 @@ class Tools:
             method = {"list_files": self.list_files, "glob": self.glob, "read_file": self.read_file,
                       "search": self.search, "grep": self.grep, "project_map": self.project_map,
                       "edit_file": self.edit_file, "edit_lines": self.edit_lines,
-                      "run": self.run, "update_plan": self.update_plan, "file_action": self.file_action,
+                      "run": self.run, "run_check": self.run_check, "update_plan": self.update_plan,
+                      "file_action": self.file_action,
                       "read_log": self.read_log, "question": self.question, "skill": self.skill, "mcp": self.mcp,
                       "web_fetch": self.web_fetch, "job": self.job, "lsp": self.lsp, "git_status": self.git_status,
                       "git_diff": self.git_diff}.get(name)
@@ -1992,6 +1993,26 @@ class Tools:
         if preview is not None and capture is None:
             result["log"] = {"saved": False, "reason": "command log storage unavailable before approval"}
         return self._retain_log(preview, capture, result)
+
+    def run_check(self, index):
+        self._require_tool("run_check")
+        if self.config.read_only:
+            return {"approved": False, "error": "read-only mode blocks command execution"}
+        if type(index) is not int or not 1 <= index <= len(self.config.checks):
+            raise ToolError("select a check number from the configured checks")
+        revision = self.jobs.revision
+        if self.jobs.unsettled():
+            raise ToolError("wait for owned background commands to settle before running a configured check")
+        owner = (self.config, self._conversation_version)
+        reads = self.read_versions.snapshot()
+        result = self.run(list(self.config.checks[index - 1]))
+        if self.jobs.revision != revision or self.jobs.unsettled():
+            result.update(outcome="uncertain", error="background state changed during the configured check")
+        if (reads and result.get("approved") is True and type(result.get("returncode")) is int
+                and result["returncode"] >= 0 and "error" not in result and not any(result.get(key) for key in
+                    ("timed_out", "output_limited", "outcome", "interrupted", "cancelled", "skipped"))):
+            self.revalidate_check_reads(reads, owner, revision)
+        return {"check": index, "overall_acceptance": False, **result}
 
     def run(self, argv, cwd=".", timeout=None, background=False, stdin="closed", *, backup=_MISSING):
         self._require_tool("run")

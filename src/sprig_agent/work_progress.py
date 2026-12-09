@@ -3,7 +3,7 @@ import json
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
-APPROVAL_ACTIONS = FILE_CHANGES | {"run", "mcp", "web_fetch", "job", "lsp"}
+APPROVAL_ACTIONS = FILE_CHANGES | {"run", "run_check", "mcp", "web_fetch", "job", "lsp"}
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
 
 
@@ -26,7 +26,7 @@ class WorkProgress:
             # An approved attempt can have uncertain effects. Reset exploration
             # without inferring a file change or check success from its output.
             self.reset_inspections()
-            if name == "run":
+            if name in {"run", "run_check"}:
                 self.approved_commands += 1
             if ((name in FILE_CHANGES or name=="lsp" and result.get("action") in {'rename','apply_code_action'}) and result.get("changed") is True and "error" not in result
                     and not any(result.get(flag) for flag in UNCERTAIN)):
