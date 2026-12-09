@@ -192,6 +192,37 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.calls, [])
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), tip)
 
+    async def test_merge_worktree_previews_conflicts_without_contacting_a_model(self):
+        from tests.test_worktrees import init_repo, git
+        head = init_repo(self.root)
+        target = self.parent / "conflicting task with spaces"
+        git(self.root, "worktree", "add", "--detach", str(target), head)
+        (target / "base.txt").write_bytes(b"task version\n")
+        git(target, "commit", "-qam", "task edit")
+        (self.root / "base.txt").write_bytes(b"destination version\n")
+        git(self.root, "commit", "-qam", "destination edit")
+        destination = git(self.root, "rev-parse", "HEAD")
+        provider = ScriptedProvider([])
+        app = self.app(provider)
+        async with app.run_test(size=(110, 36)) as pilot:
+            await self.send_text(pilot, "/merge-worktree " + str(target))
+            previewed = False
+            for _ in range(12):
+                await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen) or not app.busy)
+                if not app.busy:
+                    break
+                previous = app.screen
+                previewed |= "merge-tree" in previous.description
+                self.assertNotIn("--ff-only", previous.description)
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: app.screen is not previous)
+            await self.until(pilot, lambda: not app.busy)
+            self.assertTrue(previewed)
+            self.assertEqual(app.last_operation_status, 2)
+            self.assertEqual(provider.calls, [])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), destination)
+        self.assertEqual((self.root / "base.txt").read_bytes(), b"destination version\n")
+
     async def test_remove_worktree_denial_preserves_files_without_model_requests(self):
         from tests.test_worktrees import init_repo, git
         head = init_repo(self.root)

@@ -48,9 +48,15 @@ uv run --locked sprig --workdir /path/to/repo --list-worktrees
 
 在接收分支的工作目录中，TUI 或 `--chat` 可用 Enter 发送 `/integrate-worktree ../task-directory`。一次性入口为 `sprig --workdir /path/to/repo --integrate-worktree /path/to/task-directory`。审批展示接收分支、源目录、原提交、目标提交和受影响路径。每条 Git 命令单独批准，整个流程在本地运行。
 
-源目录须是同一仓库登记的关联工作树。它可以使用 detached HEAD，也可以保留未提交草稿。Sprig 取其明确核对过的提交，在接收分支是其祖先时执行快进。接收分支已包含源提交时直接报告 up to date。历史分叉时停在预检，交由用户选择合并方式。[Git 快进规则](https://git-scm.com/docs/git-merge#Documentation/git-merge.txt---ff-only)
+源目录须是同一仓库登记的关联工作树。它可以使用 detached HEAD，也可以保留未提交草稿。Sprig 取其明确核对过的提交，在接收分支是其祖先时执行快进。接收分支已包含源提交时直接报告 up to date。`/integrate-worktree` 遇到历史分叉会提示使用下面的合并入口。[Git 快进规则](https://git-scm.com/docs/git-merge)
 
 接收分支须清除暂存或已跟踪文件的本地修改。无关的未跟踪文件可以保留。目标路径与本地文件冲突、涉及链接或子模块、隐藏索引标志，或者已有未结算 Git 操作时，预检会停止。受影响路径最多 256 项，复查的本地文件正文合计至多 128 MiB。执行前检查当前提交、索引、路径及文件内容，检测审批期间变化。快进后复查接收分支和跟踪文件状态。若执行后无法完成核对，结果标为不确定，保留现场供用户检查。
+
+### 分叉后的合并
+
+在接收分支使用 `/merge-worktree PATH`，或在一次性命令中使用 `--merge-worktree PATH`。Sprig 先请你批准 `git merge-tree`，计算两个固定提交的结果。预览可写入 Git 对象。遇到冲突时报告 Git 返回的路径列表，两个分支、索引和工作文件保持原样。[Git 合并预览](https://git-scm.com/docs/git-merge-tree)
+
+无冲突时，Sprig 展示待交付的树摘要和受影响路径。核对后分别批准创建双父提交和交付这个提交。创建提交需要仓库本地配置 `user.name`、`user.email`，合并使用当前分支为第一父提交。外部合并驱动和启用签名的项目交由用户在 Git 中完成。交付前拒绝时，先前已生成的提交对象会在结果中列出，接收分支留在原提交。[Git 提交对象](https://git-scm.com/docs/git-commit-tree)
 
 会话和变更备份的保存目录也不能位于其他 Git 仓库内，包括原工作区、无关检出和 bare 仓库；在创建目录前检查目标的祖先。旧保存位置如在仓库内将拒绝打开，需先明确批准迁移到仓库外。这个检查不调用 Git 或模型，也不自动迁移、删除已有对话。
 

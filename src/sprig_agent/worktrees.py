@@ -132,7 +132,8 @@ def parse_worktrees(output):
     return records
 
 
-def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, integrate=False, cancel_event=None):
+def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, integrate=False, merge_diverged=False,
+                    cancel_event=None):
     """List, create, remove, or integrate an explicit local checkout.
 
     Every Git process uses the normal approved, bounded process runner. Git's
@@ -141,7 +142,8 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
     """
     if config.read_only or not config.tool_enabled("run"):
         return {"error": "worktree management requires enabled command execution and writable mode", "approved": False}
-    if (type(remove) is not bool or type(integrate) is not bool or remove and integrate
+    if (type(remove) is not bool or type(integrate) is not bool or type(merge_diverged) is not bool
+            or merge_diverged and not integrate or remove and integrate
             or (remove or integrate) and (path is None or ref != "HEAD")):
         return {"error": "worktree removal or integration requires a path and does not accept a revision", "approved": False}
     if not isinstance(ref, str) or not 1 <= len(ref) <= 256 or ref.startswith("-") or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in ref):
@@ -149,7 +151,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
     created, commands, add_attempted = False, 0, False
     removed = removal_attempted = retained = retain_attempted = target_released = False
     removal_guard = None
-    integration_guard, integration_attempted = None, False
+    integration_guard, integration_attempted, prepared_commit = None, False, None
     recovery_ref, phase, review = None, None, ""
     recovery_parent = None
     target_config_guards = []
@@ -296,14 +298,15 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
             base[1:1] = ["--no-replace-objects", "--literal-pathspecs"]
             base.extend(["-c", "core.ignorestat=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default"])
 
-        def run(arguments):
+        def run(arguments, *, allow_conflict=False):
             nonlocal commands
             result = redact(tools.execute("run", {"argv": arguments}), config.secrets)
             if result.get("approved") is True:
                 commands += 1
             if result.get("approved") is False:
                 raise _Stopped({"approved": False, "error": "worktree command rejected; no remaining commands executed"})
-            if ("error" in result or result.get("returncode") != 0 or result.get("timed_out")
+            code = result.get("returncode")
+            if ("error" in result or (code != 0 and not (allow_conflict and code == 1)) or result.get("timed_out")
                     or result.get("output_limited") or result.get("output_truncated") or result.get("outcome")):
                 raise _Stopped({"approved": result.get("approved", False),
                     "error": (result.get("error") if integrate else None)
@@ -313,7 +316,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
             if "[REDACTED]" in result["output"] or "\ufffd" in result["output"]:
                 raise _Stopped({"approved": True,
                     "error": "Git metadata was masked or could not be decoded exactly; command sequence stopped"})
-            return result["output"]
+            return (result["output"], code) if allow_conflict else result["output"]
 
         adding = False
         try:
@@ -379,7 +382,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
                 "-c", "filter." + driver + ".smudge=", "-c", "filter." + driver + ".process=",
                 "-c", "filter." + driver + ".required=false")]
             if integrate:
-                from .worktree_integration import IntegrationGuard, changed_paths
+                from .worktree_integration import IntegrationGuard, changed_paths, merge_preview
 
                 current = next((row for row in records if Path(row["path"]) == root), None)
                 if (current is None or current["head"] != commit or not current.get("branch")
@@ -392,13 +395,35 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
                     IntegrationGuard(tools, root, destination_git, common, current, target, gitdir, record, {})
                     return {"approved": True, "integrated": False, "up_to_date": True, "path": str(target),
                             "head": commit, "source_head": tip, "commands_approved": commands}
-                if ancestor != commit:
-                    raise WorktreeError("worktree histories have diverged; choose an explicit conflict resolution workflow")
+                diverged = ancestor != commit
+                if diverged and not merge_diverged:
+                    raise WorktreeError("worktree histories have diverged; use /merge-worktree or --merge-worktree to preview and integrate")
                 if any(key.lower().endswith(".mergeoptions") or key.lower() == "merge.verifysignatures" for key in keys):
                     raise WorktreeError("custom merge options or signature policy require manual Git integration")
                 overrides += [item for driver in sorted(drivers) for item in ("-c", "filter." + driver + ".clean=")]
+                result_tree = tip
+                if diverged:
+                    if any(key.lower().startswith("merge.") and key.lower().endswith(".driver") for key in keys):
+                        raise WorktreeError("custom merge drivers require manual Git integration")
+                    integration_guard = IntegrationGuard(tools, root, destination_git, common, current, target, gitdir, record, {})
+                    phase = "integration-inspect"
+                    review = (f"PREVIEW MERGE of {current['branch']} in {root}\n"
+                              f"Current commit: {commit}\nSource commit:  {tip}\nSource checkout: {target}\n"
+                              "Git can write preview objects while keeping the index and branch in place.\n")
+                    output, code = run([*base, *overrides, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                        "-z", commit, tip], allow_conflict=True)
+                    check()
+                    result_tree, conflicts = merge_preview(output, code, tools)
+                    if code == 1:
+                        return {"approved": True, "integrated": False, "verified": False, "conflicts": conflicts,
+                                "error": "merge preview found conflicts; resolve them in a separate checkout",
+                                "path": str(target), "previous_head": commit, "source_head": tip,
+                                "commands_approved": commands}
+                    if ("commit.gpgsign" in {key.lower() for key in keys}
+                            and run([*base, "config", "--type=bool", "--get", "commit.gpgsign"]).strip() != "false"):
+                        raise WorktreeError("configured commit signing requires manual Git integration")
                 changed = changed_paths(run([*base, *overrides, "diff", "--raw", "--no-abbrev", "--no-ext-diff",
-                                            "--no-textconv", "--no-renames", "-z", commit, tip, "--"]), tools)
+                                            "--no-textconv", "--no-renames", "-z", commit, result_tree, "--"]), tools)
                 integration_guard = IntegrationGuard(tools, root, destination_git, common,
                                                      current, target, gitdir, record, changed)
                 phase = "integration-inspect"
@@ -413,19 +438,29 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
                     raise WorktreeError("destination contains staged or modified tracked files")
                 if paths and run([*base, *overrides, "hash-object", "--", *paths]).splitlines() != [tracked[path] for path in paths]:
                     raise WorktreeError("affected files do not match their current committed content")
-                review = (f"FAST-FORWARD {current['branch']} in {root}\n"
-                          f"From {commit}\nTo   {tip}\nSource checkout: {target}\n"
+                review = (f"{'MERGE' if diverged else 'FAST-FORWARD'} {current['branch']} in {root}\n"
+                          f"From {commit}\nSource commit: {tip}\nSource checkout: {target}\n"
                           + "".join(f"{action} {path}\n" for path, (action, _) in changed.items()))
+                delivered = tip
+                if diverged:
+                    review += f"Reviewed merge tree: {result_tree}\n"
+                    candidate = run([*base, "-c", "user.useConfigOnly=true", "commit-tree", result_tree,
+                                     "-p", commit, "-p", tip, "--no-gpg-sign", "-m", "Merge task worktree"]).strip()
+                    if not COMMIT.fullmatch(candidate):
+                        raise WorktreeError("Git did not return the prepared merge commit")
+                    prepared_commit = delivered = candidate
+                    review += f"Prepared merge commit: {delivered}\n"
                 phase = "integrate"
                 run([*base, *overrides, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore",
-                     "--no-edit", "--no-stat", tip])
+                     "--no-edit", "--no-stat", delivered])
                 phase = None
                 if run(status):
                     raise WorktreeError("integrated checkout could not be verified at the reviewed commit")
-                integration_guard.verify(tip)
+                integration_guard.verify(delivered)
                 return {"approved": True, "integrated": True, "verified": True, "path": str(target),
-                        "branch": current["branch"], "previous_head": commit, "head": tip, "paths": len(changed),
-                        "commands_approved": commands, "git_network_disabled": True}
+                        "branch": current["branch"], "previous_head": commit, "head": delivered, "paths": len(changed),
+                        "commands_approved": commands, "git_network_disabled": True,
+                        **({"merge_commit": True, "source_head": tip, "tree": result_tree} if diverged else {})}
             if remove:
                 from .worktree_removal import RemovalGuard, clean_index
                 overrides += [item for driver in sorted(drivers) for item in ("-c", "filter." + driver + ".clean=")]
@@ -487,6 +522,7 @@ def worktree_action(config, approve, *, path=None, ref="HEAD", remove=False, int
             if integrate:
                 return {**result, "integrated": None if integration_attempted else False, "verified": False,
                         "path": str(target), "commands_approved": commands,
+                        **({"prepared_commit": prepared_commit} if prepared_commit is not None else {}),
                         **({"outcome": "uncertain", "recovery": "inspect the current branch, index and worktree"}
                            if integration_attempted else {})}
             if remove:

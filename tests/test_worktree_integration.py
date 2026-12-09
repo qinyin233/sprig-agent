@@ -34,8 +34,8 @@ class WorktreeIntegrationTests(unittest.TestCase):
         self.tip = git(self.source, "rev-parse", "HEAD")
         self.config = Config(self.root, "fixture", max_output=16000, timeout=15)
 
-    def integrate(self, approve=lambda _: True):
-        return worktree_action(self.config, approve, path=self.source, integrate=True)
+    def integrate(self, approve=lambda _: True, **options):
+        return worktree_action(self.config, approve, path=self.source, integrate=True, **options)
 
     def node(self):
         return git(self.root, "rev-parse", "HEAD")
@@ -115,6 +115,61 @@ class WorktreeIntegrationTests(unittest.TestCase):
         self.assertEqual(git(self.source, "rev-parse", "HEAD"), self.tip)
         self.assertFalse((self.root / ".git" / "MERGE_HEAD").exists())
 
+    def diverge(self):
+        (self.root / "destination.txt").write_bytes(b"from destination\n")
+        git(self.root, "add", "--", "destination.txt")
+        git(self.root, "commit", "-qm", "destination task")
+        return self.node()
+
+    def test_clean_diverged_delivery_creates_verified_two_parent_merge(self):
+        destination = self.diverge()
+        commands = []
+        result = self.integrate(lambda prompt: commands.append(command(prompt)) or True, merge_diverged=True)
+        self.assertTrue(result.get("verified"), result)
+        self.assertTrue(result["merge_commit"])
+        self.assertEqual(git(self.root, "show", "-s", "--format=%P", result["head"]).split(), [destination, self.tip])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD^{tree}"), result["tree"])
+        self.assertEqual(git(self.source, "rev-parse", "HEAD"), self.tip)
+        self.assertEqual((self.root / "destination.txt").read_bytes(), b"from destination\n")
+        self.assertEqual((self.root / "base.txt").read_bytes(), b"next\n")
+        self.assertEqual((self.root / "extra.txt").read_bytes(), b"added\n")
+        self.assertEqual([name for argv in commands for name in ("merge-tree", "commit-tree", "merge") if name in argv],
+                         ["merge-tree", "commit-tree", "merge"])
+
+    def test_conflict_preview_preserves_branch_index_and_existing_files(self):
+        edit = self.root / "base.txt"
+        edit.write_bytes(b"conflicting content\n")
+        git(self.root, "commit", "-qam", "conflicting edit")
+        head = self.node()
+        index = (self.root / ".git" / "index").read_bytes()
+        commands = []
+        result = self.integrate(lambda prompt: commands.append(command(prompt)) or True, merge_diverged=True)
+        self.assertFalse(result["integrated"], result)
+        self.assertEqual(result["conflicts"], ["base.txt"])
+        self.assertTrue(any("merge-tree" in argv for argv in commands))
+        self.assertTrue(all("merge" not in argv and "commit-tree" not in argv for argv in commands))
+        self.assertEqual(self.node(), head)
+        self.assertEqual((self.root / ".git" / "index").read_bytes(), index)
+        self.assertEqual(edit.read_bytes(), b"conflicting content\n")
+        self.assertFalse((self.root / ".git" / "MERGE_HEAD").exists())
+
+    def test_refusing_prepared_merge_delivery_leaves_destination_untouched(self):
+        destination = self.diverge()
+        result = self.integrate(lambda prompt: "merge" not in command(prompt), merge_diverged=True)
+        self.assertFalse(result["integrated"], result)
+        self.assertEqual(git(self.root, "cat-file", "-t", result["prepared_commit"]), "commit")
+        self.assertEqual(self.node(), destination)
+        self.assertEqual((self.root / "base.txt").read_bytes(), b"base\n")
+
+    def test_custom_merge_driver_stops_before_git_preview(self):
+        destination = self.diverge()
+        git(self.root, "config", "merge.fixture.driver", "echo fixture")
+        commands = []
+        result = self.integrate(lambda prompt: commands.append(command(prompt)) or True, merge_diverged=True)
+        self.assertIn("custom merge drivers", result["error"])
+        self.assertTrue(all("merge-tree" not in argv and "merge" not in argv for argv in commands))
+        self.assertEqual(self.node(), destination)
+
     def test_refused_verification_keeps_uncertain_result_after_approved_merge(self):
         merged = False
 
@@ -157,3 +212,14 @@ class WorktreeIntegrationTests(unittest.TestCase):
             status = cli.main(["--no-config", "--workdir", str(self.root), "--integrate-worktree", str(self.source)])
         self.assertEqual(status, 0, output.getvalue())
         self.assertEqual(json.loads(output.getvalue())["head"], self.tip)
+
+    def test_one_shot_merge_cli_delivers_diverged_history(self):
+        destination = self.diverge()
+        output = io.StringIO()
+        with (patch.object(cli, "approve", return_value=True), patch.object(cli, "Provider", side_effect=AssertionError),
+              redirect_stdout(output)):
+            status = cli.main(["--no-config", "--workdir", str(self.root), "--merge-worktree", str(self.source)])
+        self.assertEqual(status, 0, output.getvalue())
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["previous_head"], result["source_head"]), (destination, self.tip))
+        self.assertTrue(result["merge_commit"])

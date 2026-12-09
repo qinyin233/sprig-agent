@@ -417,6 +417,15 @@ class CommandLogTests(unittest.TestCase):
             logs.preview()
         self.assertEqual(path.read_bytes(), before)
 
+    def test_snapshot_waits_for_the_background_writer_before_opening_storage(self):
+        logs = self.tools().logs
+        self.save(logs)
+        with logs._write_lock, patch.object(logs, "_load", wraps=logs._load) as load:
+            with self.assertRaisesRegex(LogError, "command log writer is busy"):
+                logs.snapshot()
+            load.assert_not_called()
+        self.assertEqual(len(logs.list()["logs"]), 1)
+
     def test_hardlinked_payload_and_oversized_pending_cannot_be_used_or_removed(self):
         logs = self.tools().logs
         self.save(logs)

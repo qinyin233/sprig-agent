@@ -1,4 +1,4 @@
-"""Preflight an explicit fast-forward of a linked checkout's committed changes."""
+"""Preflight delivery of a linked checkout's committed changes."""
 
 from contextlib import ExitStack
 import hashlib
@@ -14,6 +14,24 @@ ORDINARY_MODES = {"100644", "100755", "000000"}
 OPERATION_MARKERS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "rebase-merge", "rebase-apply", "sequencer")
 
 
+def merge_preview(output, code, tools):
+    tree, separator, suffix = output.partition("\0")
+    if not separator or not COMMIT.fullmatch(tree) or (code == 0 and suffix):
+        raise WorktreeError("Git could not produce an exact merge preview")
+    paths = suffix.split("\0")
+    if paths.pop() or len(paths) > 256:
+        raise WorktreeError("Git conflict output is incomplete or exceeds the review limit")
+    for path in paths:
+        _reviewable_path(path, tools)
+    return tree, paths
+
+
+def _reviewable_path(path, tools):
+    if not path or str(PurePosixPath(path)) != path or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+        raise WorktreeError("worktree integration requires ordinary file changes with reviewable paths")
+    tools._parts(path)
+
+
 def changed_paths(output, tools):
     if not output:
         return {}
@@ -25,10 +43,9 @@ def changed_paths(output, tools):
         columns = header.removeprefix(":").split()
         if (not header.startswith(":") or len(columns) != 5 or set(columns[:2]) - ORDINARY_MODES
                 or not all(COMMIT.fullmatch(identity) for identity in columns[2:4])
-                or columns[4] not in {"A", "M", "D"} or path in changes or not path
-                or str(PurePosixPath(path)) != path or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)):
+                or columns[4] not in {"A", "M", "D"} or path in changes):
             raise WorktreeError("worktree integration requires ordinary file changes with reviewable paths")
-        tools._parts(path)
+        _reviewable_path(path, tools)
         changes[path] = (columns[4], columns[2])
     return changes
 

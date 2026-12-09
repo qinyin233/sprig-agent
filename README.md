@@ -94,7 +94,7 @@ uv run --locked sprig --workdir /path/to/repo --create-worktree ../repo-task
 uv run --locked sprig --workdir /path/to/repo-task --tui
 ```
 
-从固定提交创建 detached Git worktree，保留原目录的未提交修改。TUI 和聊天可用 `/worktrees` 列出、`/worktree ../新任务目录` 创建、`/integrate-worktree ../已提交任务目录` 快进交付、`/remove-worktree ../干净任务目录` 收尾。每次 Git 命令逐次批准，本地流程禁用 hooks、内容过滤器和 Git 网络传输。使用、恢复和隐私边界见 [worktree 工作流](docs/worktrees.md)。
+从固定提交创建 detached Git worktree，保留原目录的未提交修改。TUI 和聊天可用 `/worktrees` 列出、`/worktree ../新任务目录` 创建、`/integrate-worktree ../已提交任务目录` 快进交付、`/merge-worktree ../已提交任务目录` 预览并交付合并、`/remove-worktree ../干净任务目录` 收尾。每次 Git 命令逐次批准，本地流程禁用 hooks、内容过滤器和 Git 网络传输。使用、恢复和隐私边界见 [worktree 工作流](docs/worktrees.md)。
 
 ### Agnes 3.0 Flash 预设
 

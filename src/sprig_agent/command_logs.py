@@ -268,9 +268,8 @@ class CommandLogs:
         return state, hashlib.sha256(raw).hexdigest()
 
     def snapshot(self):
-        self._ready()
         try:
-            with self._open() as store:
+            with self._storage_access("command log writer is busy; retry reading the log"), self._open() as store:
                 return self._load(store)
         except FileNotFoundError:
             return {"version": 1, "records": []}, None
@@ -284,10 +283,10 @@ class CommandLogs:
         return result
 
     @contextmanager
-    def _writing(self):
+    def _storage_access(self, busy_message="command log writer is busy; no log was saved or evicted"):
         self._ready()
         if not self._write_lock.acquire(timeout=1):
-            raise LogError("command log writer is busy; no log was saved or evicted")
+            raise LogError(busy_message)
         try:
             self._ready()
             yield
@@ -329,7 +328,7 @@ class CommandLogs:
             row["status"].update(job_id=result["job_id"], state=result["state"], stdin_failed=bool(result.get("stdin_failed")))
         if not valid_status(row["status"]):
             raise LogError("command log requires a valid observed exit status")
-        with self._writing(), self._open(create=True) as store:
+        with self._storage_access(), self._open(create=True) as store:
             store.acquire(NAME)
             state, digest = self._load(store)
             if append_only:
@@ -464,7 +463,7 @@ class CommandLogs:
         if approve("DELETE retained command logs from this conversation only: " + json.dumps(selected)) is not True:
             return {"approved": False, "deleted": 0}
         self.check()
-        with self._writing(), self._open() as store:
+        with self._storage_access(), self._open() as store:
             store.acquire(NAME)
             current, current_digest = self._load(store)
             if current_digest != digest:
