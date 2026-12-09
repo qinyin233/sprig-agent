@@ -96,7 +96,18 @@ class NamedReadTests(unittest.TestCase):
                 self.assertIn("error", self.tools.execute("read_file", {**valid, **extra}))
             scan.assert_not_called()
         path.write_bytes(b"first\nsecond\n")
-        self.assertEqual(set(self.tools.execute("read_file", valid)), {"error"})
+        rejected = self.tools.execute("read_file", {**valid, "ranges": [[1, 1], [2, 4], [7, 8]]})
+        self.assertIn("end of the file", rejected["error"])
+        self.assertEqual(rejected["total_lines"], 2)
+        self.assertEqual(rejected["first_out_of_range"], [2, 4])
+        self.assertEqual(rejected["retry_ranges"], [[1, 1], [2, 2]])
+        self.assertTrue({"content", "sha256", "read_id"}.isdisjoint(rejected))
+        smaller = {"error": rejected["error"], "total_lines": 2}
+        with self.tools.limit_page("read_file", self.tools._result_wire_size(smaller)):
+            self.assertEqual(self.tools.execute("read_file", valid), smaller)
+        retry = self.tools.execute("read_file", {**valid, "ranges": rejected["retry_ranges"]})
+        self.assertEqual(retry["content"], "1: first\n2: second\n")
+        self.assertTrue(retry["read_id"].endswith("-1"))
         path.write_bytes(b"first\n" + b"sk-" + b"z" * 30 + b"\nthird\n")
         self.assertEqual(set(self.tools.execute("read_file", valid)), {"error"})
         secret = "fixture-private-value"

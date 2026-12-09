@@ -1063,7 +1063,7 @@ class Tools:
 
     def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, **metadata):
         output_cap = self.config.max_output if output_cap is None else output_cap
-        selected, content_bytes, range_index = [], 0, 0
+        selected, content_bytes, range_index, number = [], 0, 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
         if ranges:
             for number, line in enumerate(io.StringIO(text, newline=""), 1):
@@ -1081,14 +1081,22 @@ class Tools:
                     range_index += 1
                     if range_index == len(ranges):
                         break
-        if range_index != len(ranges):
-            raise ToolError("a requested range extends beyond the end of the file")
-
         self._check_cancelled()
         self._parts(path)
+        secrets = self.config.secrets
+        if range_index != len(ranges):
+            error = {"error": "a requested range extends beyond the end of the file"}
+            retry_ranges = [[start, min(end, number)] for start, end in ranges if start <= number]
+            limit = {**error, "total_lines": number}
+            guidance = {**limit, "first_out_of_range": ranges[range_index], "retry_ranges": retry_ranges}
+            for candidate in (guidance, limit):
+                if (max(encoded_size(candidate), encoded_size(redact(candidate, secrets))) <= output_cap
+                        and self._file_result_fits(candidate)
+                        and (wire_cap is None or self._result_wire_size(candidate) <= wire_cap)):
+                    return candidate
+            return error
         result = {"path": path, "content": "".join(selected), "ranges": ranges, "line_numbers": True,
                   "range_complete": True, **metadata}
-        secrets = self.config.secrets
 
         def check_output(value):
             if max(encoded_size(value), encoded_size(redact(value, secrets))) > output_cap:
