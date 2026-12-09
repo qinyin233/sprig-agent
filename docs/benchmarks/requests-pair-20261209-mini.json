@@ -1,0 +1,555 @@
+{
+  "schema": 2,
+  "scope": "one repository mini SDK task; no overall performance or top-agent parity claim",
+  "model_mode": "upstream_backend_transport",
+  "client": "mini",
+  "client_version": "2.4.6",
+  "sdk_sources_sha256": "0e69b25a0d648c733fbeea0084a442721d010e1457dd378d9acce66044cf16f6",
+  "client_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+  "client_dependency_versions": {
+    "mini-swe-agent": "2.4.6",
+    "litellm": "1.103.2",
+    "openai": "2.54.0",
+    "requests": "2.34.2",
+    "mcp": null
+  },
+  "driver_sha256": "1b2a31e5cba57047986b800fb8ac8b5149676eef9fab62f3046c0888e57c2186",
+  "environment_sha256": "b658e9acea52c3b4a1c8b6972ad45f0a887eba263a37d44d09d8b5578cf95cd9",
+  "shell_relay_sha256": "da3dfb7feb72ddf6de7651a3016dc6c35a93d8ba4accd2c7315da282f599ca53",
+  "transport_sha256": "55e893425216a5cd109c0f716895770c7a4730fd4c1632be9bf76ab8d6edaea3",
+  "config_sha256": "b539a8965f5bf41dd0f32daafa5d2db22581923d13812fa378fd09569b9d6b0c",
+  "recorded_at_utc": "2026-12-09T15:35:04.569403+00:00",
+  "python": "3.12.12",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "case": "requests-json-error-pickling",
+  "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+  "verifier_sha256": "d84f5851c2a3fcfe6b9c79c44941c44113aa6135c2eb652e30ecdbe768917e72",
+  "repository_task": {
+    "protocol": 1,
+    "repository": "psf/requests",
+    "issue": 6628,
+    "reference_pr": 6629,
+    "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+    "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+    "acceptance_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+    "acceptance_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+    "snapshot_files": 40,
+    "expected_checks": 58,
+    "backend_checks": 29,
+    "backends": [
+      "stdlib",
+      "simplejson"
+    ],
+    "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+    "adapter_sha256": "ba373c4eb218046176ee9c01bd611471d502f704875fc0818845bd3c2a89dcb9",
+    "comparison_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+    "comparison_environment_versions": {
+      "sprig-agent": "0.1.0",
+      "simplejson": "3.20.2",
+      "requests": "2.34.2",
+      "mini-swe-agent": "2.4.6",
+      "litellm": "1.103.2",
+      "openai": "2.54.0",
+      "pytest": "8.4.2"
+    }
+  },
+  "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+  "verifier_intact": true,
+  "model": "deepseek-flash-2",
+  "sdk_model_route": "openai/deepseek-flash-2",
+  "base_url": "https://api.llm.ustc.edu.cn/v1",
+  "max_steps": 12,
+  "stream": false,
+  "check_before_task": true,
+  "baseline_status": "failed",
+  "model_task_sha256": "ae801aea8c4c2e38788c179a84c3aeb1a80a8b77197f695214642a5d2f21d66b",
+  "request_timeout_seconds": 120.0,
+  "command_timeout_seconds": 60,
+  "generation_options": {
+    "max_tokens": 2048
+  },
+  "max_context_bytes": 131072,
+  "context_budget": "actual serialized HTTP JSON body",
+  "automatic_retries": false,
+  "cost": null,
+  "request_pacing": {
+    "interval_seconds": 0.0,
+    "backend_starts": 12,
+    "wait_ms": 0.0,
+    "source_sha256": "d51ef39ffd6cc5eb44264b807e6945083f20d515ccc8071394523cb929dc5a40",
+    "scope": "backend invocation starts; HTTP may be blocked by validation",
+    "automatic_retries": false
+  },
+  "sdk_wall_time_limit_seconds": 0,
+  "model_queries": 12,
+  "requests": [
+    {
+      "backend_invocation": 1,
+      "outcome": "success",
+      "elapsed_ms": 3005.248,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 2,
+      "outcome": "success",
+      "elapsed_ms": 2016.584,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 3,
+      "outcome": "success",
+      "elapsed_ms": 2290.07,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 4,
+      "outcome": "success",
+      "elapsed_ms": 2939.491,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 5,
+      "outcome": "success",
+      "elapsed_ms": 1790.425,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 6,
+      "outcome": "success",
+      "elapsed_ms": 8228.096,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 7,
+      "outcome": "success",
+      "elapsed_ms": 7347.546,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 8,
+      "outcome": "success",
+      "elapsed_ms": 8122.117,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 9,
+      "outcome": "success",
+      "elapsed_ms": 3333.354,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 10,
+      "outcome": "success",
+      "elapsed_ms": 1967.224,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 11,
+      "outcome": "success",
+      "elapsed_ms": 3106.785,
+      "http_attempts": 1
+    },
+    {
+      "backend_invocation": 12,
+      "outcome": "success",
+      "elapsed_ms": 17108.891,
+      "http_attempts": 1
+    }
+  ],
+  "http_attempts": 12,
+  "request_measurements": {
+    "available": true,
+    "scope": "mini HTTP transport; complete bounded body is transport success, SDK validation is separate",
+    "attempts": 12,
+    "not_attempted": 0,
+    "outcomes": {
+      "success": 12,
+      "error": 0,
+      "cancelled": 0
+    },
+    "failures": {},
+    "request_bytes": 387747,
+    "response_bytes": 17995,
+    "elapsed_ms": 60107.063,
+    "usage": {
+      "prompt_tokens": {
+        "reported_sum": 105493,
+        "known_requests": 12,
+        "unknown_requests": 0,
+        "complete_sum": 105493
+      },
+      "completion_tokens": {
+        "reported_sum": 2555,
+        "known_requests": 12,
+        "unknown_requests": 0,
+        "complete_sum": 2555
+      },
+      "total_tokens": {
+        "reported_sum": 108048,
+        "known_requests": 12,
+        "unknown_requests": 0,
+        "complete_sum": 108048
+      }
+    },
+    "recent_limit": 128,
+    "recent_dropped": 0,
+    "recent": [
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 6009,
+        "response_bytes": 892,
+        "elapsed_ms": 1920.817,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 1710,
+          "completion_tokens": 58,
+          "total_tokens": 1768
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 7133,
+        "response_bytes": 1055,
+        "elapsed_ms": 2011.023,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 2120,
+          "completion_tokens": 106,
+          "total_tokens": 2226
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 8639,
+        "response_bytes": 1156,
+        "elapsed_ms": 2286.228,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 2507,
+          "completion_tokens": 133,
+          "total_tokens": 2640
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 21300,
+        "response_bytes": 1105,
+        "elapsed_ms": 2934.028,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 5888,
+          "completion_tokens": 130,
+          "total_tokens": 6018
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 31180,
+        "response_bytes": 991,
+        "elapsed_ms": 1784.4,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 8517,
+          "completion_tokens": 94,
+          "total_tokens": 8611
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 37837,
+        "response_bytes": 2738,
+        "elapsed_ms": 8223.717,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 10228,
+          "completion_tokens": 469,
+          "total_tokens": 10697
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 41393,
+        "response_bytes": 2190,
+        "elapsed_ms": 7342.375,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 11138,
+          "completion_tokens": 399,
+          "total_tokens": 11537
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 45270,
+        "response_bytes": 1602,
+        "elapsed_ms": 8113.109,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 12320,
+          "completion_tokens": 247,
+          "total_tokens": 12567
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 46457,
+        "response_bytes": 916,
+        "elapsed_ms": 3327.919,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 12600,
+          "completion_tokens": 67,
+          "total_tokens": 12667
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 46960,
+        "response_bytes": 916,
+        "elapsed_ms": 1961.511,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 12700,
+          "completion_tokens": 63,
+          "total_tokens": 12763
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 47464,
+        "response_bytes": 1055,
+        "elapsed_ms": 3100.624,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 12805,
+          "completion_tokens": 122,
+          "total_tokens": 12927
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 48105,
+        "response_bytes": 3379,
+        "elapsed_ms": 17101.312,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 12960,
+          "completion_tokens": 667,
+          "total_tokens": 13627
+        },
+        "finish_reason": null,
+        "error_code": null,
+        "policy_failure": null
+      }
+    ],
+    "body_encoding": "identity; HTTP headers excluded"
+  },
+  "outcome": "limits_exceeded",
+  "acceptance_passed": false,
+  "elapsed_ms": 494509.11,
+  "active_ms": 79784.41,
+  "approvals": {
+    "requests": 13,
+    "accepted": 9,
+    "rejected": 4,
+    "wait_ms": 414724.699
+  },
+  "tools": [
+    {
+      "tool": "baseline",
+      "active_ms": 2954.802,
+      "result_bytes": 1395,
+      "approved": true,
+      "returncode": 1,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 730.241,
+      "result_bytes": 762,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 941.429,
+      "result_bytes": 962,
+      "approved": true,
+      "returncode": 128,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 908.286,
+      "result_bytes": 16999,
+      "approved": true,
+      "returncode": 1,
+      "timed_out": false,
+      "output_limited": true
+    },
+    {
+      "tool": "bash",
+      "active_ms": 892.634,
+      "result_bytes": 8678,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 770.005,
+      "result_bytes": 5883,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 1432.734,
+      "result_bytes": 1075,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 1045.055,
+      "result_bytes": 1783,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 283.0,
+      "result_bytes": 19,
+      "approved": false,
+      "returncode": null,
+      "timed_out": null,
+      "output_limited": null
+    },
+    {
+      "tool": "bash",
+      "active_ms": 311.596,
+      "result_bytes": 19,
+      "approved": false,
+      "returncode": null,
+      "timed_out": null,
+      "output_limited": null
+    },
+    {
+      "tool": "bash",
+      "active_ms": 590.653,
+      "result_bytes": 136,
+      "approved": true,
+      "returncode": 0,
+      "timed_out": false,
+      "output_limited": false
+    },
+    {
+      "tool": "bash",
+      "active_ms": 303.187,
+      "result_bytes": 19,
+      "approved": false,
+      "returncode": null,
+      "timed_out": null,
+      "output_limited": null
+    },
+    {
+      "tool": "bash",
+      "active_ms": 260.284,
+      "result_bytes": 19,
+      "approved": false,
+      "returncode": null,
+      "timed_out": null,
+      "output_limited": null
+    }
+  ],
+  "independent_post_check": {
+    "status": "failed",
+    "collected": 58,
+    "checks_passed": 12,
+    "skipped": 0,
+    "backends": {
+      "stdlib": 6,
+      "simplejson": 6
+    }
+  }
+}
