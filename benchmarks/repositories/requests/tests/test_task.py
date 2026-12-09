@@ -116,12 +116,19 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
                 self.assertNotIn("fixture-private-marker", json.dumps(report))
 
     def test_done_without_repair_cannot_pass_the_real_acceptance(self):
+        approvals = []
         with backend("chat_completions", ["Done"]) as (url, captured):
             report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=1),
-                                           case_adapter=self.adapter, confirm=lambda _: True)
+                                           case_adapter=self.adapter, confirm=lambda text: approvals.append(text) or True,
+                                           post_check=entry.load_contract().post_check)
         self.assertFalse(report["acceptance_passed"], report)
         self.assertTrue(report["verifier_intact"])
         self.assertEqual(len(captured), 1)
+        self.assertEqual(len(approvals), 2)
+        self.assertEqual(report["approvals"]["requests"], 1)
+        self.assertEqual(report["independent_post_check"], {
+            "status": "failed", "collected": 58, "checks_passed": 12, "skipped": 0,
+            "backends": {"stdlib": 6, "simplejson": 6}})
 
     def test_refused_actions_never_claim_acceptance(self):
         with backend("chat_completions", self.repair_calls()) as (url, _):
@@ -140,10 +147,14 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         calls = [("bash" + str(index), "bash", {"command": command}) for index, command in enumerate(commands)]
         with backend("chat_completions", calls) as (url, captured):
             report = entry.load_mini().run_case(self.adapter.case, self.options(url), case_adapter=self.adapter, confirm=lambda _: True,
-                                               environment_lock=ROOT / "benchmarks/repositories/requests/uv.lock")
+                                               environment_lock=ROOT / "benchmarks/repositories/requests/uv.lock",
+                                               post_check=entry.load_contract().post_check)
         self.assertTrue(report["acceptance_passed"], report)
         self.assertTrue(report["verifier_intact"])
         self.assertEqual(len(captured), 3)
         self.assertNotIn("fixture-private-marker", json.dumps(report))
         self.assertEqual(report["client_lock_sha256"], self.adapter.metadata["comparison_lock_sha256"])
         self.assertEqual(report["client_dependency_versions"]["mini-swe-agent"], "2.4.6")
+        self.assertEqual(report["independent_post_check"], {
+            "status": "passed", "collected": 58, "checks_passed": 58, "skipped": 0,
+            "backends": {"stdlib": 29, "simplejson": 29}})

@@ -43,10 +43,15 @@ def prepare(target, adapter):
             "verifier_sha256": signature, "repository_task": adapter.metadata}
 
 
-def self_test(adapter, fixture):
+def load_contract():
     spec = importlib.util.spec_from_file_location("requests_fixed_acceptance_contract", REPO / "benchmarks/repositories/requests/oracle.py")
     contract = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(contract)
+    return contract
+
+
+def self_test(adapter, fixture):
+    contract = load_contract()
     rows = []
     for phase in ("base", "reference"):
         with bench.disposable() as parent:
@@ -117,10 +122,14 @@ def main():
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--compact-context", action="store_true")
+    parser.add_argument("--independent-post-check", action="store_true",
+                        help="request approval for a separate fixed check after the client stops")
     args = parser.parse_args()
     try:
         if args.report and (args.report.exists() or args.report.is_symlink() or not args.report.parent.is_dir()):
             parser.error("--report must be new with an existing parent")
+        if args.independent_post_check and not args.run:
+            parser.error("--independent-post-check requires --run")
         if args.fetch:
             report = task_module.fetch(args.fixture)
         else:
@@ -154,9 +163,13 @@ def main():
                     parser.error("live run requires a process environment API key")
                 options["api_key"] = key
                 entry = load_mini().run_case if args.client == "mini" else bench.run_case
+                runtime = {}
+                if args.client == "mini":
+                    runtime["environment_lock"] = REPO / "benchmarks/repositories/requests/uv.lock"
+                if args.independent_post_check:
+                    runtime["post_check"] = load_contract().post_check
                 report = entry(adapter.case, options, case_adapter=adapter, request_interval=args.request_interval,
-                    **({"environment_lock": REPO / "benchmarks/repositories/requests/uv.lock"} if args.client == "mini" else {}),
-                    emit=lambda text: print(terminal_text(redact(text, key)), file=sys.stderr, flush=True))
+                    emit=lambda text: print(terminal_text(redact(text, key)), file=sys.stderr, flush=True), **runtime)
         report["recorded_at_utc"] = datetime.now(timezone.utc).isoformat()
         rendered = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         print(rendered, end="")

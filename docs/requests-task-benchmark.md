@@ -46,6 +46,8 @@ uv run --project benchmarks/repositories/requests --locked python -I -B scripts/
 
 凭据使用 `SPRIG_API_KEY` / `OPENAI_API_KEY`；Agnes HTTPS 原点也接受 `AGNES_API_KEY`。不要在命令参数、文件或报告中写入密钥。两条真实入口要求交互式终端，不提供自动批准参数。Windows mini 需要 Git Bash，POSIX 需要 Bash；POSIX 使用相同命令及相应外部路径。
 
+给两个 `--run` 命令都加上 `--independent-post-check`，可在客户端结束后为一次性候选单独请求固定验收。即使客户端用尽轮次或因提供商错误提前退出，仍可取得 58 项检查的通过数和两个后端各自的结果。拒绝、取消或不完整输出保留相应状态。后置检查单列在报告的 `independent_post_check` 中，原运行的完成状态和审批计数照常记录。
+
 可以显式指定 `--wire-api`、`--stream`、`--max-steps`、`--max-tokens`、`--max-context-bytes`、`--request-timeout`、`--request-interval` 以及生成参数。`--no-thinking` 只表示不加入 Sprig 预设；服务是否关闭推理取决于明确的提供商参数。详见[模型生成设置](model-generation.md)。比较需要对齐实际参数和环境，mini 不支持的运行控制会被拒绝。
 
 ## 运行环境与进程边界

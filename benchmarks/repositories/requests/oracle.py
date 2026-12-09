@@ -158,6 +158,13 @@ def validate_worker(result, backend):
             or any(result.get(name) for name in ("error", "timed_out", "output_limited", "output_truncated", "outcome"))):
         raise ValueError("acceptance worker did not complete")
     data = json.loads(result.get("output", ""), object_pairs_hook=unique_object)
+    validate_backend(data, backend)
+    if result["returncode"] != (0 if data["passed"] else 1):
+        raise ValueError("acceptance worker exit code disagrees with the result")
+    return data
+
+
+def validate_backend(data, backend):
     if (not isinstance(data, dict) or set(data) != {"schema", "backend", "collected", "checks_passed", "failed", "skipped", "passed"}
             or data["schema"] != 1 or type(data["schema"]) is not int or data["backend"] != backend
             or type(data["collected"]) is not int or data["collected"] != 29
@@ -165,9 +172,38 @@ def validate_worker(result, backend):
             or type(data["skipped"]) is not int or data["skipped"] != 0 or type(data["passed"]) is not bool
             or not isinstance(data["failed"], list) or any(not isinstance(name, str) or name not in IDS for name in data["failed"])
             or data["failed"] != sorted(set(data["failed"])) or data["checks_passed"] + len(data["failed"]) != 29
-            or data["passed"] != (not data["failed"]) or result["returncode"] != (0 if data["passed"] else 1)):
+            or data["passed"] != (not data["failed"])):
         raise ValueError("invalid acceptance worker result")
-    return data
+
+
+def post_check(result):
+    """Publish only complete, consistent counts from the approved supervisor."""
+    if result.get("approved") is False:
+        return {"status": "rejected"}
+    if (result.get("approved") is not True or type(result.get("returncode")) is not int
+            or result["returncode"] not in (0, 1)
+            or "error" in result or any(result.get(key) for key in
+                ("timed_out", "output_limited", "output_truncated", "interrupted", "cancelled", "skipped", "outcome"))):
+        return {"status": "incomplete"}
+    try:
+        data = json.loads(result["output"], object_pairs_hook=unique_object)
+        if (not isinstance(data, dict)
+                or set(data) != {"schema", "valid", "passed", "collected", "checks_passed", "skipped", "backends"}
+                or type(data["schema"]) is not int or data["schema"] != 1 or data["valid"] is not True
+                or not isinstance(data["backends"], list) or len(data["backends"]) != 2):
+            raise ValueError("invalid acceptance supervisor result")
+        rows = data["backends"]
+        for name, row in zip(("stdlib", "simplejson"), rows):
+            validate_backend(row, name)
+        counts = {key: sum(row[key] for row in rows) for key in ("collected", "checks_passed", "skipped")}
+        passed = all(row["passed"] for row in rows)
+        if (data["passed"] is not passed or result["returncode"] != (0 if passed else 1)
+                or any(type(data[key]) is not int or data[key] != value for key, value in counts.items())):
+            raise ValueError("acceptance supervisor counts disagree with backend results")
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return {"status": "incomplete"}
+    return {"status": "passed" if passed else "failed", **counts,
+            "backends": {row["backend"]: row["checks_passed"] for row in rows}}
 
 
 def supervise():

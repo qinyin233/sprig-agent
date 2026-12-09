@@ -163,6 +163,26 @@ class RequestsBenchmarkTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 oracle.validate_worker(value, "stdlib")
 
+    def test_post_check_publishes_only_consistent_verified_counts(self):
+        for passed, count in ((True, 58), (False, 56)):
+            body = {"schema": 1, "valid": True, "passed": passed, "collected": 58, "checks_passed": count,
+                    "skipped": 0, "backends": [json.loads(self.good_worker(name, passed)["output"])
+                                              for name in ("stdlib", "simplejson")]}
+            result = {"approved": True, "returncode": 0 if passed else 1, "output": json.dumps(body)}
+            self.assertEqual(oracle.post_check(result),
+                             {"status": "passed" if passed else "failed", "collected": 58, "checks_passed": count,
+                              "skipped": 0, "backends": {"stdlib": count // 2, "simplejson": count // 2}})
+            rejected = oracle.post_check({**result, "approved": False})
+            self.assertEqual(rejected, {"status": "rejected"})
+            failures = [{"timed_out": True}, {"output_truncated": True}, {"returncode": not passed},
+                        {"returncode": 1 - result["returncode"]}, {"output": '{"valid":true,"valid":false}'}]
+            for invalid in ({"checks_passed": 57}, {"valid": False}, {"skipped": False},
+                            {"backends": body["backends"][::-1]}, {"backends": body["backends"][:1]}):
+                failures.append({"output": json.dumps({**body, **invalid})})
+            for invalid in failures:
+                with self.subTest(passed=passed, invalid=invalid):
+                    self.assertEqual(oracle.post_check({**result, **invalid}), {"status": "incomplete"})
+
     def test_calibration_rejects_a_different_baseline_failure_pattern(self):
         adapter = entry.task_module.RequestsTask(self.fixture)
         baseline = {"schema": 1, "valid": True, "passed": False, "collected": 58, "checks_passed": 56,
