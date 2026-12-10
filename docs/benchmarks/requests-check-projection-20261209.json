@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "scope": "one repository Sprig task; no overall performance or competitor ranking claim",
+  "case": "requests-json-error-pickling",
+  "category": "repository-bug",
+  "language": "python",
+  "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+  "verifier_sha256": "75a1347f51300a4d3bc9c62966ed68042aea0d03e1b9c46dfd52fb9ee6f4e03d",
+  "verifier_intact": true,
+  "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+  "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+  "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+  "driver_sha256": "8698d3bf820f0a5bdeff56f1c03f692704dd159a408d0fe14615d7c66f20d50a",
+  "python": "3.12.12",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "node": null,
+  "request_timeout_seconds": 120.0,
+  "request_deadline_seconds": 300,
+  "command_timeout_seconds": 60,
+  "generation_options": {
+    "max_tokens": 2048
+  },
+  "model": "deepseek-flash-2",
+  "base_url": "https://api.llm.ustc.edu.cn/v1",
+  "wire_api": "chat_completions",
+  "stream": false,
+  "request_usage": false,
+  "max_steps": 12,
+  "check_before_task": true,
+  "baseline_status": "failed",
+  "check_after_edit": false,
+  "preserve_reasoning": false,
+  "recover_output_limit": false,
+  "max_context_bytes": 131072,
+  "compact_context": false,
+  "synthetic_history": false,
+  "outcome": "provider_error",
+  "acceptance_passed": false,
+  "elapsed_ms": 84164.643,
+  "active_ms": 57615.543,
+  "approvals": {
+    "requests": 1,
+    "accepted": 1,
+    "rejected": 0,
+    "wait_ms": 26549.101
+  },
+  "tools": [
+    {
+      "tool": "run",
+      "active_ms": 2193.094,
+      "result_bytes": 1395,
+      "diagnostics": {
+        "error": false,
+        "approved": true,
+        "timed_out": false,
+        "output_limited": false,
+        "returncode": 1
+      }
+    },
+    {
+      "tool": "list_files",
+      "active_ms": 0.614,
+      "result_bytes": 422,
+      "diagnostics": {
+        "error": false,
+        "truncated": false,
+        "listed_entries": 10,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 67.208,
+      "result_bytes": 404,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 40,
+        "bytes_read": 412614,
+        "entries_scanned": 44,
+        "skipped_files": 0,
+        "output_mode": "files",
+        "matched_files": 7,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 0.96,
+      "result_bytes": 4307,
+      "diagnostics": {
+        "error": false,
+        "truncated": false,
+        "content_bytes": 3811,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "list_files",
+      "active_ms": 0.644,
+      "result_bytes": 593,
+      "diagnostics": {
+        "error": false,
+        "truncated": false,
+        "listed_entries": 13,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 2.331,
+      "result_bytes": 1045,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 1,
+        "bytes_read": 1451,
+        "entries_scanned": 0,
+        "skipped_files": 0,
+        "matched_lines": 2,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 6.382,
+      "result_bytes": 8708,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 1,
+        "bytes_read": 35217,
+        "entries_scanned": 0,
+        "skipped_files": 0,
+        "matched_lines": 9,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    }
+  ],
+  "edit_preflight": [],
+  "requests": {
+    "available": true,
+    "scope": "current provider instance; not persisted or sent to the model",
+    "attempts": 4,
+    "not_attempted": 0,
+    "outcomes": {
+      "success": 3,
+      "error": 1,
+      "cancelled": 0
+    },
+    "failures": {
+      "output_limit": 1
+    },
+    "request_bytes": 77105,
+    "response_bytes": 14085,
+    "elapsed_ms": 53306.689,
+    "usage": {
+      "prompt_tokens": {
+        "reported_sum": 20101,
+        "known_requests": 4,
+        "unknown_requests": 0,
+        "complete_sum": 20101
+      },
+      "completion_tokens": {
+        "reported_sum": 2843,
+        "known_requests": 4,
+        "unknown_requests": 0,
+        "complete_sum": 2843
+      },
+      "total_tokens": {
+        "reported_sum": 22944,
+        "known_requests": 4,
+        "unknown_requests": 0,
+        "complete_sum": 22944
+      }
+    },
+    "recent_limit": 128,
+    "recent_dropped": 0,
+    "recent": [
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 12198,
+        "response_bytes": 983,
+        "elapsed_ms": 1494.06,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 3300,
+          "completion_tokens": 77,
+          "total_tokens": 3377
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 13625,
+        "response_bytes": 941,
+        "elapsed_ms": 1331.428,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 3667,
+          "completion_tokens": 72,
+          "total_tokens": 3739
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 19614,
+        "response_bytes": 3213,
+        "elapsed_ms": 11333.278,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 5142,
+          "completion_tokens": 646,
+          "total_tokens": 5788
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "error",
+        "http_status": 200,
+        "request_bytes": 31668,
+        "response_bytes": 8948,
+        "elapsed_ms": 39147.923,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 7992,
+          "completion_tokens": 2048,
+          "total_tokens": 10040
+        },
+        "finish_reason": "length",
+        "error_code": "output_limit"
+      }
+    ]
+  },
+  "request_pacing": {
+    "interval_seconds": 0.0,
+    "backend_starts": 4,
+    "wait_ms": 0.0,
+    "source_sha256": "d51ef39ffd6cc5eb44264b807e6945083f20d515ccc8071394523cb929dc5a40",
+    "scope": "backend invocation starts; HTTP may be blocked by validation",
+    "automatic_retries": false
+  },
+  "tool_diagnostics": {
+    "source_sha256": "9c9be543272b647b57b846325bc5087eedf35b7d4a8ceb5b44f020472b2be553",
+    "recent_inspection_limit": 128,
+    "scope": "numeric and fixed-status tool results; repeats require identical arguments/output apart from read_id within the retained window; no inspection skipped"
+  },
+  "repository_task": {
+    "protocol": 1,
+    "repository": "psf/requests",
+    "issue": 6628,
+    "reference_pr": 6629,
+    "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+    "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+    "acceptance_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+    "acceptance_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+    "snapshot_files": 40,
+    "expected_checks": 58,
+    "backend_checks": 29,
+    "backends": [
+      "stdlib",
+      "simplejson"
+    ],
+    "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+    "adapter_sha256": "ba373c4eb218046176ee9c01bd611471d502f704875fc0818845bd3c2a89dcb9",
+    "comparison_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+    "comparison_environment_versions": {
+      "sprig-agent": "0.1.0",
+      "simplejson": "3.20.2",
+      "requests": "2.34.2",
+      "mini-swe-agent": "2.4.6",
+      "litellm": "1.103.2",
+      "openai": "2.54.0",
+      "pytest": "8.4.2"
+    }
+  },
+  "independent_post_check": {
+    "status": "failed",
+    "collected": 58,
+    "checks_passed": 12,
+    "skipped": 0,
+    "backends": {
+      "stdlib": 6,
+      "simplejson": 6
+    }
+  },
+  "recorded_at_utc": "2026-12-09T15:56:30.009929+00:00"
+}

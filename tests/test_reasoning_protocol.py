@@ -241,6 +241,7 @@ class ReasoningProtocolTests(unittest.TestCase):
         projected = provider_messages(config, history)
         self.assertEqual([item["role"] for item in projected], ["system", "user", "user"])
         self.assertIn("Application fixed-check observation", projected[1]["content"])
+        self.assertIn(identity, projected[1]["content"])
         self.assertIs(projected[2]["content"], result["content"])
         self.assertEqual(history, original)
         legacy = json.loads(request_body(self.config, history, []))["messages"]
