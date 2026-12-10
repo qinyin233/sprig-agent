@@ -334,16 +334,28 @@ class WebFetchTests(unittest.TestCase):
         captured = []
         with document_server({"/slow": delayed}, captured) as base:
             tools = self.tools()
-            tools.web.config = replace(tools.config, request_timeout=.5, request_deadline=.15)
-            start = time.monotonic()
-            self.assertIn("error", tools.execute("web_fetch", {"url": base + "/slow"}))
-            self.assertLess(time.monotonic() - start, 1.5)
+            read1 = http.client.HTTPResponse.read1
+            received_body = False
+
+            def read_then_expire(response, size):
+                nonlocal received_body
+                chunk = read1(response, size)
+                received_body = received_body or bool(chunk)
+                return chunk
+
+            # Advance only the transport clock after a real body read. The
+            # hosted runner can take longer to start DNS or connect to loopback.
+            clock = Mock(monotonic=lambda: time.monotonic() + (10 if received_body else 0))
+            with patch("sprig_agent.transport.time", clock), \
+                    patch.object(http.client.HTTPResponse, "read1", read_then_expire):
+                result = tools.execute("web_fetch", {"url": base + "/slow"})
+            self.assertTrue(received_body)
+            self.assertIn("partial content discarded", result["error"])
             self.assertEqual(len(captured), 1)
             self.assertEqual(tools.web.status()["cached_pages"], 0)
             # Cancellation has its own budget and occurs only after a real
             # body read, rather than racing startup against the total deadline.
             tools.web.config = replace(tools.config, request_timeout=2, request_deadline=5)
-            read1 = http.client.HTTPResponse.read1
             def cancel_after_body(response, size):
                 chunk = read1(response, size)
                 if chunk:
