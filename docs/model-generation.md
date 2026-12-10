@@ -41,6 +41,8 @@ recover_output_limit = true
 
 开启后，只有服务明确报告输出 token 达到上限时才触发恢复。每轮任务最多恢复一次，且必须还有 `max_steps` 额度。应用丢弃截断的文字和工具参数，在下一步带上提示，请模型重新生成一个较小的提案。恢复请求沿用当前模型、生成上限和请求字节上限，也会接收期间排队的新引导。完整的新提案走正常审批和验收。该设置绑定保存的会话，可用 `--recover-output-limit` 或 `--no-recover-output-limit` 选择。
 
+恢复时，如果请求中仍有可用于编辑的源码观察，Sprig 会在预算容许时提示相应的 `read_id`，方便模型直接提出小范围修改。写入前仍核对文件版本及用户批准。
+
 三种协议分别识别 Chat Completions 的 `finish_reason=length`、Messages 的 `stop_reason=max_tokens`，以及 Responses 的 `status=incomplete` 和 `incomplete_details.reason=max_output_tokens`。[Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Messages](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#max_tokens) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
 选项进入统一的请求编码，因此 `/context`、压缩和 provider 发送前检查都计算它们的实际 JSON 字节。明确选择的 token 上限和思考模式也进入会话绑定；恢复时需传入相同参数，防止无意改变生成配置。未选择选项的旧会话保持原绑定格式。应用的逐次批准、只读、取消和路径限制继续独立执行。

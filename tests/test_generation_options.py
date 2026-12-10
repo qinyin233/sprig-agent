@@ -175,12 +175,14 @@ class GenerationOptionsTests(unittest.TestCase):
         from tests.test_native_protocols import backend, native, sse, stream_events
 
         target = self.root / "target.py"
-        discarded = ("discarded", "edit_file", {"path": target.name, "old": "old", "new": "discarded"})
-        fresh = ("fresh", "edit_file", {"path": target.name, "old": "old", "new": "new"})
+        discarded = ("discarded", "edit_file", {"path": target.name, "old": "old\n", "new": "discarded\n"})
+        read = ("read", "read_file", {"path": target.name, "line_numbers": True})
+        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; assert Path('target.py').read_bytes()==b'new\\n'")
+        hint = "Source already visible in this request (path and read_id data): "
         for protocol in ("chat_completions", "messages", "responses"):
             for streaming in (False, True):
                 with self.subTest(protocol=protocol, streaming=streaming):
-                    target.write_bytes(b"old")
+                    target.write_bytes(b"old\n")
                     if protocol == "chat_completions":
                         call = {"id": discarded[0], "type": "function", "function": {
                             "name": discarded[1], "arguments": json.dumps(discarded[2])}}
@@ -203,31 +205,44 @@ class GenerationOptionsTests(unittest.TestCase):
                                 *stream_events(protocol, raw)[:-1], {"type": "response.incomplete", "response": partial}])
 
                     captured, saved, displayed = [], [], []
-                    replies = [limited, answer(protocol, streaming, calls=[fresh]),
+                    def repair(payload):
+                        if protocol == "messages":
+                            prompt = payload["system"][0]["text"]
+                        else:
+                            prompt = payload["input" if protocol == "responses" else "messages"][0]["content"]
+                        source, = json.JSONDecoder().raw_decode(prompt.split(hint, 1)[1])[0]
+                        self.assertEqual(source["path"], target.name)
+                        fresh = ("fresh", "edit_lines", {**source, "edits": [
+                            {"start_line": 1, "end_line": 1, "new": "new\n"}]})
+                        return answer(protocol, streaming, calls=[fresh])
+                    replies = [answer(protocol, streaming, calls=[read]), limited, repair,
                                answer(protocol, streaming, text="Finished")]
                     with backend(protocol, replies, captured, stream=streaming) as url:
                         config = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=streaming,
-                                         max_steps=3, max_tokens=2048, recover_output_limit=True)
+                                         max_steps=4, max_tokens=2048, recover_output_limit=True, checks=(check,))
                         approve = Mock(return_value=True)
                         with closing(Tools(config, approve)) as tools:
                             agent = Agent(config, Provider(config), tools, displayed.append,
                                           lambda history: saved.append(json.dumps(history)))
                             history, complete = agent.run("Update the target")
                     self.assertTrue(complete)
-                    self.assertEqual(target.read_bytes(), b"new")
-                    approve.assert_called_once()
-                    self.assertEqual(len(captured), 3)
-                    self.assertIn("previous model response exceeded", json.dumps(captured[1]["body"]))
-                    self.assertIn("model request 2 of 3", json.dumps(captured[1]["body"]))
-                    self.assertNotIn('"discarded"', json.dumps(captured[1]["body"]))
+                    self.assertEqual(target.read_bytes(), b"new\n")
+                    self.assertEqual(approve.call_count, 2)
+                    self.assertEqual(len(captured), 4)
+                    self.assertNotIn(hint, json.dumps(captured[1]["body"]))
+                    self.assertIn("previous model response exceeded", json.dumps(captured[2]["body"]))
+                    self.assertIn("model request 3 of 4", json.dumps(captured[2]["body"]))
+                    self.assertNotIn('"discarded"', json.dumps(captured[2]["body"]))
                     self.assertFalse(any('"discarded"' in entry for entry in saved))
-                    self.assertEqual([row["id"] for message in history for row in message.get("tool_calls", [])], ["fresh"])
+                    self.assertEqual([row["id"] for message in history for row in message.get("tool_calls", [])
+                                      if "sprig_check" not in message], ["read", "fresh"])
+                    self.assertEqual(history[-2]["sprig_check"], "acceptance")
                     cap = "max_output_tokens" if protocol == "responses" else "max_tokens"
-                    self.assertEqual([entry["body"][cap] for entry in captured], [2048] * 3)
-                    self.assertEqual(agent.usage_report()["attempts"], 3)
+                    self.assertEqual([entry["body"][cap] for entry in captured], [2048] * 4)
+                    self.assertEqual(agent.usage_report()["attempts"], 4)
                     self.assertEqual(agent.usage_report()["failures"], {"output_limit": 1})
-                    self.assertEqual(agent.usage_report()["session_usage"]["attempts"], 3)
-                    self.assertEqual(agent.usage_report()["recent"][0]["finish_reason"], "length")
+                    self.assertEqual(agent.usage_report()["session_usage"]["attempts"], 4)
+                    self.assertEqual(agent.usage_report()["recent"][1]["finish_reason"], "length")
 
     def test_recovery_stops_when_budget_or_single_recovery_is_exhausted(self):
         from tests.test_native_protocols import backend, sse

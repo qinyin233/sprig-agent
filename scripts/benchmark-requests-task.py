@@ -122,6 +122,8 @@ def main():
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--compact-context", action="store_true")
+    parser.add_argument("--recover-output-limit", action="store_true",
+                        help="allow one recovery request within the Sprig model step budget")
     parser.add_argument("--independent-post-check", action="store_true",
                         help="request approval for a separate fixed check after the client stops")
     args = parser.parse_args()
@@ -130,6 +132,8 @@ def main():
             parser.error("--report must be new with an existing parent")
         if args.independent_post_check and not args.run:
             parser.error("--independent-post-check requires --run")
+        if args.recover_output_limit and (not args.run or args.client != "sprig"):
+            parser.error("--recover-output-limit requires --run --client sprig")
         if args.fetch:
             report = task_module.fetch(args.fixture)
         else:
@@ -142,7 +146,8 @@ def main():
                 "token_limit_field": args.token_limit_field, "timeout": 60, "request_timeout": args.request_timeout,
                 "check_before_task": args.check_before_task, "check_after_edit": args.check_after_edit,
                 "preserve_reasoning": args.preserve_reasoning, "check_history_format": args.check_history_format,
-                "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context}
+                "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
+                "recover_output_limit": args.recover_output_limit}
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)
             bench.RequestPacer(args.request_interval)
             if args.client == "mini" and args.wire_api != "chat_completions":

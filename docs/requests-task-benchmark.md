@@ -50,6 +50,8 @@ uv run --project benchmarks/repositories/requests --locked python -I -B scripts/
 
 可以显式指定 `--wire-api`、`--stream`、`--max-steps`、`--max-tokens`、`--max-context-bytes`、`--request-timeout`、`--request-interval` 以及生成参数。`--no-thinking` 只表示不加入 Sprig 预设；服务是否关闭推理取决于明确的提供商参数。详见[模型生成设置](model-generation.md)。比较需要对齐实际参数和环境，mini 不支持的运行控制会被拒绝。
 
+Sprig 的真实运行可加 `--recover-output-limit`，在原轮数内对一次输出超限重新请求。报告记录开关和实际请求结果，便于与其他条件一致的运行对照。
+
 ## 运行环境与进程边界
 
 首次解析得到的 LiteLLM 1.106.4 在实际 HTTP 请求前因可选 MCP 路由导入失败，手工补入当时 MCP 包仍有类型不兼容。最终项目固定为已验证 mini 环境使用的 LiteLLM 1.103.2，并在这套锁定环境中实际运行 SDK 循环。没有为 Sprig 产品增加 MCP 依赖，也没有将初始化失败记成模型失败。mini 报告新增实际依赖版本，并使用所选项目的锁摘要；旧入口默认仍记录其原 mini 项目锁。

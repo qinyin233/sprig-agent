@@ -1017,8 +1017,9 @@ class Agent:
                 seen.add(key)
                 yield {"path": source, "read_id": identity}
 
-    def _show_edit_reads(self, messages, report, schemas):
-        if (self.work_progress.inspection_rounds < 3 or not isinstance(self.tools, Tools) or self.config.read_only
+    def _show_edit_reads(self, messages, report, schemas, *, recovering_output=False):
+        if ((not recovering_output and self.work_progress.inspection_rounds < 3)
+                or not isinstance(self.tools, Tools) or self.config.read_only
                 or not any(schema["function"]["name"] == "edit_lines" for schema in schemas)):
             return
         rows = list(islice((row for row in self._visible_edit_reads(messages) if len(row["path"].encode("utf-8")) <= 256), 3))
@@ -1132,7 +1133,7 @@ class Agent:
             self.tools.read_versions.forget(identity)
         self._resumed_reads.clear()
 
-    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None):
+    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, recovering_output=False):
         self._event("preparing")
         history = messages
         records = self._refresh_instructions(messages, save=True)
@@ -1151,7 +1152,7 @@ class Agent:
                                     "Use /context to inspect the current request.", code="request_budget")
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads)
         schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths)
-        self._show_edit_reads(messages, report, schemas)
+        self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations
@@ -1561,7 +1562,7 @@ class Agent:
             if self.baseline_status in {"blocked", "steered", "incomplete"}:
                 self.emit("[baseline] Incomplete; no model request sent. Explicit continuation requires fresh check approval.")
                 return messages, False
-        recovered_output_limit = attempted_context_recovery = False
+        recovered_output_limit = recovering_output = attempted_context_recovery = False
         retry_ceiling = None
         steps = iter(range(1, self.config.max_steps + 1))
         for step in steps:
@@ -1573,7 +1574,9 @@ class Agent:
             try:
                 refresh, resume_reads = resume_reads, False
                 ceiling, retry_ceiling = retry_ceiling, None
-                response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling)
+                recovering, recovering_output = recovering_output, False
+                response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling,
+                                          recovering_output=recovering)
             except ProviderError as error:
                 rejected_bytes = error.request_bytes if error.code == "provider_context_limit" else None
                 summary_step = step + 1 if rejected_bytes else step
@@ -1613,7 +1616,7 @@ class Agent:
                         messages.append(notice)
                         self._checkpoint(messages)
                     if recover:
-                        recovered_output_limit = True
+                        recovered_output_limit = recovering_output = True
                         self.emit("[model] Output limit reached. Discarded the response. Continuing within the remaining request budget.")
                         continue
                 raise
