@@ -60,11 +60,15 @@ def environment_api_key(base_url, environ=None):
     return values.get("OPENAI_API_KEY", "")
 
 
+_REDACTED = "[REDACTED]"
+
+
 def redact(value, secret):
     """Mask the configured key and long trailing prefixes, including truncation."""
     if isinstance(secret, (list, tuple)):
-        value = redact(value, "")  # Keep request compaction detached even with no secrets.
-        for item in secret:
+        # The first pass already detaches containers. An empty set still copies
+        # them so request compaction cannot mutate the input history.
+        for item in secret or ("",):
             value = redact(value, item)
         return value
     if isinstance(value, str):
@@ -72,16 +76,21 @@ def redact(value, secret):
             return value
         # A later provider/header secret must not repeatedly expand masks from
         # earlier passes. Still match full credentials that contain the marker.
-        if "[REDACTED]" in secret:
-            value = value.replace(secret, "[REDACTED]")
-        value = "[REDACTED]".join(part.replace(secret, "[REDACTED]") for part in value.split("[REDACTED]"))
+        if _REDACTED in value:
+            if _REDACTED in secret:
+                value = value.replace(secret, _REDACTED)
+            value = _REDACTED.join(part.replace(secret, _REDACTED) for part in value.split(_REDACTED))
+        else:
+            value = value.replace(secret, _REDACTED)
         # A tool cap or completed stream can cut the key in the middle. Long
         # trailing prefixes are withheld too; short ordinary words stay intact.
-        for length in range(min(len(secret) - 1, len(value)), 7, -1):
-            if value.endswith("[REDACTED]") and "[REDACTED]".endswith(secret[:length]):
-                continue
-            if value.endswith(secret[:length]):
-                return value[:-length] + "[REDACTED]"
+        maximum = min(len(secret) - 1, len(value))
+        if maximum >= 8 and value.find(secret[:8], len(value) - maximum) >= 0:
+            ends_with_mask = value.endswith(_REDACTED)
+            for length in range(maximum, 7, -1):
+                prefix = secret[:length]
+                if value.endswith(prefix) and not (ends_with_mask and _REDACTED.endswith(prefix)):
+                    return value[:-length] + _REDACTED
         return value
     if isinstance(value, list):
         return [redact(item, secret) for item in value]

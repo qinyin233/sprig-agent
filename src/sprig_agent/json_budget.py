@@ -4,6 +4,7 @@ import json
 
 STRING_BLOCK = 4096
 JSON_OPTIONS = {"ensure_ascii": False, "separators": (",", ":")}
+_encode_atom = json.JSONEncoder(**JSON_OPTIONS).encode
 
 
 class JsonBudgetExceeded(ValueError):
@@ -13,14 +14,14 @@ class JsonBudgetExceeded(ValueError):
 def _string_sizes(value):
     yield 2  # Opening and closing quotes; each block has its own removed quotes.
     for start in range(0, len(value), STRING_BLOCK):
-        yield len(json.dumps(value[start:start + STRING_BLOCK], **JSON_OPTIONS).encode("utf-8")) - 2
+        yield len(_encode_atom(value[start:start + STRING_BLOCK]).encode("utf-8")) - 2
 
 
 def _key_text(key):
     if isinstance(key, str):
         return key
     if key is None or isinstance(key, (bool, int, float)):
-        return json.dumps(key, **JSON_OPTIONS)
+        return _encode_atom(key)
     raise TypeError("JSON object keys must be strings or JSON scalars")
 
 
@@ -51,7 +52,7 @@ def _sizes(value, indent=None, depth=0):
             yield 1 + indent * depth
     else:
         # Let the reference encoder validate scalar types and format numbers.
-        yield len(json.dumps(value, **JSON_OPTIONS).encode("utf-8"))
+        yield len(_encode_atom(value).encode("utf-8"))
 
 
 def encoded_size(value, *, max_bytes=None, check_cancelled=None, indent=None):

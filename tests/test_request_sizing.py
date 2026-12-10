@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_body, request_payload, request_size
-from sprig_agent.json_budget import JsonBudgetExceeded, encoded_size
+from sprig_agent.json_budget import JsonBudgetExceeded, _encode_atom, encoded_size
 from sprig_agent.provider import Provider, ProviderError
 
 
@@ -130,17 +130,37 @@ class RequestSizingTests(unittest.TestCase):
     def test_cancellation_during_string_sizing_prevents_provider_and_preserves_history(self):
         event, provider, tools = threading.Event(), Mock(), Mock()
         agent = Agent(self.config, provider, tools, lambda _: None, cancel_event=event)
-        original = json.dumps
-        def cancel_on_chunk(value, *args, **kwargs):
+        def cancel_on_chunk(value):
             if isinstance(value, str) and value.startswith("x" * 16):
                 event.set()
-            return original(value, *args, **kwargs)
+            return _encode_atom(value)
         history = [{"role": "system", "content": "system"}, {"role": "user", "content": "x" * 30000}]
-        with patch("json.dumps", side_effect=cancel_on_chunk), self.assertRaises(KeyboardInterrupt):
+        with patch("sprig_agent.json_budget._encode_atom", side_effect=cancel_on_chunk), self.assertRaises(KeyboardInterrupt):
             agent.run(messages=history)
         self.assertEqual(history[-1]["content"], "x" * 30000)
         provider.complete.assert_not_called()
         tools.execute.assert_not_called()
+
+    def test_cancellation_in_final_budget_check_prevents_body_encoding(self):
+        history = [{"role": "user", "content": "x" * 30000}]
+        event = threading.Event()
+
+        def cancel_on_chunk(value):
+            if isinstance(value, str) and value.startswith("x" * 16):
+                event.set()
+            return _encode_atom(value)
+
+        def check():
+            if event.is_set():
+                raise KeyboardInterrupt
+
+        provider = Provider(self.config)
+        provider.opener = Mock()
+        with patch("sprig_agent.json_budget._encode_atom", side_effect=cancel_on_chunk), \
+                patch("json.dumps", side_effect=AssertionError("encoded a cancelled body")), \
+                self.assertRaises(KeyboardInterrupt):
+            provider.complete(history, [], check_cancelled=check)
+        provider.opener.open.assert_not_called()
 
     def test_invalid_unicode_and_unsupported_values_never_reach_network(self):
         for bad in ("private text\ud800", {("unsupported",): 1}, {"set": {1, 2}}):

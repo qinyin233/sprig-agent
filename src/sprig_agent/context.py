@@ -86,7 +86,7 @@ def request_body(config, messages, tools, *, max_bytes=None, check_cancelled=Non
     try:
         payload = request_payload(config, messages, tools, check_cancelled=check_cancelled)
         if max_bytes is not None:
-            encoded_size(payload, max_bytes=max_bytes)
+            encoded_size(payload, max_bytes=max_bytes, check_cancelled=check_cancelled)
         return json.dumps(payload, **JSON_OPTIONS).encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("request contains invalid Unicode; no request sent") from None
