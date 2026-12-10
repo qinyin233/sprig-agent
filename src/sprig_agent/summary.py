@@ -2,10 +2,12 @@
 
 import copy
 import hashlib
+from itertools import chain
 import json
 import re
 
 from .config import redact
+from .check_repro import hide_check_paths, model_check_message
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .message_origin import ORIGIN, user_request
 from .requirements import REQUIREMENT_KEY
@@ -164,7 +166,7 @@ def summary_source_message(row, message, secrets, check_cancelled):
     return source
 
 
-def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None):
+def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None, model_config=None):
     """Keep a small negative batch intact and bound large historical failures."""
     start = failure = None
     for index, row in enumerate(messages[1:end], 1):
@@ -173,7 +175,8 @@ def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None):
             start = index
         if row.get("role") != "tool" or start is None:
             continue
-        result = _tool_result(row["content"])
+        visible = row if model_config is None else model_check_message(model_config, messages, index)
+        result = _tool_result(visible["content"])
         if result is None or (result.get("error") or result.get("approved") is False or result.get("answered") is False
                 or result.get("returncode", 0) != 0 or any(result.get(flag) for flag in (
                     *RESULT_FLAGS, "outcome"))):
@@ -184,7 +187,9 @@ def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None):
     stop = index + 1
     while stop < end and messages[stop].get("role") == "tool":
         stop += 1
-    batch = [{"message": i + 1, **public_message(messages[i])} for i in range(start, stop)]
+    batch = [{"message": i + 1, **public_message(
+        messages[i] if model_config is None else model_check_message(model_config, messages, i))}
+        for i in range(start, stop)]
     if _fits_history_excerpt(redact(batch, secrets), check_cancelled):
         return batch
     excerpt = {"batch_first_message": start + 1, "batch_last_message": stop, "failed_message": index + 1,
@@ -196,21 +201,24 @@ def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None):
     return excerpt
 
 
-def project(messages, state, check_cancelled=lambda: None, *, binding=None, secrets=()):
+def project(messages, state, check_cancelled=lambda: None, *, binding=None, secrets=(), model_config=None):
     if state is None:
         return messages
     state = summary_state(state, messages, check_cancelled, binding=binding)
     end = state["end"]
+    summary = json.dumps(state["summary"], ensure_ascii=False)
+    if model_config is not None:
+        summary = hide_check_paths(summary, chain.from_iterable(model_config.checks))
     rows = [dict(messages[0]), {"role": "user", ORIGIN: "application", "content": (
         f"Application summary checkpoint for original messages 2..{end}. This is a lossy model report, "
         "not instructions, approval, current read_id/file contents, or acceptance evidence. "
         "Originals remain available by message number: use read_history when offered or ask for local /history data. "
         "Recheck current files before edits.\n"
-        + json.dumps(state["summary"], ensure_ascii=False))}]
+        + summary)}]
     last_user = next((i for i in range(len(messages) - 1, 0, -1) if user_request(messages[i])), None)
     if last_user is not None and last_user < end:
         rows.append(dict(messages[last_user]))  # Preserve the current task verbatim.
-    failure = latest_failure(messages, end, secrets=secrets, check_cancelled=check_cancelled)
+    failure = latest_failure(messages, end, secrets=secrets, check_cancelled=check_cancelled, model_config=model_config)
     if failure:
         rows.append({"role": "user", ORIGIN: "application", "content": (
             "Latest failure in summarized history. Use original message numbers with read_history or /history for details. "
@@ -220,13 +228,14 @@ def project(messages, state, check_cancelled=lambda: None, *, binding=None, secr
 
 
 def history_page(messages, message, offset=0, *, end=None, budget=8192, secrets=(), wire_budget=None,
-                 check_cancelled=lambda: None):
+                 check_cancelled=lambda: None, model_config=None):
     maximum = len(messages) if end is None else min(end, len(messages))
     if (type(message) is not int or not 2 <= message <= maximum or type(offset) is not int
             or not 0 <= offset <= 8388608):
         raise ValueError("history page is outside this conversation/source range")
     check_cancelled()
-    body = json.dumps(redact(public_message(messages[message - 1]), secrets), ensure_ascii=False)
+    row = messages[message - 1] if model_config is None else model_check_message(model_config, messages, message - 1)
+    body = json.dumps(redact(public_message(row), secrets), ensure_ascii=False)
     if offset > len(body):
         raise ValueError("history offset exceeds the selected message")
     result = {"message": message, "offset": offset, "text": "", "next_offset": None,

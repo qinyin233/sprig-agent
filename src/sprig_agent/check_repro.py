@@ -2,6 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import locale
+import os
+from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
 import time
@@ -64,6 +67,62 @@ def _object(value):
     return result if isinstance(result, dict) else {}
 
 
+def _check_argv(call):
+    args = _object(call["function"]["arguments"])
+    argv = args.get("argv")
+    if set(args) == {"argv"} and isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv):
+        return argv
+    return None
+
+
+def hide_check_paths(content, argv):
+    paths = set()
+    for argument in argv:
+        if not argument.startswith(("/", "\\")) and not (len(argument) >= 3 and argument[1] == ":"):
+            continue
+        windows, posix = PureWindowsPath(argument), PurePosixPath(argument)
+        if windows.is_absolute() and len(windows.parts) > 1:
+            paths.update((argument, argument.replace("\\", "/"), argument.replace("/", "\\")))
+        elif posix.is_absolute() and len(posix.parts) > 1:
+            paths.add(argument)
+    if os.name == "nt":
+        # Captured Windows programs may emit the system code page. The command
+        # result decodes those bytes as UTF-8, with replacement for invalid data.
+        paths.update(path.encode(locale.getencoding(), errors="replace").decode("utf-8", errors="replace")
+                     for path in tuple(paths))
+    for path in sorted(paths, key=len, reverse=True):
+        # Results contain JSON strings. Escape the literal as JSON rather than
+        # treating either backslashes or quotes as regular-expression syntax.
+        for literal in {json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1]}:
+            content = content.replace(json.dumps(literal, ensure_ascii=False)[1:-1], "[check path]")
+            content = content.replace(literal, "[check path]")
+    return content
+
+
+def model_check_message(config, messages, index):
+    """Show application checks by number while keeping the original argv local."""
+    from .session import application_check
+    row = messages[index]
+    if "sprig_check" in row:
+        phase = application_check(row)
+        call = row["tool_calls"][0]
+        argv = tuple(_check_argv(call) or ())
+        numbers = [number for number, check in enumerate(config.checks, 1) if check == argv]
+        number = numbers[0] if len(numbers) == 1 else None
+        description = f"Application fixed-check observation ({phase}" + (f", check {number}" if number else "") + ")."
+        arguments = {"index": number} if number is not None else {}
+        return {"role": "assistant", "content": description, "tool_calls": [
+            {"id": call["id"], "type": "function", "function": {
+                "name": "run_check", "arguments": json.dumps(arguments)}}]}
+    if index and row.get("role") == "tool":
+        intent = messages[index - 1]
+        if application_check(intent) is not None and intent["tool_calls"][0]["id"] == row.get("tool_call_id"):
+            output = hide_check_paths(row["content"], _check_argv(intent["tool_calls"][0]) or ())
+            if output is not row["content"]:
+                return {**row, "content": output}
+    return row
+
+
 def _status(result):
     if result.get("approved") is False:
         return "rejected"
@@ -87,9 +146,8 @@ def observation(messages, position):
     call = intent["tool_calls"][0]
     if call["id"] != observed.get("tool_call_id"):
         return None
-    args = _object(call["function"]["arguments"])
-    argv = args.get("argv")
-    if set(args) != {"argv"} or not isinstance(argv, list) or not argv or any(not isinstance(arg, str) for arg in argv):
+    argv = _check_argv(call)
+    if argv is None:
         return None
     result = _object(observed.get("content"))
     return {"message": position, "phase": phase, "argv": argv, "outcome": _status(result),

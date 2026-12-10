@@ -1,5 +1,7 @@
 # 产品能力与达标差距
 
+在 [Requests 同预算实测](live-evaluation-requests-20261028.md) 中，模型收到应用固定验收的 argv 后提出读取工作区外的脚本。固定检查的请求投影现只提供阶段、可确定的编号和诊断。默认工具历史、观察格式、摘要及模型历史回查均使用该投影，用户仍可在批准和本地复查时核对实际命令。[任务前基线检查](baseline-workflow.md)
+
 2026-11-04，CI 修复基线 `b51652611592a685637b5a1f18b3283da16ad9a5` 的 15 个必需 job 已通过，覆盖 Windows、Ubuntu、macOS 与 Python 3.11–3.14。早期记录中的“CI 冻结”对应当时的账户限制。后续功能批次以各自提交的 Checks 为准。[基线 Offline tests](https://github.com/qinyin233/sprig-agent/actions/runs/41838726729)
 
 本批补齐诊断关联的 LSP 代码提案，支持同连接延迟解析、选择及逐文件新批准、源码与版本复查和批次撤销。三种协议和 CLI/TUI 共用执行后端。真实 clangd 已验证补分号、保留 BOM、Unicode 和 CRLF、撤销重做及修复后诊断。提交前记录包含 Windows、WSL 和打包验证。真实仓库任务的差距继续按下文独立跟踪。[操作说明](lsp-code-actions.md) · [提交前验证](benchmarks/lsp-code-actions-20261104.json)

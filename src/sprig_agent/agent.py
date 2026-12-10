@@ -44,7 +44,7 @@ from .message_origin import ORIGIN, application_message
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
-from .check_repro import OBSERVATION_KEY, check_observation, retry_argv
+from .check_repro import OBSERVATION_KEY, check_observation, hide_check_paths, model_check_message, retry_argv
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -337,7 +337,7 @@ class Agent:
         self._check_cancelled()
         return history_page(messages, message, offset, end=end,
                             budget=min(self.config.max_output, 8192), secrets=self.config.secrets,
-                            wire_budget=wire_budget, check_cancelled=self._check_cancelled)
+                            wire_budget=wire_budget, check_cancelled=self._check_cancelled, model_config=self.config)
 
     def _summary_config(self):
         # Honor explicit limits, including Messages thinking budgets that depend
@@ -369,12 +369,15 @@ class Agent:
             selected, _ = prepare_context(source_config, source, [], compact=True, force=True,
                                           check_cancelled=self._check_cancelled)
             data = {"source_start": start + 1, "source_end": boundary,
-                    "messages": [summary_source_message(row, start + i, secrets, self._check_cancelled)
-                                 for i, row in enumerate(selected[1:], 1)]}
+                    "messages": [summary_source_message(model_check_message(self.config, selected, i),
+                                                        start + i, secrets, self._check_cancelled)
+                                 for i in range(1, len(selected))]}
             if previous is not None:
                 data["previous_summary"] = previous["summary"]
-            request = [{"role": "system", "content": SUMMARY_PROMPT},
-                       {"role": "user", "content": json.dumps(redact(data, secrets), ensure_ascii=False)}]
+            content = json.dumps(redact(data, secrets), ensure_ascii=False)
+            if previous is not None:
+                content = hide_check_paths(content, chain.from_iterable(self.config.checks))
+            request = [{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": content}]
             return request, request_size(summary_config, request, [], check_cancelled=self._check_cancelled)
 
         boundary = latest_end
@@ -600,7 +603,8 @@ class Agent:
         if self.config.read_only:
             prompt += "\nRead-only mode: inspect files and explain a plan. File writes and every command are disabled by the application."
         if self.config.checks:
-            prompt += "\nConfigured checks in 1-based order; final acceptance runs independently: " + json.dumps(self.config.checks)
+            prompt += (f"\nConfigured checks: {len(self.config.checks)} (1-based). Use observed failures to guide repairs. "
+                       "Use run_check when offered. Final acceptance runs independently.")
         if self.config.check_before_task:
             prompt += ("\nThe application also runs these checks before your first response as a baseline. "
                        "A baseline pass does not prove the requested work is complete. Use observed failures to guide "
@@ -871,7 +875,7 @@ class Agent:
         # Include it before sizing/compaction so it cannot bypass the byte cap.
         requirements = requirement_state(messages)
         messages = project_summary(messages, self.summary, self._check_cancelled, binding=self.config.binding(),
-                                   secrets=self.config.secrets)
+                                   secrets=self.config.secrets, model_config=self.config)
         messages = [dict(messages[0]), *({key: value for key, value in row.items() if key != INPUT_ID}
                                       if INPUT_ID in row else row for row in messages[1:] if REQUIREMENT_KEY not in row)]
         if requirements:
@@ -1703,6 +1707,8 @@ class Agent:
                             and not any(result.get(flag) for flag in ("outcome", "skipped", "cancelled", "interrupted"))):
                         edited = True
                     content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
+                    if name == "run_check" and type(result.get("check")) is int and 1 <= result["check"] <= len(self.config.checks):
+                        content = hide_check_paths(content, self.config.checks[result["check"] - 1])
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
                     self._checkpoint(messages)
                     outcome = tool_outcome(result)

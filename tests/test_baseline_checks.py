@@ -126,6 +126,39 @@ class BaselineChecksTests(unittest.TestCase):
             self.assertTrue(history[-1]["tool_call_id"].startswith("sprig-check-"))
             self.assertEqual(validate_history(history), history)
 
+    def test_check_invocations_stay_local_across_all_wire_protocols(self):
+        script = self.parent / "private-check-路径.py"
+        script.write_text("import sys\nsys.stdout.reconfigure(errors='replace')\n"
+                          "print('CHECK_DIAGNOSTIC', __file__, flush=True)\n"
+                          "sys.stdout.buffer.write(('UTF-8 ' + __file__ + '\\n').encode('utf-8'))\n", encoding="utf-8")
+        argv = (sys.executable, "-I", "-B", str(script), "FIXED_LOCAL_ARGUMENT")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for format in ("tool_calls", "observations"):
+                captured, approvals = [], []
+                replies = [wire(protocol, call("mid-check", "run_check", {"index": 1})), wire(protocol, response())]
+                with self.subTest(protocol=protocol, format=format), protocol_backend(protocol, replies, captured,
+                        stream=protocol != "chat_completions") as url:
+                    config = replace(self.config, base_url=url, proxy="direct", checks=(argv,), wire_api=protocol,
+                                     check_history_format=format, stream=True)
+                    tools = Tools(config, lambda detail: approvals.append(detail) or True)
+                    try:
+                        history, passed = Agent(config, Provider(config), tools, lambda _: None).run("Check this workspace")
+                    finally:
+                        tools.close()
+                self.assertTrue(passed)
+                self.assertEqual(len(approvals), 3)
+                self.assertTrue(all("FIXED_LOCAL_ARGUMENT" in prompt for prompt in approvals))
+                self.assertIn("private-check-", json.dumps(history))
+                self.assertIn("FIXED_LOCAL_ARGUMENT", json.dumps(history))
+                for record in captured:
+                    wire_body = json.dumps(record["body"])
+                    self.assertIn("Application fixed-check observation (baseline, check 1)", wire_body)
+                    self.assertIn("CHECK_DIAGNOSTIC", wire_body)
+                    self.assertIn("[check path]", wire_body)
+                    self.assertNotIn("private-check-", wire_body)
+                    self.assertNotIn("FIXED_LOCAL_ARGUMENT", wire_body)
+                self.assertEqual(validate_history(history), history)
+
     def test_model_check_rejects_overrides_unavailable_and_denied_requests(self):
         def decline(description):
             self.prompts.append(description)

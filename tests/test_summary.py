@@ -93,6 +93,34 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(agent._current_history, None)
         self.assertIn("unavailable", agent._execute_model_tool("read_history", {"message": 3})["error"])
 
+    def test_saved_check_argv_stays_local_in_summary_and_original_history_pages(self):
+        argv = (sys.executable, "-I", "-B", str(self.parent / "private-verifier.py"), "PRIVATE_ARG")
+        config = replace(self.config, checks=(argv,))
+        identity = "sprig-baseline-" + "a" * 32
+        check = fixture.call(identity, "run", {"argv": list(argv)})
+        check["sprig_check"] = "baseline"
+        result = {"role": "tool", "tool_call_id": identity,
+                  "content": json.dumps({"approved": True, "returncode": 1, "output": "DIAGNOSTIC " + argv[3]})}
+        rows = [*history()[:2], check, result, *history()[2:]]
+        original = copy.deepcopy(rows)
+        agent = Agent(config, fixture.ScriptedProvider([]), self.tools, lambda _: None)
+        request, _ = agent._summary_input(rows, 4)
+        source = request[1]["content"]
+        self.assertIn("baseline, check 1", source)
+        self.assertIn("DIAGNOSTIC [check path]", source)
+        self.assertNotIn("private-verifier.py", source)
+        self.assertNotIn("PRIVATE_ARG", source)
+        state = {"version": 1, "end": 4, "sha256": fingerprint(rows, 4), "binding": binding_digest(config.binding()),
+                 "summary": {**fields(), "notes": ["Legacy check ran " + argv[3]]}}
+        projected = json.dumps(project(rows, state, binding=config.binding(), model_config=config))
+        self.assertIn("DIAGNOSTIC [check path]", projected)
+        self.assertNotIn("private-verifier.py", projected)
+        self.assertNotIn("PRIVATE_ARG", projected)
+        self.assertIn("PRIVATE_ARG", history_page(rows, 3)["text"])
+        self.assertNotIn("PRIVATE_ARG", history_page(rows, 3, model_config=config)["text"])
+        self.assertNotIn("private-verifier.py", history_page(rows, 4, model_config=config)["text"])
+        self.assertEqual(rows, original)
+
     def test_active_task_requests_one_approved_summary_and_resumes_on_all_protocols(self):
         for protocol in ("chat_completions", "messages", "responses"):
             with self.subTest(protocol=protocol):
