@@ -54,6 +54,8 @@ MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
 FILE_PAGE_BUDGET_ERROR = "request budget cannot fit the file result; request fewer lines or use byte pages"
 SEARCH_RESULT_BUDGET_ERROR = "request budget cannot fit the search result; narrow the path, limit or context"
+DISCOVERY_RESULT_BUDGET_ERROR = "request budget cannot fit the discovery result; narrow the path or query"
+DISCOVERY_RESULT_FIELDS = {"list_files": "entries", "glob": "files", "project_map": "files"}
 _MISSING = object()
 SKIP_DIRS = {"node_modules", ".venv", "__pycache__"}
 
@@ -537,6 +539,10 @@ class Tools:
             if method is None:
                 raise ToolError("unknown tool")
             result = method(**arguments)
+            if name in DISCOVERY_RESULT_FIELDS:
+                budget = self._wire_budget_for(name)
+                if budget is not None:
+                    result = self._fit_discovery_result(result, DISCOVERY_RESULT_FIELDS[name], budget)
         except _WorkspacePathMissing as exc:
             result = self._missing_path_result(exc)
         except (OSError, ToolError, ChangeError, TypeError, ValueError) as exc:
@@ -877,16 +883,52 @@ class Tools:
         content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
         return encoded_size(redact(content, self.config.secrets))
 
-    def _fit_file_prefix(self, maximum, render):
-        low, high = 1, maximum
+    def _fit_discovery_result(self, result, field, budget):
+        if self._result_wire_size(result) <= budget:
+            return result
+        rows = result[field]
+        narrowed = {**result, "truncated": True}
+
+        def fits(candidate):
+            return self._result_wire_size(candidate) <= budget
+
+        def prefix(count):
+            return {**narrowed, field: rows[:count]}
+
+        selected = self._largest_prefix(0, len(rows) - 1, prefix, fits)
+        if selected is None:
+            raise ToolError(DISCOVERY_RESULT_BUDGET_ERROR)
+        first = rows[0]
+        if selected[field] or not isinstance(first, dict) or not first.get("symbols"):
+            return selected
+
+        # Keep the first path and complete symbol rows when its full outline
+        # would otherwise leave the map empty.
+        def symbol_prefix(count):
+            record = {**first, "symbols": first["symbols"][:count], "symbols_truncated": True}
+            return {**selected, field: [record]}
+
+        def map_fits(candidate):
+            return (fits(candidate)
+                    and max(encoded_size(candidate), encoded_size(redact(candidate, self.config.secrets)))
+                    <= self.config.max_output)
+
+        return self._largest_prefix(0, len(first["symbols"]) - 1, symbol_prefix, map_fits) or selected
+
+    @staticmethod
+    def _largest_prefix(low, high, render, fits):
         best = None
         while low <= high:
             middle = (low + high) // 2
             candidate = render(middle)
-            if self._file_result_fits(candidate):
+            if fits(candidate):
                 best, low = candidate, middle + 1
             else:
                 high = middle - 1
+        return best
+
+    def _fit_file_prefix(self, maximum, render):
+        best = self._largest_prefix(1, maximum, render, self._file_result_fits)
         if best is None:
             raise ToolError(FILE_PAGE_BUDGET_ERROR)
         return best

@@ -54,6 +54,55 @@ def replies(protocol, streamed):
 
 
 class GlobProtocolTests(unittest.TestCase):
+    def test_batched_discovery_fits_followup_request_and_leaves_room_for_targeted_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "src"
+            source.mkdir()
+            for number in range(120):
+                (source / f"mod_{number:03d}_{'源码' * 16}.py").write_bytes(b"def target(): pass\n")
+            (source / ".env").write_bytes(b"private fixture")
+
+            for protocol in ("chat_completions", "messages", "responses"):
+                for streamed in (False, True):
+                    with self.subTest(protocol=protocol, streamed=streamed):
+                        chosen, captured = [], []
+
+                        def read(data):
+                            results = list(values(data))
+                            listing = next(row["entries"] for row in results if row.get("truncated") is True
+                                           and "entries" in row)
+                            names = next(row["files"] for row in results if row.get("truncated") is True
+                                         and "entries_scanned" in row)
+                            symbols = next(row["files"] for row in results if row.get("truncated") is True
+                                           and row.get("matched_files") == 120)
+                            for rows in (listing, names, symbols):
+                                self.assertTrue(0 < len(rows) < 120)
+                                self.assertNotIn(".env", json.dumps(rows))
+                            self.assertTrue(all(row["symbols"][0]["name"] == "target" for row in symbols))
+                            chosen.append(symbols[0]["path"])
+                            return answer(protocol, streamed, calls=[("read", "read_file",
+                                {"path": chosen[0], "offset": 1, "limit": 1})])
+
+                        def finish(data):
+                            self.assertTrue(any(row.get("path") == chosen[0] and "def target(): pass" in row.get("content", "")
+                                                for row in values(data)))
+                            return answer(protocol, streamed, text="Found the declaration")
+
+                        responses = [answer(protocol, streamed, calls=[
+                            ("list", "list_files", {"path": "src"}),
+                            ("find", "glob", {"pattern": "**/*.py", "path": "src", "limit": 120}),
+                            ("map", "project_map", {"query": "target", "path": "src"}),
+                        ]), read, finish]
+                        with backend(protocol, responses, captured, stream=streamed) as url:
+                            config = Config(root, "fixture", base_url=url, wire_api=protocol, stream=streamed,
+                                            read_only=True, max_steps=3, max_context_bytes=16384)
+                            with closing(Tools(config, lambda _: self.fail("unexpected approval"))) as tools:
+                                _, complete = Agent(config, Provider(config), tools, lambda _: None).run("Find target")
+                        self.assertTrue(complete)
+                        self.assertEqual(len(captured), 3)
+                        self.assertTrue(all(item["bytes"] <= config.max_context_bytes for item in captured))
+
     def test_three_protocols_json_sse_discover_read_edit_and_fixed_acceptance(self):
         for protocol in ('chat_completions','messages','responses'):
             for streamed in (False,True):

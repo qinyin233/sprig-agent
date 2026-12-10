@@ -35,7 +35,8 @@ from .mcp import MCP_SCHEMA, McpManager
 from .web_fetch import WEB_SCHEMA
 from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
-from .tools import (FILE_PAGE_BUDGET_ERROR, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
+from .tools import (DISCOVERY_RESULT_BUDGET_ERROR, DISCOVERY_RESULT_FIELDS, FILE_PAGE_BUDGET_ERROR,
+                    GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
                     SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools)
 from .tools import schema as tool_schema
 from .edit_batch import path_key
@@ -1068,10 +1069,11 @@ class Agent:
         self._request_schemas(projected, report)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
-        if byte_page and step < self.config.max_steps:
-            # Leave room for another cursor request and its result envelope.
+        name = pending_calls[0]["function"]["name"]
+        if (byte_page or name in DISCOVERY_RESULT_FIELDS) and step < self.config.max_steps:
+            # Reserve space for a subsequent cursor request or targeted read.
             available -= min(1024, max(0, available - 1024 * page_count))
-        content = placeholders[pending_calls[0]["function"]["name"]]
+        content = placeholders[name]
         return encoded_size(redact(content, self.config.secrets)) + available // page_count
 
     def _resume_read_context(self, messages, report, *, refresh):
@@ -1665,10 +1667,12 @@ class Agent:
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
             if step < self.config.max_steps and isinstance(self.tools, Tools):
-                for name, error in (("read_log", LOG_PAGE_BUDGET_ERROR), ("read_file", FILE_PAGE_BUDGET_ERROR),
-                                    ("search", SEARCH_RESULT_BUDGET_ERROR), ("grep", SEARCH_RESULT_BUDGET_ERROR)):
-                    if self.config.tool_enabled(name):
-                        page_errors[name] = error
+                budget_errors = {
+                    "read_log": LOG_PAGE_BUDGET_ERROR, "read_file": FILE_PAGE_BUDGET_ERROR,
+                    "search": SEARCH_RESULT_BUDGET_ERROR, "grep": SEARCH_RESULT_BUDGET_ERROR,
+                    **dict.fromkeys(DISCOVERY_RESULT_FIELDS, DISCOVERY_RESULT_BUDGET_ERROR),
+                }
+                page_errors.update((name, error) for name, error in budget_errors.items() if self.config.tool_enabled(name))
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)
             with batch as blocked:
                 for index, call in enumerate(calls):

@@ -17,7 +17,7 @@ from sprig_agent.filesystem import Directory
 from sprig_agent.provider import Provider
 from sprig_agent.session import validate_history
 from sprig_agent.syntax import IndexUnavailable
-from sprig_agent.tools import MAX_FILE, Tools
+from sprig_agent.tools import DISCOVERY_RESULT_BUDGET_ERROR, MAX_FILE, Tools
 from tests.test_call_sites import SOURCES
 from tests.test_generation_options import envelope
 from tests.test_mcp_stdio import objects, wire
@@ -109,6 +109,27 @@ class FileMapTests(unittest.TestCase):
                 self.assertNotIn("error", result)
                 self.assertLessEqual(len(json.dumps(result, ensure_ascii=False).encode()), 256)
                 self.assertTrue(result["truncated"])
+
+    def test_request_budget_keeps_path_and_complete_symbols_from_large_outline(self):
+        path = "示例.py"
+        self.write(path, "".join(f"def target_{number:02d}(): pass\n" for number in range(40)))
+        arguments = {"path": path}
+        full = self.tools.execute("project_map", arguments)
+        self.assertFalse(full["truncated"])
+        self.assertEqual(len(full["files"][0]["symbols"]), 40)
+        with self.tools.limit_page("project_map", 450):
+            result = self.tools.execute("project_map", arguments)
+        self.assertTrue(result["truncated"])
+        row, = result["files"]
+        self.assertEqual(row["path"], path)
+        self.assertTrue(row["symbols_truncated"])
+        self.assertTrue(0 < len(row["symbols"]) < 40)
+        self.assertEqual(row["symbols"], full["files"][0]["symbols"][:len(row["symbols"])])
+        content = json.dumps(result, ensure_ascii=False)
+        self.assertLessEqual(len(json.dumps(content, ensure_ascii=False).encode()), 450)
+        with self.tools.limit_page("project_map", 8):
+            self.assertEqual(self.tools.execute("project_map", arguments), {"error": DISCOVERY_RESULT_BUDGET_ERROR})
+        self.assertEqual(self.tools.execute("project_map", arguments), full)
 
     def test_protected_excluded_and_escaping_paths_fail_before_reading(self):
         self.write("public.py", "def visible(): pass\n")
