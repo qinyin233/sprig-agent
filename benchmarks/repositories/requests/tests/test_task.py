@@ -130,6 +130,20 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
             "status": "failed", "collected": 58, "checks_passed": 12, "skipped": 0,
             "backends": {"stdlib": 6, "simplejson": 6}})
 
+    def test_last_stage_check_reaches_final_acceptance_and_independent_recheck(self):
+        calls = [*self.repair_calls()[:-1], ("stage", "run_check", {"index": 1})]
+        approvals = []
+        with backend("chat_completions", calls) as (url, captured):
+            report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=len(calls)),
+                                           case_adapter=self.adapter, confirm=lambda text: approvals.append(text) or True,
+                                           post_check=entry.load_contract().post_check)
+        self.assertTrue(report["acceptance_passed"], report)
+        self.assertEqual(len(captured), 3)
+        self.assertEqual(len(approvals), 4)
+        self.assertEqual(report["approvals"]["requests"], 3)
+        self.assertEqual(report["independent_post_check"]["checks_passed"], 58)
+        self.assertEqual(report["independent_post_check"]["skipped"], 0)
+
     def test_refused_actions_never_claim_acceptance(self):
         with backend("chat_completions", self.repair_calls()) as (url, _):
             report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=3),

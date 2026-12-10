@@ -40,7 +40,7 @@ from .tools import (FILE_PAGE_BUDGET_ERROR, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, 
 from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .attachments import snapshots as file_snapshots, snapshot_message
-from .message_origin import ORIGIN, application_message
+from .message_origin import ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
@@ -1564,6 +1564,7 @@ class Agent:
                 return messages, False
         recovered_output_limit = recovering_output = attempted_context_recovery = False
         retry_ceiling = None
+        last_edit_end = None
         steps = iter(range(1, self.config.max_steps + 1))
         for step in steps:
             self._step = step
@@ -1653,11 +1654,12 @@ class Agent:
                 return messages, True
             if any(call["function"]["name"] == "question" for call in calls):
                 if self._question_batch(messages, calls):
+                    last_edit_end = None
                     self.work_progress.reset_inspections()
                     continue
                 return messages, False
             edited, batch_steered = False, False
-            batch_completed = True
+            batch_completed = only_passed_checks = True
             requests = [tool_arguments(call["function"]) for call in calls]
             page_errors = {}
             if self.summary is not None and self.config.tool_enabled("read_history"):
@@ -1716,6 +1718,8 @@ class Agent:
                     self._checkpoint(messages)
                     outcome = tool_outcome(result)
                     batch_completed = batch_completed and outcome == "completed"
+                    only_passed_checks = (only_passed_checks and name == "run_check" and outcome == "completed"
+                                          and result.get("approved") is True and result.get("returncode") == 0)
                     self._event("tool", outcome, **activity)
                     if "error" in result:
                         self.emit(f"[tool error] {result['error']}")
@@ -1734,13 +1738,18 @@ class Agent:
                     if patch_guidance and self._steer(messages, calls[index + 1:], tasks=patch_guidance):
                         batch_steered = True
                         break
-            if step == self.config.max_steps and self.config.checks and edited and batch_completed and not batch_steered:
-                self._check_cancelled()
-                if not self._steer(messages) and not self._job_notices(messages):
-                    status = self._verify(messages, seen_ids)
-                    if status in {"passed", "blocked", "incomplete"}:
-                        return messages, status == "passed"
-                continue
+            if edited and not batch_steered:
+                last_edit_end = len(messages)
+            if step == self.config.max_steps and self.config.checks and batch_completed and not batch_steered:
+                checked_current_edits = (only_passed_checks and last_edit_end is not None and not any(
+                    row["role"] == "user" and not application_origin(row) for row in messages[last_edit_end:]))
+                if edited or checked_current_edits:
+                    self._check_cancelled()
+                    if not self._steer(messages) and not self._job_notices(messages):
+                        status = self._verify(messages, seen_ids)
+                        if status in {"passed", "blocked", "incomplete"}:
+                            return messages, status == "passed"
+                    continue
             if self.config.check_after_edit and edited and not batch_steered and isinstance(self.tools, Tools) and self.tools.jobs.unsettled():
                 self.edit_check_status = "deferred"
                 self.emit("[edit-check] Deferred while owned background commands are active")

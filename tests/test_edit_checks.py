@@ -138,6 +138,68 @@ class EditChecksTests(unittest.TestCase):
                     self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row], ["acceptance"])
                     self.assertEqual(agent.runtime_snapshot()["outcome"], "passed")
 
+    def test_last_numbered_check_after_edit_reaches_fresh_full_acceptance(self):
+        target = self.root / "value.txt"
+        check = (sys.executable, "-I", "-B", "-c",
+                 "from pathlib import Path; assert Path('value.txt').read_bytes() == b'good'")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    target.write_bytes(b"bad")
+                    replies = [answer(protocol, stream, calls=[("fix", "edit_file",
+                        {"path": target.name, "old": "bad", "new": "good"})]),
+                        answer(protocol, stream, calls=[("manual", "run_check", {"index": 1})])]
+                    captured, approvals = [], []
+                    with backend(protocol, replies, captured, stream=stream) as url:
+                        config = replace(self.base, base_url=url, proxy="direct", wire_api=protocol, stream=stream,
+                                         max_steps=2, checks=(check, self.check))
+                        with closing(Tools(config, lambda detail: approvals.append(detail) or True)) as tools:
+                            history, complete = self.agent(config, Provider(config), tools).run("Fix and check the file")
+                    self.assertTrue(complete)
+                    self.assertEqual(target.read_bytes(), b"good")
+                    self.assertEqual(len(captured), 2)
+                    self.assertEqual(len(approvals), 4)  # Edit, stage check, and two acceptance commands.
+                    self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                     ["acceptance", "acceptance"])
+                    self.assertEqual(json.loads(next(row["content"] for row in history
+                        if row.get("tool_call_id") == "manual"))["overall_acceptance"], False)
+                    self.assertEqual(validate_history(history), history)
+
+    def test_last_numbered_check_cannot_complete_after_failed_refused_or_superseded_work(self):
+        target = self.root / "value.txt"
+        for scenario in ("no_edit", "guidance", "stage_rejected", "acceptance_rejected", "acceptance_failed"):
+            with self.subTest(scenario=scenario):
+                target.write_bytes(b"bad")
+                first_check = self.check
+                second_check = (sys.executable, "-I", "-B", "-c", "raise SystemExit(1)")
+                outcomes, pending, captured = [], [], []
+                def approve(_):
+                    number = len(outcomes) + 1
+                    approved = not (scenario == "stage_rejected" and number == 2
+                                    or scenario == "acceptance_rejected" and number == 3)
+                    outcomes.append(approved)
+                    if scenario == "guidance" and number == 1:
+                        pending.append("Review the change without finalizing it")
+                    return approved
+                replies = [answer("chat_completions", False, calls=[("fix", "edit_file",
+                    {"path": target.name, "old": "bad", "new": "good"})]),
+                    answer("chat_completions", False, calls=[("manual", "run_check", {"index": 1})])]
+                if scenario == "no_edit":
+                    replies.pop(0)
+                with backend("chat_completions", replies, captured) as url:
+                    config = replace(self.base, base_url=url, proxy="direct", max_steps=len(replies),
+                                     checks=(first_check, second_check) if scenario == "acceptance_failed" else (first_check,))
+                    with closing(Tools(config, approve)) as tools:
+                        history, complete = self.agent(config, Provider(config), tools,
+                            receive_input=lambda: [pending.pop(0)] if pending else []).run("Repair")
+                self.assertFalse(complete)
+                self.assertEqual(len(captured), 1 if scenario == "no_edit" else 2)
+                self.assertEqual(len(outcomes), {"no_edit": 1, "guidance": 2, "stage_rejected": 2,
+                                                 "acceptance_rejected": 3, "acceptance_failed": 4}[scenario])
+                markers = [row["sprig_check"] for row in history if "sprig_check" in row]
+                self.assertEqual(markers, ["acceptance"] * {"acceptance_rejected": 1, "acceptance_failed": 2}.get(scenario, 0))
+                self.assertEqual(validate_history(history), history)
+
     def test_failed_final_batch_or_late_guidance_cannot_trigger_acceptance(self):
         config = replace(self.base, max_steps=1)
         for result in ({"approved": False}, {**EDITED, "partial": True}, {"error": "invalid edit"}):
