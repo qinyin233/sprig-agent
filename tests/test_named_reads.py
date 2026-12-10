@@ -130,6 +130,65 @@ class NamedReadTests(unittest.TestCase):
             self.tools.execute("read_file", valid)
         self.approve.assert_not_called()
 
+    def test_opt_in_range_read_keeps_complete_lines_at_eof(self):
+        path = self.root / "source.txt"
+        raw = "first\r\n中文\r\ngap\nbefore\r\nlast".encode()
+        path.write_bytes(raw)
+        arguments = {"path": path.name, "ranges": [[1, 2], [4, 9], [23, 27]], "clip_eof": True}
+        with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as read:
+            result = self.tools.execute("read_file", arguments)
+        read.assert_called_once()
+        self.assertEqual(result["ranges"], [[1, 2], [4, 5]])
+        self.assertEqual(result["content"], "1: first\r\n2: 中文\r\n4: before\r\n5: last")
+        self.assertTrue(result["range_complete"])
+        self.assertTrue(result["eof_clipped"])
+        self.assertEqual(result["total_lines"], 5)
+        self.assertEqual(result["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertTrue(result["read_id"].endswith("-1"))
+        self.assertIn("error", self.tools.execute("read_file", {**arguments, "ranges": [[6, 9]]}))
+        self.assertIn("error", self.tools.execute("read_file", {**arguments, "clip_eof": 1}))
+        self.assertIn("error", self.tools.execute("read_file", {"path": path.name, "clip_eof": True}))
+        with self.tools.limit_page("read_file", self.tools._result_wire_size(result) - 1):
+            clipped_out = self.tools.execute("read_file", arguments)
+        self.assertIn("error", clipped_out)
+        self.assertNotIn("content", clipped_out)
+        self.approve.assert_not_called()
+
+    def test_eof_clipped_window_supports_approved_edit_in_two_requests(self):
+        from tests.test_glob_protocols import answer, values
+        from tests.test_native_protocols import backend
+
+        path = self.root / "source.py"
+        check = (sys.executable, "-I", "-B", "-c",
+                 "from pathlib import Path; assert Path('source.py').read_bytes().endswith(b'value = 4\\r\\n')")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    path.write_bytes(b"# first\r\n# gap\r\nvalue = 2\r\n")
+                    self.approve.reset_mock()
+                    calls = [("read", "read_file", {"path": path.name, "ranges": [[1, 1], [3, 12]], "clip_eof": True})]
+
+                    def edit(data):
+                        result = next((row for row in values(data) if row.get("eof_clipped") is True), {})
+                        self.assertEqual(result.get("ranges"), [[1, 1], [3, 3]])
+                        self.assertEqual(result["content"], "1: # first\r\n3: value = 2\r\n")
+                        return answer(protocol, stream, calls=[("edit", "edit_lines", {
+                            "path": path.name, "read_id": result["read_id"],
+                            "edits": [{"start_line": 3, "end_line": 3, "lines": ["value = 4"]}],
+                        })])
+
+                    captured = []
+                    with backend(protocol, [answer(protocol, stream, calls=calls), edit], captured, stream=stream) as url:
+                        config = replace(self.config, base_url=url, proxy="direct", wire_api=protocol,
+                                         stream=stream, max_steps=2, max_context_bytes=16384, checks=(check,))
+                        with closing(Tools(config, self.approve)) as tools:
+                            messages, complete = Agent(config, Provider(config), tools, lambda _: None).run("Set value to 4")
+                    self.assertTrue(complete)
+                    self.assertEqual(len(captured), 2)
+                    self.assertEqual(self.approve.call_count, 2)
+                    self.assertEqual(validate_history(messages), messages)
+                    self.assertEqual(path.read_bytes(), b"# first\r\n# gap\r\nvalue = 4\r\n")
+
     def test_all_nine_languages_select_expected_physical_lines_and_revision(self):
         for path, name, source, start, end in SOURCES:
             with self.subTest(language=path):

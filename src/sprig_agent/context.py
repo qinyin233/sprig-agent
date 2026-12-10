@@ -6,7 +6,7 @@ from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import valid_read_id
-from .search import MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, search_window_rows
+from .search import MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof, search_window_rows
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
@@ -282,9 +282,15 @@ def _complete_read(result, arguments, *, mode=None):
         if mode is not None:
             return True
         try:
-            return "cursor" not in arguments and ranges == normalize_read_ranges(arguments["ranges"])
+            expected = normalize_read_ranges(arguments["ranges"])
         except ValueError:
             return False
+        if result.get("eof_clipped") is True:
+            total = result.get("total_lines")
+            if arguments.get("clip_eof") is not True or type(total) is not int or not 0 < total < expected[-1][1]:
+                return False
+            expected = ranges_before_eof(expected, total)
+        return "cursor" not in arguments and ranges == expected
     if "cursor" in arguments or "ranges" in result:
         return False
     if "offset" not in result:

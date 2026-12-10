@@ -41,7 +41,7 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import apply as apply_line_patch
 from .search import (FileGlob, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
-                     RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges)
+                     RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -77,10 +77,11 @@ TOOL_SCHEMAS = [
     schema("glob", "Case-sensitive glob relative to path; basename any depth, ** dirs. Check flags.",
            {"pattern": STRING, "path": STRING,
             "hidden": {"type": "boolean"}, "limit": {"type": "integer"}}, ["pattern"]),
-    schema("read_file", "Numbered ranges=[[start,end],...]; symbol; cursor=start/next_cursor; image=true; range_complete/symbol_complete",
+    schema("read_file", "ranges=[[start,end]]; clip_eof=true; range_complete; symbol; cursor=start; image",
            {"path": STRING, "offset": {"type": "integer", "minimum": 1, "maximum": 1000000},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10000}, "line_numbers": {"type": "boolean"},
             "ranges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+            "clip_eof": {"type": "boolean"},
             "cursor": {"type": "string", "maxLength": 80},
             "symbol": {"type": "string", "minLength": 1, "maxLength": 1024}, "image": {"type": "boolean"}}, ["path"]),
     schema("grep", "RE2 ASCII \\w/\\d/\\b; no lookaround/backrefs; simple folding; literal=true; physical CR/LF; timed_out",
@@ -785,8 +786,10 @@ class Tools:
         return discover_files(self, parts, matcher, hidden, limit, skip_directory)
 
     def read_file(self, path, offset=1, limit=None, *, line_numbers=_MISSING, cursor=_MISSING, symbol=_MISSING,
-                  ranges=_MISSING, image=False):
+                  ranges=_MISSING, image=False, clip_eof=False):
         self._require_tool("read_file")
+        if type(clip_eof) is not bool or (clip_eof and ranges is _MISSING):
+            raise ToolError("clip_eof must be boolean and requires ranges when enabled")
         if type(image) is not bool:
             raise ToolError("image must be a boolean")
         if image:
@@ -820,7 +823,7 @@ class Tools:
         if self.config.project_instructions:
             self.instructions.register(parts[:-1])
         if ranges is not _MISSING:
-            return self._read_ranges(path, parts, ranges)
+            return self._read_ranges(path, parts, ranges, clip_eof=clip_eof)
         if symbol is not _MISSING:
             return self._read_result(parts, self._read_symbol(path, symbol,
                                      line_numbers=True if line_numbers is _MISSING else line_numbers))
@@ -1096,15 +1099,15 @@ class Tools:
         result["range_complete"] = not result["line_truncated"] and result["end_line"] >= requested_end
         return result
 
-    def _read_ranges(self, path, parts, ranges):
+    def _read_ranges(self, path, parts, ranges, *, clip_eof):
         try:
             ranges = normalize_read_ranges(ranges)
         except ValueError as error:
             raise ToolError(str(error)) from None
         raw, text = self._read_validated(path)
-        return self._render_ranges(path, parts, ranges, raw, text)
+        return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof)
 
-    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, **metadata):
+    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, clip_eof=False, **metadata):
         output_cap = self.config.max_output if output_cap is None else output_cap
         selected, content_bytes, range_index, number = [], 0, 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
@@ -1128,16 +1131,20 @@ class Tools:
         self._parts(path)
         secrets = self.config.secrets
         if range_index != len(ranges):
-            error = {"error": "a requested range extends beyond the end of the file"}
-            retry_ranges = [[start, min(end, number)] for start, end in ranges if start <= number]
-            limit = {**error, "total_lines": number}
-            guidance = {**limit, "first_out_of_range": ranges[range_index], "retry_ranges": retry_ranges}
-            for candidate in (guidance, limit):
-                if (max(encoded_size(candidate), encoded_size(redact(candidate, secrets))) <= output_cap
-                        and self._file_result_fits(candidate)
-                        and (wire_cap is None or self._result_wire_size(candidate) <= wire_cap)):
-                    return candidate
-            return error
+            in_bounds = ranges_before_eof(ranges, number)
+            if clip_eof and in_bounds:
+                ranges = in_bounds
+                metadata.update(eof_clipped=True, total_lines=number)
+            else:
+                error = {"error": "a requested range extends beyond the end of the file"}
+                limit = {**error, "total_lines": number}
+                guidance = {**limit, "first_out_of_range": ranges[range_index], "retry_ranges": in_bounds}
+                for candidate in (guidance, limit):
+                    if (max(encoded_size(candidate), encoded_size(redact(candidate, secrets))) <= output_cap
+                            and self._file_result_fits(candidate)
+                            and (wire_cap is None or self._result_wire_size(candidate) <= wire_cap)):
+                        return candidate
+                return error
         result = {"path": path, "content": "".join(selected), "ranges": ranges, "line_numbers": True,
                   "range_complete": True, **metadata}
 

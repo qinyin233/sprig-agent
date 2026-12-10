@@ -34,6 +34,10 @@ def normalize_read_ranges(ranges):
     return selected
 
 
+def ranges_before_eof(ranges, total_lines):
+    return [[start, min(end, total_lines)] for start, end in ranges if start <= total_lines]
+
+
 def search_window_rows(arguments, result):
     """Correlate bounded window records with their original search scope."""
     if arguments.get("output_mode") != "windows" or result.get("output_mode") != "windows":

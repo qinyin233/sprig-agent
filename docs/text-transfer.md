@@ -12,9 +12,11 @@
 
 如果同一文件中需要几处相隔较远的代码，可一次请求 `read_file(path="src/example.py", ranges=[[12, 20], [140, 146]], line_numbers=true)`。`ranges` 接受 1 至 8 个闭区间，每对端点满足 `1 <= start <= end <= 1000000`。结果按行号排序，重叠区间合并，每行仅返回一次。区间之间的空隙保持跳过，10000 行上限按合并后的实际行数计算。显式传入 `line_numbers=true` 或省略它都会显示原始行号并返回相同结果。此模式独立于连续窗口、符号、字节游标和图片读取。
 
-所有行段来自同一份最多 8 MiB 的完整校验快照。超出文件末尾、隐私校验失败或完整结果放不进 `max-output` 时返回错误。成功结果的 `range_complete` 只描述请求的行段。文件没有需要遮盖的配置值时，结果附带同一个 `read_id`，后续 `edit_lines` 仍逐次批准并复查完整文件版本。旧行段可按既有历史压缩规则省略，压缩器不会将它们作为整文件覆盖的证据。
+所有行段来自同一份最多 8 MiB 的完整校验快照。隐私校验失败或完整结果放不进 `max-output` 时返回错误。文件没有需要遮盖的配置值时，结果附带同一个 `read_id`，后续 `edit_lines` 仍逐次批准并复查完整文件版本。
 
-区间越过文件末尾时，错误可附带 `total_lines`、首个越界区间 `first_out_of_range` 和仍在文件内的 `retry_ranges`。使用这些区间重新读取或另选范围，再取得当前 `read_id`。返回预算紧张时，优先保留总行数。
+默认严格检查请求是否越过文件末尾。越界错误可附带 `total_lines`、首个越界区间 `first_out_of_range` 和仍在文件内的 `retry_ranges`。返回预算紧张时，优先保留总行数。
+
+行数未知时可用 `read_file(path="src/example.py", ranges=[[12, 20], [140, 180]], clip_eof=true)`。如果文件只有 152 行，结果的 `ranges` 为 `[[12, 20], [140, 152]]`，并带有 `eof_clipped=true` 和 `total_lines=152`。完全位于末尾之后的区间会省略。所有区间都在末尾之后或文件为空时仍返回错误。`range_complete=true` 表示实际返回范围内的行都完整。历史压缩仅按这些范围计算覆盖。[OpenCode 分页读取源码](https://github.com/anomalyco/opencode/blob/fa1260d6ca484fe0fd868aa992ad81ab85343cf3/packages/core/src/tool/read-filesystem.ts#L291-L324)
 
 | 按行读取结果 | 含义 |
 | --- | --- |

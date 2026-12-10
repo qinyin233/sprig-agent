@@ -112,6 +112,31 @@ class ReadRetentionTests(unittest.TestCase):
             self.assertTrue(json.loads(selected[3]["content"])["context_elided"])
             self.assertNotIn("ranges", {row["tool_call_id"] for row in info["retained_reads"]})
 
+    def test_eof_clipped_history_retains_only_actual_ranges_with_explicit_opt_in(self):
+        base = json.loads(self.history()[3]["content"])
+        result = {name: base[name] for name in ("read_id", "sha256")}
+        result.update(path="a.py", content="1: first\n5: last\n", ranges=[[1, 1], [5, 5]],
+                      line_numbers=True, range_complete=True, eof_clipped=True, total_lines=5)
+        for opt_in, claimed, expected in (
+            (True, result, True),
+            (False, result, False),
+            (True, {**result, "total_lines": 6}, False),
+            (True, {**result, "ranges": [[1, 5]]}, False),
+        ):
+            with self.subTest(opt_in=opt_in, claimed_total=claimed["total_lines"], claimed_ranges=claimed["ranges"]):
+                history = self.history()[:2]
+                self.append(history, "ranges", "a.py", claimed, ranges=[[1, 1], [5, 9]], clip_eof=opt_in)
+                history.extend({"role": "user", "content": "constraint"} for _ in range(6))
+                selected, report = self.compact(history)
+                retained = json.loads(selected[3]["content"])
+                self.assertEqual(bool(report["retained_reads"]), expected)
+                if expected:
+                    self.assertEqual(retained["ranges"], [[1, 1], [5, 5]])
+                    self.assertTrue(retained["eof_clipped"])
+                    self.assertNotIn("read_id", retained)
+                else:
+                    self.assertTrue(retained["context_elided"])
+
     def test_disjoint_and_partially_overlapping_windows_of_the_same_version_survive_a_recent_read(self):
         for old_start, old_end, new_start, new_end, restored in (
             (1, 20, 21, 40, True), (1, 20, 10, 30, True), (5, 15, 1, 20, False),
