@@ -1258,6 +1258,7 @@ class Agent:
         read_owner = (self.tools.config, self.tools._conversation_version) if check_reads else None
         checks_settled = True
         passed = True
+        scope_stable = True
         watch = bool(self.config.check_files) and isinstance(self.tools, Tools)
         self._event("check", check=phase, check_total=total)
         for check_index, argv in enumerate(checks, 1):
@@ -1282,6 +1283,8 @@ class Agent:
             try:
                 end_sample = self._capture_verification() if watch and result.get("approved") is True else None
                 observed[OBSERVATION_KEY] = check_observation(sample, end_sample)
+                if scoped and watch and (sample != before or end_sample != before):
+                    scope_stable = False
             finally:
                 self._checkpoint(messages)
             self._event("tool", tool_outcome(result), **activity)
@@ -1311,11 +1314,11 @@ class Agent:
         if check_reads and checks_settled:
             self.tools.revalidate_check_reads(check_reads, read_owner, revision)
         after = self._capture_verification() if scoped and (passed or target is not None) else None
-        if target is not None and scoped and checks_settled and after == before:
+        if target is not None and scoped and checks_settled and scope_stable and after == before:
             target.stamp = before
         if passed:
             if scoped:
-                if after != before:
+                if not scope_stable or after != before:
                     self.verification_state = "stale"
                     self._stop_reason = "check_scope"
                     messages.append(application_message(

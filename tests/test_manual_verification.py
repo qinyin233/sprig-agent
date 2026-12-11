@@ -1,6 +1,7 @@
 """Fixed checks can run without a provider, replay or implicit continuation."""
 import copy
 from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -134,6 +135,35 @@ class ManualVerificationTests(unittest.TestCase):
                 self.assertEqual(result["evidence"], {"files": 1, "state": "unavailable"})
                 self.assertFalse(any(row.get("tool_calls") for row in rows))
         self.assertEqual(self.prompts, [])
+        self.provider.complete.assert_not_called()
+
+    def test_observed_change_between_checks_cannot_pass_after_restoration(self):
+        first = (sys.executable, "-I", "-B", "-c",
+                 "from pathlib import Path; p=Path('value.txt'); assert p.read_bytes()==b'old'; p.write_bytes(b'new')")
+        second = (sys.executable, "-I", "-B", "-c",
+                  "from pathlib import Path; p=Path('value.txt'); assert p.read_bytes()==b'new'; p.write_bytes(b'old')")
+        config = replace(self.config, checks=(first, second), check_files=("value.txt",))
+        agent = self.agent(config)
+        value = self.root / "value.txt"
+        value.write_bytes(b"old")
+
+        # Simulate equal endpoint fingerprints on platforms where restoring
+        # content and metadata leaves the outer version indistinguishable.
+        def sample():
+            return (((), (), hashlib.sha256(value.read_bytes()).digest()),)
+
+        original = sample()
+        with patch.object(agent, "_capture_verification", side_effect=sample):
+            rows, result = agent.verify()
+        self.assertEqual(sample(), original)
+        tool_results = [row for row in rows if row.get("role") == "tool"]
+        self.assertEqual([json.loads(row["content"])["returncode"] for row in tool_results], [0, 0])
+        self.assertEqual(result["verification"], "incomplete")
+        self.assertEqual(result["evidence"], {"files": 1, "state": "stale"})
+        self.assertIn("acceptance is unverified", rows[-1]["content"])
+        self.assertEqual(validate_history(rows), rows)
+        self.assertEqual(agent.runtime_state.outcome, "incomplete")
+        self.assertEqual(len(self.prompts), 2)
         self.provider.complete.assert_not_called()
 
     def test_unreliable_results_and_active_jobs_cannot_pass(self):
