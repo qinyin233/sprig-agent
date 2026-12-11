@@ -123,7 +123,8 @@ class ModelSwitch:
             self.history = validate_history(redact(projected, self.config.secrets))
         self.agent = Agent(self.config, provider_factory(self.config), original.tools, original.emit,
                            checkpoint=original.checkpoint, emit_delta=original.emit_delta, cancel_event=original.cancel_event,
-                           receive_input=original.receive_input, on_request_ready=original.on_request_ready, on_event=original.on_event)
+                           receive_input=original.receive_input, on_request_ready=original.on_request_ready,
+                           on_event=original.on_event, steering_ids=original.steering_ids)
         self.agent.restore_references(original.reference_state())
         self.agent.fork_usage(original)
         self.agent.compact_context = original.compact_context

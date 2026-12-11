@@ -463,7 +463,8 @@ class SprigApp(App[int]):
         try:
             self.agent = Agent(config, provider or self.provider_factory(config), self.tools, self.emit,
                                checkpoint=self.checkpoint, emit_delta=self.emit_delta, cancel_event=self.cancel_event,
-                               receive_input=self.receive_input, on_request_ready=self.request_ready, on_event=self.runtime_event)
+                               receive_input=self.receive_input, on_request_ready=self.request_ready, on_event=self.runtime_event,
+                               steering_ids=self.steering_ids)
             self.agent.restore_plan(self.messages)
             if resume and self.store:
                 selected = getattr(self.store, "loaded_references", None)
@@ -881,6 +882,9 @@ class SprigApp(App[int]):
             return self._input_inbox.claim(delivery="steer")
         return self.ui_call(self.take_pending)
 
+    def steering_ids(self):
+        return self._input_inbox.steering_ids()
+
     @on(UiRequest)
     def ui_request(self, event):
         try:
@@ -1272,6 +1276,8 @@ class SprigApp(App[int]):
                     message = "问题未回答；等待新输入，旧提案未执行 / 未验收"
                 elif self.agent._stop_reason == "check_scope":
                     message = "跟踪的文件已变更或不可读，请运行 /verify"
+                elif self.agent._stop_reason == "step_limit":
+                    message = "本次模型轮次已用尽；点击继续开始下一轮"
         except KeyboardInterrupt:
             status, message = 130, "已取消；待定操作不会重放"
             if local and local[0] in {"conversation-revise", "model-catalog-refresh", "change-review", "requirement-board", "model-probe", "check-repro"}:
@@ -1351,7 +1357,9 @@ class SprigApp(App[int]):
             self.last_operation_status = status
         if status != 0 or self.agent.had_rejected_action or self.cancel_event.is_set() or self._input_retry or self._input_inbox.blocked:
             self._queue_running = False
-        if not local_only and self._input_inbox.batch(delivery="steer") and not self._input_retry and not self._input_inbox.blocked and status in (0, 2) and not self.cancel_event.is_set():
+        budget_exhausted = self.local_action is None and self.agent._stop_reason == "step_limit"
+        if (not local_only and not budget_exhausted and self._input_inbox.batch(delivery="steer")
+                and not self._input_retry and not self._input_inbox.blocked and status in (0, 2) and not self.cancel_event.is_set()):
             self.local_action = None
             self.set_task_result(2, "新要求待处理，等待更新后的结果")
             self.set_state(f"继续处理 {len(self.pending_tasks)} 条新要求")

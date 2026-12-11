@@ -96,17 +96,23 @@ When an action was interrupted, inspect current state before proposing it again.
 Finish with a concise summary of changes, verification, and any remaining limitations."""
 
 
+class ResponseSuperseded(KeyboardInterrupt):
+    """Unwind one provider attempt and settle it as cancelled without stopping the task."""
+
+
 class Agent:
     def __init__(self, config, provider, tools, emit, checkpoint=None, emit_delta=None, cancel_event=None,
-                 receive_input=None, on_request_ready=None, on_event=None):
+                 receive_input=None, on_request_ready=None, on_event=None, steering_ids=None):
         self.config, self.provider, self.tools = config, provider, tools
         self.emit, self.checkpoint = emit, checkpoint or (lambda messages: None)
         self.emit_delta = emit_delta
         self.cancel_event = cancel_event
         self.receive_input = receive_input or (lambda: [])
+        self.steering_ids = steering_ids or (lambda: None)
         self.on_request_ready = on_request_ready
         self.on_event = on_event
         self.runtime_state = None
+        self._stop_reason = None
         self._verification_stamp = None
         self._requirement_stamps = {}
         self._edit_scope = None
@@ -1135,7 +1141,16 @@ class Agent:
             self.tools.read_versions.forget(identity)
         self._resumed_reads.clear()
 
-    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, recovering_output=False):
+    def _new_steering(self, before):
+        return before is not None and not self.steering_ids().issubset(before)
+
+    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, recovering_output=False,
+                  steering_before=None):
+        def check_request():
+            self._check_cancelled()
+            if self._new_steering(steering_before):
+                raise ResponseSuperseded
+
         self._event("preparing")
         history = messages
         records = self._refresh_instructions(messages, save=True)
@@ -1169,11 +1184,11 @@ class Agent:
         if self.on_request_ready is not None:
             self.on_request_ready()
         self._event("model")
-        self._check_cancelled()
+        check_request()
         def retry_notice(info):
             self.emit(f"[provider retry] HTTP {info['status']}; waiting {info['delay_seconds']:.2f}s; "
                       f"attempt {info['attempt']}/{info['max_attempts']}; no tools executed by retry")
-        options = {"check_cancelled": self._check_cancelled, "on_retry": retry_notice,
+        options = {"check_cancelled": check_request, "on_retry": retry_notice,
                    'on_measurement': self._usage_observer(history)} if isinstance(self.provider, Provider) else {}
         if not self.config.stream or self.emit_delta is None:
             return self.provider.complete(messages, schemas, **options)
@@ -1181,6 +1196,7 @@ class Agent:
 
         def on_text(text):
             nonlocal displayed
+            check_request()
             displayed = True
             self.emit_delta(text)
 
@@ -1574,6 +1590,7 @@ class Agent:
         for step in steps:
             self._step = step
             self._check_cancelled()
+            steering_before = self.steering_ids()
             if self._steer(messages):
                 resume_reads = False
             self._job_notices(messages)
@@ -1582,8 +1599,15 @@ class Agent:
                 ceiling, retry_ceiling = retry_ceiling, None
                 recovering, recovering_output = recovering_output, False
                 response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling,
-                                          recovering_output=recovering)
-            except ProviderError as error:
+                                          recovering_output=recovering, steering_before=steering_before)
+            except (ResponseSuperseded, ProviderError) as error:
+                if isinstance(error, ResponseSuperseded) or self._new_steering(steering_before):
+                    self._check_cancelled()
+                    self.emit("[steering] 旧模型步骤已停止采用，其中的工具调用未执行")
+                    if self._steer(messages):
+                        continue
+                    self._stop_reason = "superseded"
+                    return messages, False
                 rejected_bytes = error.request_bytes if error.code == "provider_context_limit" else None
                 summary_step = step + 1 if rejected_bytes else step
                 if ((error.code == "request_budget" or rejected_bytes) and self.config.recover_context_budget

@@ -539,6 +539,89 @@ class TuiTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(app.store.load("cancelled-network"), app.messages)
                 self.assertEqual(provider.measurements.report()["outcomes"], {"success": 1, "error": 0, "cancelled": 1})
 
+    async def test_enter_steering_replaces_a_stalled_stream_before_its_tool_calls_finish(self):
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol):
+                first_body, disconnected = threading.Event(), threading.Event()
+                calls = []
+                stale_call = [("stale-edit", "edit_file", {"path": "stale.txt", "old": "", "new": "obsolete"})]
+                if protocol == "chat_completions":
+                    partial = envelope(protocol, "obsolete preview", stale_call, streamed=True).removesuffix(b"data: [DONE]\n\n")
+                else:
+                    partial = sse(stream_events(protocol, native(protocol, "obsolete preview", stale_call, reasoning=False))[:-1])
+
+                def script(handler, _):
+                    calls.append(handler.path)
+                    if len(calls) == 1:
+                        handler.send_response(200)
+                        handler.end_headers()
+                        handler.wfile.write(partial)
+                        handler.wfile.flush()
+                        first_body.set()
+                        handler.connection.settimeout(8)
+                        try:
+                            if handler.connection.recv(1) == b"":
+                                disconnected.set()
+                        except ConnectionResetError:
+                            disconnected.set()
+                    else:
+                        reply(handler, envelope(protocol, "updated answer", streamed=True))
+
+                with peer(script) as (url, captured, _, _, _):
+                    self.config = replace(self.config, base_url=url, wire_api=protocol, proxy="direct",
+                                          max_steps=2, request_timeout=20, request_deadline=25)
+                    provider = Provider(self.config)
+                    app = self.app(provider, task="initial", save_session="steer-" + protocol)
+                    async with app.run_test(size=(110, 36)) as pilot:
+                        await self.until(pilot, first_body.is_set)
+                        await self.until(pilot, lambda: "obsolete preview" in app.transcript)
+                        await self.send_text(pilot, "/queue later task")
+                        self.assertEqual(len(captured), 1)
+                        await self.send_text(pilot, "updated instructions 中文")
+                        await self.until(pilot, lambda: not app.busy and app.task_status == 0)
+                        await self.until(pilot, disconnected.is_set)
+                        self.assertEqual(len(captured), 2)
+                        sent = json.dumps(json.loads(captured[-1][1]), ensure_ascii=False)
+                        self.assertIn("updated instructions 中文", sent)
+                        self.assertNotIn("stale-edit", sent)
+                        self.assertNotIn("later task", sent)
+                        self.assertIsNone(app.approval)
+                        self.assertFalse((self.root / "stale.txt").exists())
+                        self.assertNotIn("obsolete preview", json.dumps(app.store.load("steer-" + protocol)))
+                        self.assertEqual(app.pending_tasks, ["later task"])
+                        self.assertEqual(provider.measurements.report()["outcomes"], {"success": 1, "error": 0, "cancelled": 1})
+
+    async def test_steering_on_last_step_stops_without_automatically_resetting_the_budget(self):
+        first = threading.Event()
+
+        def script(handler, stopped):
+            if not first.is_set():
+                first.set()
+                stopped.wait(15)
+            else:
+                reply(handler, envelope("chat_completions", "continued", streamed=False))
+
+        with peer(script) as (url, captured, _, _, _):
+            self.config = replace(self.config, base_url=url, proxy="direct", max_steps=1,
+                                  stream=False, steering_mode="one-at-a-time", request_timeout=20, request_deadline=25)
+            app = self.app(Provider(self.config), task="initial", save_session="steer-last-step")
+            async with app.run_test(size=(110, 36)) as pilot:
+                await self.until(pilot, first.is_set)
+                self.assertTrue(app.queue_guidance("keep this guidance"))
+                self.assertTrue(app.queue_guidance("preserve the next one too"))
+                await self.until(pilot, lambda: not app.busy)
+                self.assertEqual(len(captured), 1)
+                self.assertEqual(app.task_status, 2)
+                self.assertEqual(app.agent.runtime_state.reason, "step_limit")
+                self.assertEqual(app.store.load("steer-last-step")[-1]["content"], "keep this guidance")
+                self.assertEqual(app.pending_tasks, ["preserve the next one too"])
+                self.assertEqual(app.store.loaded_inputs["pending"][0]["text"], "preserve the next one too")
+                await self.send_text(pilot, "/continue")
+                await self.until(pilot, lambda: not app.busy and app.task_status == 0)
+                self.assertEqual(len(captured), 2)
+                sent = [row["content"] for row in json.loads(captured[-1][1])["messages"] if row["role"] == "user"]
+                self.assertEqual(sent, ["initial", "keep this guidance", "preserve the next one too"])
+
     async def test_unmount_closes_silent_network_before_closing_filesystem_handles(self):
         with peer(lambda handler, stopped: stopped.wait(5)) as (url, _, received, _, _):
             self.config = replace(self.config, base_url=url, proxy="direct", request_timeout=30, request_deadline=60)

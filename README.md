@@ -15,7 +15,7 @@
 - TUI/chat 用 `/model` 明确确认后切换配置模型，保留对话并为启用的保存新建私有分支；选择本身不请求模型
 - 全屏终端 TUI、连续对话、项目代码地图、分目录 `AGENTS.md` 规则与本地 Git 查看
 - 交互式需求澄清：选项、多选和自填，Enter 确认、中途引导；答案不批准操作，见[提问流程](docs/questions.md)
-- 中途引导持久化与明确恢复；TUI `/pending manage` 支持单条查看、编辑、移除和排序，递送中的条目锁定，见[待处理输入](docs/pending-inputs.md)
+- TUI 等待模型时按 Enter 发送新要求，结束旧请求并用剩余轮次接管。支持持久化和明确恢复，`/pending manage` 可查看、编辑、移除和排序。见[待处理输入](docs/pending-inputs.md)
 - CLI 模型任务批准时用 `n: 更正说明` 拒绝并调整当前要求，后续操作仍逐次确认，见[拒绝反馈](docs/rejection-feedback.md)
 - [任务排队](docs/task-queue.md)：`/queue 正文` 仅收存，`/queue run` 明确顺序启动，每项独立轮次预算；普通 Enter 继续调整当前任务，拒绝/取消/未完成会暂停后续项
 - 显式配置的 [Agent Skills](docs/skills.md)：先发现摘要，按需加载说明和资料；脚本仍需另行批准命令

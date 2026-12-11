@@ -269,6 +269,10 @@ class InputInbox:
             rows = rows if count is None else rows[:count]
             return [UserInput(**row) for row in rows]
 
+    def steering_ids(self):
+        with self._lock:
+            return frozenset(row["id"] for row in self._state["pending"] if row.get("delivery", "steer") == "steer")
+
     def claim(self, count=None, *, delivery=None):
         with self._lock:
             if self.blocked:
