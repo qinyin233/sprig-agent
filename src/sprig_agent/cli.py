@@ -1,7 +1,7 @@
 """Terminal entry point; approvals default to no, including non-interactive stdin."""
 
 import argparse
-from contextlib import contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -30,7 +30,7 @@ from .terminal_input import TerminalInputs, correction_text, current_feedback, f
 from .requirements import command as requirement_command, display as requirement_display
 from .requirement_checks import command as verification_command
 from .json_budget import JSON_OPTIONS
-from . import check_repro
+from . import check_repro, check_setup
 
 
 def approve(description):
@@ -288,6 +288,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/skills lists configured skill metadata; /skill NAME [PATH [OFFSET PAGE_SHA256]] previews local UTF-8 guidance without a model call or script execution. Quote resource paths containing spaces.")
                 emit("/summary previews an optional lossy checkpoint; /summary create [END] makes one extra model request after approval; /summary clear restores the full request view. /history MESSAGE [OFFSET] locally pages original data.")
                 emit("/requirements [OFFSET] lists tracked requirements. changes NAME inspects retained edits. revert NAME REVISION [ID] [--merge] proposes an inverse. work NAME TASK submits scoped work.")
+                emit("/checks shows local project check suggestions. Choose an ID with --use-check when starting Sprig.")
                 emit("/verify or /verify NAME CHECK [CHECK ...] runs configured fixed checks with fresh approval. Use numbers in configuration order. No model request or automatic continuation.")
                 emit("/repro [OFFSET] lists fixed-check failures; show, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
@@ -377,6 +378,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 paths = () if operation == "clear" else [task.partition(" ")[2].strip()]
                 messages, result = agent.update_references(paths, operation=operation, messages=messages)
                 emit(json.dumps(redact(result, agent.config.secrets), ensure_ascii=False))
+            elif task == "/checks":
+                emit(json.dumps(redact(check_setup.report(agent.tools), agent.config.secrets), ensure_ascii=False, indent=2))
             elif task.split(None, 1)[:1] == ["/verify"]:
                 verify(verification_command(task[len("/verify"):]))
             elif task.split(None, 1)[:1] == ["/repro"]:
@@ -573,8 +576,11 @@ def main(argv=None):
     interface.add_argument("--chat", dest="interface", action="store_const", const="chat", help="keep an interactive conversation open")
     interface.add_argument("--tui", dest="interface", action="store_const", const="tui", help="open the full-screen terminal interface (streams by default)")
     interface.add_argument("--cli", dest="interface", action="store_const", const="cli", help="one-shot interface; override the configured interface")
-    parser.add_argument("--check", dest="checks", action="append", type=check_argv, metavar="JSON_ARGV",
+    fixed_checks = parser.add_mutually_exclusive_group()
+    fixed_checks.add_argument("--check", dest="checks", action="append", type=check_argv, metavar="JSON_ARGV",
                         help="fixed acceptance command, repeatable; execution still requires approval")
+    fixed_checks.add_argument("--use-check", action="append", choices=tuple(check_setup.CHECK_PRESETS), metavar="ID",
+                              help="select a suggested project check by ID, repeatable; execution still requires approval")
     parser.add_argument("--check-file", dest="check_files", action="append", metavar="PATH",
                         help="workspace file to compare before and after final checks, repeatable")
     parser.add_argument("--check-before-task", action=argparse.BooleanOptionalAction, default=None,
@@ -591,6 +597,7 @@ def main(argv=None):
     group.add_argument("--list-sessions", action="store_true", help="list local session metadata without contacting a model")
     group.add_argument('--session-usage', metavar='NAME', help='inspect saved numeric request usage offline; no model selection, credentials, replay or transcript output')
     group.add_argument("--verify", action="store_true", help="only run configured fixed checks with fresh approvals; no model credentials, request or saved transcript")
+    group.add_argument("--suggest-checks", action="store_true", help="inspect project test metadata offline and list fixed check recipes")
     group.add_argument("--delete-session", metavar="NAME", help="delete one local session after confirmation")
     group.add_argument("--prune-sessions", action="store_true", help="apply configured retention to idle sessions, each deletion requires confirmation")
     group.add_argument("--init-config", action="store_true", help="confirm creation of a private TOML template; never overwrite an existing file")
@@ -628,10 +635,10 @@ def main(argv=None):
             raise ValueError("--worktree-ref requires --create-worktree")
         if args.dry_run and not args.prune_sessions:
             raise ValueError("--dry-run requires --prune-sessions")
-        local_configuration = args.init_config or args.show_config or args.doctor or args.probe_model or args.models or args.list_models or args.config_schema or args.list_skills or args.list_mcp or args.list_prompts is not None or manage_worktrees
+        local_configuration = args.init_config or args.show_config or args.doctor or args.probe_model or args.models or args.list_models or args.config_schema or args.list_skills or args.list_mcp or args.list_prompts is not None or manage_worktrees or args.suggest_checks
         if os.name not in {"posix", "nt"}:
             raise ValueError("Sprig requires Linux/macOS or Windows 10+")
-        if (manage_sessions or local_configuration) and (args.task or args.file or args.interface in {"chat", "tui"} or args.checks or args.resume):
+        if (manage_sessions or local_configuration) and (args.task or args.file or args.interface in {"chat", "tui"} or args.checks or args.use_check or args.resume):
             raise ValueError("local management cannot be combined with tasks or interactive interfaces")
         if args.verify and (args.task or args.file or args.interface in {"chat", "tui"}):
             raise ValueError("--verify cannot be combined with a task, file attachments, --chat or --tui; use /verify inside chat or TUI")
@@ -666,16 +673,31 @@ def main(argv=None):
         if not local_configuration and args.tui and (not sys.stdin.isatty() or not sys.stdout.isatty()):
             raise ValueError("--tui requires an interactive terminal (stdin and stdout)")
         options = vars(args).copy()
+        if args.use_check:
+            if len(set(args.use_check)) != len(args.use_check):
+                raise ValueError("--use-check requires distinct suggestion IDs")
+            options["checks"] = [check_setup.CHECK_PRESETS[identity] for identity in args.use_check]
         if args.tui or args.probe_model:
             options["stream"] = True
         if args.tui:
             options["_tui_stream"] = True
-        if manage_sessions or args.models or args.list_models or args.list_skills or args.list_mcp or args.list_prompts is not None or manage_worktrees or args.verify:
+        if manage_sessions or args.models or args.list_models or args.list_skills or args.list_mcp or args.list_prompts is not None or manage_worktrees or args.verify or args.suggest_checks:
             options["_manage_sessions"] = not args.list_models
             if args.list_models and not args.model:
                 options["model"] = "model-catalog"
         config, details = settings.resolve(options, os.environ)
         details["interface"] = selected_interface
+        if args.suggest_checks or args.use_check:
+            with closing(Tools(config, lambda _: False)) as inspector:
+                result = check_setup.report(inspector)
+            if args.suggest_checks:
+                print(terminal_text(json.dumps(redact(result, config.secrets), ensure_ascii=False, indent=2)))
+                return 0
+            eligible = {row["id"] for row in result["suggested"]}
+            unavailable = [identity for identity in args.use_check if identity not in eligible]
+            if unavailable:
+                raise ValueError("project check is not suggested for this workspace: " + ", ".join(unavailable)
+                                 + "; use --suggest-checks to inspect or --check to specify a command")
         if args.task:
             from .prompt_templates import expand_prompt
             expanded_task = expand_prompt(config, args.task)

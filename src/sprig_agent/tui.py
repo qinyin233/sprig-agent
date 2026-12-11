@@ -1061,6 +1061,9 @@ class SprigApp(App[int]):
                         message = "单项复跑通过" if status == 0 else "单项复跑未通过或未完成"
                     else:
                         message = "固定检查通过；未请求模型" if status == 0 else "固定检查未通过或未完成；未请求模型，未自动继续"
+                elif name == "check-setup":
+                    from .check_setup import report
+                    result = report(self.tools)
                 elif name == "check-repro":
                     if "offset" in arguments:
                         page = check_repro.catalog(self.config, self.messages, arguments["offset"], limit=5)
@@ -1339,7 +1342,7 @@ class SprigApp(App[int]):
             "requirement-board", "requirement-verify", "requirement-revert"} else None
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
-            "model-catalog-refresh", "change-review", "model-probe", "check-repro"}
+            "model-catalog-refresh", "change-review", "model-probe", "check-repro", "check-setup"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -1687,7 +1690,7 @@ class SprigApp(App[int]):
             return
         if not event.literal and command.startswith("//"):
             task = command[1:]  # A literal task starting with a slash.
-        elif (not event.literal or event.scoped_work) and command_name in (["/requirements"], ["/verify"], ["/probe-model"], ["/repro"]):
+        elif (not event.literal or event.scoped_work) and command_name in (["/requirements"], ["/verify"], ["/checks"], ["/probe-model"], ["/repro"]):
             if command.split(None, 2)[:2] == ["/requirements", "work"]:
                 self.slash_command(task.lstrip(), submission=event)
                 return
@@ -2103,6 +2106,7 @@ class SprigApp(App[int]):
                         "/lsp rename SERVER PATH 行 列 新名称（计算后逐文件批准；可撤销）\n"
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
+                        "/checks 查看项目检查建议；启动时用 --use-check ID 选择\n"
                         "/verify [需求名称 检查编号 ...] 逐次批准并运行所选固定检查\n"
                         "/repro [偏移] 看失败消息号；show、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
@@ -2201,6 +2205,12 @@ class SprigApp(App[int]):
             self.append("\n[当前文件引用；准备记录不是已发送证明]\n" + json.dumps(
                 redact(self.agent.reference_state(), self.config.secrets), ensure_ascii=False, indent=2) + "\n")
             return
+        if command == "/checks":
+            if argument or self.busy or isinstance(self.screen, ModalScreen):
+                self.reject_input("/checks 无参数，请在空闲时使用。")
+                return False
+            self.start(local=("check-setup", {}))
+            return self.busy
         if command == "/verify":
             if self.busy:
                 self.notify("请等待当前操作结束，或先取消；/verify 不会替换当前操作", severity="warning")
