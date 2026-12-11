@@ -1068,7 +1068,7 @@ class SprigApp(App[int]):
                         message = "固定检查通过；未请求模型" if status == 0 else "固定检查未通过或未完成；未请求模型，未自动继续"
                 elif name == "check-setup":
                     from .check_setup import report
-                    result = report(self.tools)
+                    result = report(self.tools, **arguments)
                 elif name == "check-repro":
                     if "offset" in arguments:
                         page = check_repro.catalog(self.config, self.messages, arguments["offset"], limit=5)
@@ -2121,7 +2121,7 @@ class SprigApp(App[int]):
                         "/lsp rename SERVER PATH 行 列 新名称（计算后逐文件批准；可撤销）\n"
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
-                        "/checks 查看项目检查建议；启动时用 --use-check ID 选择\n"
+                        "/checks [目录] 查看项目检查建议；启动时用 --use-check ID 选择\n"
                         "/verify [需求名称 检查编号 ...] 逐次批准并运行所选固定检查\n"
                         "/repro [偏移] 看失败消息号；show、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
@@ -2221,10 +2221,10 @@ class SprigApp(App[int]):
                 redact(self.agent.reference_state(), self.config.secrets), ensure_ascii=False, indent=2) + "\n")
             return
         if command == "/checks":
-            if argument or self.busy or isinstance(self.screen, ModalScreen):
-                self.reject_input("/checks 无参数，请在空闲时使用。")
+            if self.busy or isinstance(self.screen, ModalScreen):
+                self.reject_input("请在空闲时使用 /checks [目录]。")
                 return False
-            self.start(local=("check-setup", {}))
+            self.start(local=("check-setup", {"path": argument.strip() or "."}))
             return self.busy
         if command == "/verify":
             if self.busy:

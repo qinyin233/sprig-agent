@@ -85,6 +85,47 @@ class CheckSetupTests(unittest.TestCase):
         approval.assert_called_once()
         self.assertIn("unittest.defaultTestLoader.discover", approval.call_args.args[0])
 
+    def test_subprojects_have_distinct_scoped_ids_and_respect_discovery_policy(self):
+        self.put("go.mod", "module example.invalid/root\n")
+        self.put("services/one/go.mod", "module example.invalid/one\n")
+        self.put("services/two/go.mod", "module example.invalid/two\n")
+        self.put("services/private/go.mod", "module example.invalid/private\n")
+        self.put("node_modules/example/package.json", '{"scripts":{"test":"secret-script-body"}}')
+        self.put(".sprigignore", "services/private/\n")
+        code, out, errors = self.invoke("--suggest-checks")
+        self.assertEqual(code, 0, errors)
+        rows = json.loads(out)["suggested"]
+        self.assertEqual([row["id"] for row in rows], ["go-test", "go-test@services/one", "go-test@services/two"])
+        self.assertEqual(rows[1]["evidence"], ["services/one/go.mod"])
+
+        code, out, errors = self.invoke("--disable-tool", "glob", "--suggest-checks", "services/two")
+        self.assertEqual(code, 0, errors)
+        self.assertEqual([row["cwd"] for row in json.loads(out)["suggested"]], ["services/two"])
+        with patch("sprig_agent.cli.approve", return_value=False) as approval:
+            denied, _, errors = self.invoke("--use-check", "go-test@services/private", "--verify")
+            self.assertEqual(denied, 1, errors)
+            approval.assert_not_called()
+
+    def test_uv_workspace_member_reuses_root_lock_and_requires_its_own_approval(self):
+        self.put("pyproject.toml", '[tool.uv.workspace]\nmembers=["packages/*"]\nexclude=["packages/excluded"]\n')
+        self.put("uv.lock", "version = 1\n")
+        for path, name in (("packages/api with spaces", "api-member"), ("packages/excluded", "excluded")):
+            self.put(f"{path}/pyproject.toml", f'[project]\nname="{name}"\nversion="0.0.1"\n')
+            self.put(f"{path}/tests/test_unit.py", "import unittest\n")
+        code, out, errors = self.invoke("--suggest-checks")
+        self.assertEqual(code, 0, errors)
+        row, = json.loads(out)["suggested"]
+        self.assertEqual(row["id"], "uv-unittest@packages/api with spaces")
+        self.assertEqual(row["argv"][:6], ["uv", "run", "--locked", "--package", "api-member", "python"])
+        self.assertIn("uv.lock", row["evidence"])
+        with patch("sprig_agent.cli.approve", return_value=False) as approval:
+            code, out, errors = self.invoke("--use-check", row["id"], "--check-before-task", "--verify")
+        self.assertEqual(code, 2, errors)
+        self.assertIn('"verification": "blocked"', out)
+        approval.assert_called_once()
+        self.assertIn("api with spaces", approval.call_args.args[0])
+        self.assertIn('"--package", "api-member"', approval.call_args.args[0])
+
     def test_unittest_recipe_requires_a_test_that_runs(self):
         runner = CHECK_PRESETS["uv-unittest"][-1]
         tests = self.put("tests/test_fixture.py", "")
@@ -110,8 +151,10 @@ class CheckSetupTuiTests(unittest.IsolatedAsyncioTestCase):
             parent = Path(temporary)
             root = parent / "workspace"
             root.mkdir()
-            (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
-            (root / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            package = root / "packages" / "fixture"
+            package.mkdir(parents=True)
+            (package / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+            (package / "uv.lock").write_text("version = 1\n", encoding="utf-8")
             provider = Mock()
             provider.complete.side_effect = AssertionError("local discovery requested a model")
             app = SprigApp(Config(root, "fixture"), provider=provider, session_dir=parent / "sessions")
@@ -119,10 +162,10 @@ class CheckSetupTuiTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(app.tools, "run", side_effect=AssertionError("local discovery executed a check")):
                     async with app.run_test(size=(80, 24)) as pilot:
                         editor = app.query_one("#task", TextArea)
-                        editor.load_text("/checks")
+                        editor.load_text("/checks packages/fixture")
                         editor.focus()
                         await pilot.press("enter")
-                        await test_tui.TuiTests.until(self, pilot, lambda: not app.busy and "uv-pytest" in app.transcript)
+                        await test_tui.TuiTests.until(self, pilot, lambda: not app.busy and "uv-pytest@packages/fixture" in app.transcript)
                         self.assertIsNone(app.messages)
                         self.assertEqual(app.config.checks, ())
                         provider.complete.assert_not_called()

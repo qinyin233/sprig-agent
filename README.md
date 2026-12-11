@@ -198,7 +198,7 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 | `--chat` | 可选；在同一上下文中连续输入任务，须在交互式终端运行 |
 | `--tui` | 全屏终端界面，自动启用流式输出；标准输入和输出都须连接终端 |
 | `--check JSON_ARGV` | 可重复指定固定验收命令，最多 16 条；每次执行都需要确认 |
-| `--suggest-checks` / `--use-check ID` | [查看项目测试建议并选择固定检查](docs/baseline-workflow.md#为新仓库选择检查)；chat 和 TUI 可用 `/checks` 预览 |
+| `--suggest-checks [目录]` / `--use-check ID` | [发现子项目的测试命令并选择固定检查](docs/baseline-workflow.md#为新仓库选择检查)，chat 和 TUI 可用 `/checks [目录]` 预览 |
 | `--verify` | [仅运行固定检查](docs/manual-verification.md)，不需要模型凭据，不调用模型或保存对话；chat/TUI 内使用 `/verify` |
 | `--check-before-task` | 可选的任务前基线；要求非空 `checks`，每条命令仍需新批准 |
 | `--check-after-edit` | 可选的[编辑后固定检查](docs/edit-checks.md)；每批文件编辑后反馈结果，不增加模型请求预算，不替代最终验收 |
