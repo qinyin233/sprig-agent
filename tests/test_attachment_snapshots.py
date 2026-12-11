@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from sprig_agent import cli
 from sprig_agent.agent import Agent
+from sprig_agent.attachments import LineSelection
 from sprig_agent.config import Config
 from sprig_agent.filesystem import Directory
 from sprig_agent.provider import Provider, ProviderError
@@ -283,3 +284,64 @@ class AttachmentSnapshotTests(unittest.TestCase):
         received=frames(captured[0]['body'])
         self.assertEqual(len(received),1)
         self.assertTrue(received[0]['content']==source,'CLI snapshot differs')
+
+    def test_cli_selected_range_reaches_each_protocol_without_the_rest_of_the_file(self):
+        source = self.root / '编译 日志.txt'
+        selected = '选中🙂 "\\\r\n末尾'
+        source.write_bytes(('OUTSIDE_RANGE=' + 'x' * 1200000 + '\r\n' + selected).encode('utf-8'))
+        environment = {name: value for name, value in os.environ.items()
+                       if not name.upper().startswith('SPRIG_') and name.upper() not in {'OPENAI_API_KEY', 'AGNES_API_KEY'}}
+        for protocol in ('chat_completions', 'messages', 'responses'):
+            with self.subTest(protocol=protocol):
+                captured = []
+                reply = envelope(response()) if protocol == 'chat_completions' else wire(protocol, response())
+                with backend(protocol, [reply], captured) as url, patch.dict(os.environ, environment, clear=True), \
+                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    status = cli.main(['--no-config', '--cli', 'Explain the excerpt', '--model', 'fixture',
+                                       '--base-url', url, '--proxy', 'direct', '--wire-api', protocol,
+                                       '--workdir', str(self.root), '--file-range', source.name, '2', '3',
+                                       '--max-output', '256', '--max-context-bytes', '16384'])
+                self.assertEqual(status, 0)
+                self.assertEqual(len(captured), 1)
+                self.assertEqual(frames(captured[0]['body']),
+                                 [{'path': source.name, 'lines': [2, 3], 'content': selected}])
+                self.assertNotIn('OUTSIDE_RANGE', json.dumps(captured[0]['body']))
+
+    def test_range_batch_checks_bytes_and_privacy_outside_selected_lines(self):
+        (self.root / 'safe.txt').write_bytes(b'first\n')
+        source = self.root / 'source.txt'
+        secret = 'fixture-private-value-in-unselected-text'
+        agent = self.agent(replace(self.config, api_key=secret))
+        selection = LineSelection(source.name, 1, 1)
+        for tail, expected in ((secret.encode(), 'configured secret'), (b'bad \xff', 'UTF-8'),
+                               (b'bad \x00', 'binary')):
+            with self.subTest(expected=expected):
+                source.write_bytes(b'public line\r\n' + tail)
+                with self.assertRaisesRegex(ValueError, expected):
+                    agent.attach_files(['safe.txt', selection])
+        source.write_bytes(b'public line\r\n')
+        with self.assertRaisesRegex(ValueError, 'after EOF'):
+            agent.attach_files([LineSelection(source.name, 1, 2)])
+        self.assertEqual(self.saved, [])
+        self.assertEqual(self.prompts, [])
+        self.provider.complete.assert_not_called()
+
+    def test_disjoint_excerpts_can_share_one_large_scan_in_a_mixed_batch(self):
+        agent = self.agent(replace(self.config, max_context_bytes=16384))
+        payload = b'x' * (5 * 1024 * 1024) + b'\r\nsecond\r\nthird'
+        (self.root / 'same.txt').write_bytes(payload)
+        (self.root / 'other.txt').write_bytes(payload)
+        (self.root / 'full.txt').write_bytes(b'complete')
+        ranges = [LineSelection('same.txt', 2, 2), LineSelection('same.txt', 3, 3)]
+        history, report = agent.attach_files([*ranges, 'full.txt'])
+        self.assertEqual(frames(history), [
+            {'path': 'same.txt', 'lines': [2, 2], 'content': 'second\r\n'},
+            {'path': 'same.txt', 'lines': [3, 3], 'content': 'third'},
+            {'path': 'full.txt', 'content': 'complete'},
+        ])
+        self.assertEqual(report['attached'][0], {'path': 'same.txt', 'lines': [2, 2], 'bytes': 8})
+        self.assertEqual(agent.tools.read_versions.snapshot(), ())
+        with self.assertRaisesRegex(ValueError, '8 MiB source scan'):
+            agent.attach_files([*ranges, LineSelection('other.txt', 2, 2)], history)
+        self.assertEqual(len(self.saved), 1)
+        self.provider.complete.assert_not_called()

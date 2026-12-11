@@ -1,8 +1,11 @@
-"""Explicit complete UTF-8 snapshots, independent of model tool display caps."""
+"""Explicit file snapshots, including complete selected UTF-8 lines."""
+from dataclasses import dataclass
+import io
 import os
 
 from .config import redact
-from .tools import ToolError
+from .search import normalize_read_ranges
+from .tools import MAX_READ, ToolError
 from .image_inputs import IMAGE_KEY, MAX_IMAGE_BATCH_BYTES, encode_image, is_image
 from .message_origin import application_message
 
@@ -10,13 +13,44 @@ MAX_FILE_BYTES = 1024 * 1024
 MAX_BATCH_BYTES = 2 * 1024 * 1024
 
 
+@dataclass(frozen=True, slots=True)
+class LineSelection:
+    path: str
+    start: int
+    end: int
+
+    def __post_init__(self):
+        normalize_read_ranges([[self.start, self.end]])
+
+
+def line_bounds(start, end):
+    if any(not (value.isascii() and value.isdecimal() and len(value) <= 7) for value in (start, end)):
+        raise ValueError("file range requires decimal start and end line numbers")
+    return tuple(normalize_read_ranges([[int(start), int(end)]])[0])
+
+
+def _selected_lines(text, selection, ready):
+    lines = []
+    for number, line in enumerate(io.StringIO(text, newline=""), 1):
+        if number % 4096 == 0:
+            ready()
+        if number >= selection.start:
+            lines.append(line)
+        if number == selection.end:
+            return "".join(lines)
+    raise ValueError("file range ends after EOF; choose lines within the file")
+
+
 def snapshots(config, tools, paths, check_cancelled):
     if not isinstance(paths, (list, tuple)) or not 1 <= len(paths) <= 16:
         raise ValueError("attach between 1 and 16 workspace files at a time")
     frames, summary, versions, image_bytes = [], [], [], 0
-    # This is an I/O bound. Redaction and JSON escaping can change the wire
-    # size; the existing full-request preflight decides model admission.
+    # Bound both the source scan and the attached content. JSON preflight
+    # separately accounts for redaction, escaping and the rest of the request.
     remaining = MAX_BATCH_BYTES
+    scan_remaining = MAX_READ
+    range_sources = {}
+    size_error = "attachment exceeds the 1 MiB file limit or remaining 2 MiB batch byte limit; no partial content attached"
 
     def ready():
         check_cancelled()
@@ -24,43 +58,68 @@ def snapshots(config, tools, paths, check_cancelled):
         tools.root.ensure_open()
         tools._require_tool("read_file")
 
-    try:
-        for path in paths:
-            ready()
-            parts = tools._parts(path)
-            limit = min(MAX_FILE_BYTES, remaining)
-            raw = bytearray()
-            with tools._parent(path) as (parent, name), parent.open_read(name) as handle:
-                before = os.fstat(handle.fileno())
-                if not 0 <= before.st_size <= limit:
-                    raise ValueError("attachment exceeds the 1 MiB file limit or remaining 2 MiB batch byte limit; no partial content attached")
-                while True:
-                    ready()
-                    chunk = handle.read(min(65536, limit - len(raw) + 1))
-                    if not chunk:
-                        break
-                    raw.extend(chunk)
-                    if len(raw) > limit:
-                        raise ValueError("attachment grew beyond its byte limit; no partial content attached")
+    def capture(path, limit):
+        nonlocal scan_remaining
+        raw = bytearray()
+        with tools._parent(path) as (parent, name), parent.open_read(name) as handle:
+            before = os.fstat(handle.fileno())
+            if before.st_size > scan_remaining:
+                raise ValueError("attachment batch exceeds the 8 MiB source scan limit")
+            if not 0 <= before.st_size <= limit:
+                raise ValueError(size_error)
+            limit = min(limit, scan_remaining)
+            while True:
                 ready()
-                revision = tools._revision(before)
-                if tools._revision(os.fstat(handle.fileno())) != revision or len(raw) != before.st_size:
-                    raise ValueError("attachment changed while reading; retry the selection")
-            # Inspect the complete file, including credential/binary/UTF-8
-            # failures past the tool's display window or 10,000-line page.
-            if is_image(raw):
-                image = encode_image(bytes(raw), ready)
-                image_bytes += 3 * (len(image["data"]) // 4) - image["data"].count("=")
-                if image_bytes > MAX_IMAGE_BATCH_BYTES:
-                    raise ValueError("normalized image batch exceeds 2 MiB")
-                frame = {"path": path, "image": image}
-                receipt = {"path": path, "bytes": len(raw), "media_type": image["media_type"],
-                           "width": image["width"], "height": image["height"]}
-            else:
-                frame = {"path": path, "content": tools._decode(raw)}
-                receipt = {"path": path, "bytes": len(raw)}
+                chunk = handle.read(min(65536, limit - len(raw) + 1))
+                if not chunk:
+                    break
+                raw.extend(chunk)
+                if len(raw) > limit:
+                    raise ValueError("attachment grew beyond its byte limit; no partial content attached")
             ready()
-            remaining -= len(raw)
+            revision = tools._revision(before)
+            if tools._revision(os.fstat(handle.fileno())) != revision or len(raw) != before.st_size:
+                raise ValueError("attachment changed while reading; retry the selection")
+        scan_remaining -= len(raw)
+        return raw, revision
+
+    try:
+        for selection in paths:
+            ready()
+            ranged = isinstance(selection, LineSelection)
+            path = selection.path if ranged else selection
+            parts = tools._parts(path)
+            if ranged:
+                if parts not in range_sources:
+                    raw, revision = capture(path, MAX_READ)
+                    text = tools._decode(raw)
+                    if any(secret in text for secret in config.secrets):
+                        raise ValueError("range attachment source contains a configured secret")
+                    range_sources[parts] = (text, revision)
+                text, revision = range_sources[parts]
+                content = _selected_lines(text, selection, ready)
+                size = len(content.encode("utf-8"))
+                if size > min(MAX_FILE_BYTES, remaining):
+                    raise ValueError(size_error)
+                bounds = [selection.start, selection.end]
+                frame = {"path": path, "lines": bounds, "content": content}
+                receipt = {"path": path, "lines": bounds, "bytes": size}
+            else:
+                raw, revision = capture(path, min(remaining, MAX_FILE_BYTES))
+                size = len(raw)
+                if is_image(raw):
+                    image = encode_image(bytes(raw), ready)
+                    image_bytes += 3 * (len(image["data"]) // 4) - image["data"].count("=")
+                    if image_bytes > MAX_IMAGE_BATCH_BYTES:
+                        raise ValueError("normalized image batch exceeds 2 MiB")
+                    frame = {"path": path, "image": image}
+                    receipt = {"path": path, "bytes": size, "media_type": image["media_type"],
+                               "width": image["width"], "height": image["height"]}
+                else:
+                    frame = {"path": path, "content": tools._decode(raw)}
+                    receipt = {"path": path, "bytes": size}
+            ready()
+            remaining -= size
             frames.append(frame)
             summary.append(receipt)
             versions.append((path, parts, revision))

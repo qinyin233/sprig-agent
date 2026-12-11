@@ -10,6 +10,7 @@ import uuid
 
 from . import __version__
 from .agent import Agent, SYSTEM_PROMPT
+from .attachments import LineSelection, line_bounds
 from .changes import ChangeError, ChangeHistory
 from .config import TOOL_NAMES, redact, terminal_text
 from .diagnostics import diagnose
@@ -519,6 +520,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--workdir", default=".")
     parser.add_argument("--file", action="append", default=[], metavar="RELATIVE_PATH", help="attach a complete workspace text or image snapshot before the task; repeatable, privacy and context limits apply")
+    parser.add_argument("--file-range", nargs=3, action="append", default=[], metavar=("PATH", "START", "END"),
+                        help="attach inclusive 1-based lines of a workspace text file before the task; repeatable")
     parser.add_argument("--reference-file", "--ref-file", dest="reference_files", action="append", metavar="PATH",
                         help="explicit live workspace file reference; refresh small complete files, attach path/size only for larger files")
     parser.add_argument("--reference-budget-fallback", action=argparse.BooleanOptionalAction, default=None,
@@ -628,6 +631,7 @@ def main(argv=None):
     feedback_context = ExitStack()
     feedback_context.enter_context(feedback_scope(None))
     try:
+        args.file.extend(LineSelection(path, *line_bounds(start, end)) for path, start, end in args.file_range)
         manage_sessions = args.list_sessions or args.delete_session or args.prune_sessions or args.session_usage is not None
         worktree_path = args.create_worktree or args.remove_worktree or args.integrate_worktree or args.merge_worktree
         manage_worktrees = args.list_worktrees or worktree_path is not None

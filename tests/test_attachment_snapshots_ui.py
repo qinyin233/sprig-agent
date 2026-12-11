@@ -55,6 +55,24 @@ class AttachmentSnapshotTuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('TAIL_MARKER',json.dumps(app.messages))
             self.assertEqual(app.agent._context_files,[])
 
+    async def test_inline_range_selects_only_that_snapshot_for_the_current_turn(self):
+        filename = '编译 日志.txt'
+        (self.root / filename).write_bytes(('outside ' + 'x' * 1200000 + '\r\n' + 'chosen_line🙂\r\nlast').encode('utf-8'))
+        provider = ui.ScriptedProvider([ui.response(), ui.response()])
+        app = self.app(provider, save_session='range-selection')
+        async with app.run_test(size=(80, 24)) as pilot:
+            editor = await self.choose(pilot, 'Explain @编译#2-2')
+            self.assertEqual(editor.text, 'Explain @"编译 日志.txt"#2')
+            self.assertEqual(provider.calls, [])
+            await pilot.press('enter')
+            await self.until(pilot, lambda: not app.busy and len(provider.calls) == 1)
+            self.assertEqual(frames(provider.calls[0]),
+                             [{'path': filename, 'lines': [2, 2], 'content': 'chosen_line🙂\r\n'}])
+            await self.send_text(pilot, 'Next task')
+            await self.until(pilot, lambda: not app.busy and len(provider.calls) == 2)
+            self.assertEqual(frames(provider.calls[1]), [])
+            self.assertNotIn('chosen_line', json.dumps(app.store.load('range-selection')))
+
     async def test_escaped_budget_failure_preserves_draft_and_selection_for_retry(self):
         path=self.root/'large.txt'
         path.write_text('"'*20000,encoding='utf-8')

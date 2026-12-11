@@ -25,7 +25,8 @@ from .input_inbox import delivered_inputs, queue_command
 from .changes import ChangeHistory
 from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
-from .mentions import DraftFiles, mention_query
+from .attachments import LineSelection
+from .mentions import DraftFiles, file_label, mention_query, range_query
 from .model_selection import ModelSwitch
 from .model_probe import probe_model
 from .conversation_fork import ConversationFork, timeline_page, turn_catalog
@@ -1410,7 +1411,7 @@ class SprigApp(App[int]):
         elif not isinstance(self.screen, ModalScreen):
             self.query_one("#task", TaskInput).action_send()
 
-    def open_picker(self, *, commands=False, query="", editor=None, command=None, mention=None):
+    def open_picker(self, *, commands=False, query="", editor=None, command=None, mention=None, lines=()):
         if self.busy or isinstance(self.screen, ModalScreen):
             self.notify("请等待当前任务结束后选择文件或命令", severity="warning")
             return
@@ -1428,11 +1429,12 @@ class SprigApp(App[int]):
                 if mention is not None:
                     editor.files.sync(draft)
                     try:
-                        candidate = editor.files.select(*mention, value)
+                        selection = LineSelection(value, *lines) if lines else value
+                        candidate = editor.files.select(*mention, selection)
                     except ValueError as error:
                         self.reject_input(str(error))
                         return
-                    token = "@" + json.dumps(value, ensure_ascii=False)
+                    token = file_label(selection)
                     editor.replace(token, editor.document.get_location_from_index(mention[0]),
                                    editor.document.get_location_from_index(mention[1]),
                                    maintain_selection_offset=False)
@@ -1630,7 +1632,12 @@ class SprigApp(App[int]):
             and (not event.editor.literal_paste or event.editor._work_paste_prefix is not None))
         mention = mention_query(text, cursor) if mentions_allowed else None
         if mention is not None and event.editor.selection.is_empty:
-            self.open_picker(query=mention[2], editor=event.editor, mention=mention[:2])
+            try:
+                query, lines = range_query(mention[2])
+            except ValueError as error:
+                self.reject_input(str(error))
+                return
+            self.open_picker(query=query, editor=event.editor, mention=mention[:2], lines=lines)
             return
         if "\n" in text or not text.startswith("/") or text.startswith("//"):
             self.screen.focus_next()
@@ -2137,7 +2144,7 @@ class SprigApp(App[int]):
                         "/merge-worktree 关联工作树路径（预览分叉后的合并）\n"
                         "/prompts [OFFSET] 列出任务模板；/模板名 参数直接发送展开任务，执行中作为引导；模板不执行本地操作。\n"
                         "执行中可输入普通消息调整引导。// 开头发送以 / 开头的普通消息。\n"
-                        "Tab 补全本地命令或 /add、/ref 的文件参数；普通消息 @关键词 + Tab 选择本轮文件。\n"
+                        "Tab 补全命令、/add 和 /ref；@关键词 + Tab 选择本轮文件，@关键词#12-30 + Tab 选择行段。\n"
                         "选择不会发送任务；Enter 发送时读取文件，修改/删除标记撤销选择；/ref 用于后续轮次实时引用。\n"
                         "长粘贴只折叠显示；F4 或“展开粘贴”查看编辑，完整正文仍计入请求预算。\n"
                         "/model 打开配置模型选择；/model 提供商/别名 或 @startup 明确切换，需确认且不发送请求。恢复仍校验绑定。\n"
