@@ -185,7 +185,7 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior):
     # grep delegates to the legacy search implementation. The dispatch
     # allowlist still exposes only grep as a model tool.
     dependencies = READ_TOOLS | {"search"}
-    child_config = replace(config, read_only=True, checks=(), check_before_task=False, check_after_edit=False,
+    child_config = replace(config, read_only=True, checks=(), check_cwds=(), check_before_task=False, check_after_edit=False,
                            max_output=min(config.max_output, 4096), max_context_bytes=min(config.max_context_bytes, 32768),
                            request_deadline=min(config.request_deadline, 60), retry_attempts=0, explore_enabled=False,
                            background_enabled=False, web_enabled=False, command_log_dir=None,

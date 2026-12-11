@@ -164,6 +164,21 @@ def _generation(value):
     return value
 
 
+def _check_settings(checks):
+    if not isinstance(checks, (list, tuple)):
+        raise ValueError("agent checks must be an array of argv arrays or argv/cwd tables")
+    commands, directories = [], []
+    for entry in checks:
+        argv, cwd = entry, "."
+        if isinstance(entry, dict) and set(entry) == {"argv", "cwd"}:
+            argv, cwd = entry["argv"], entry["cwd"]
+        if not isinstance(argv, (list, tuple)):
+            raise ValueError("each agent check requires an argv array")
+        commands.append(tuple(argv))
+        directories.append(cwd)
+    return {"checks": tuple(commands), "check_cwds": tuple(directories)}
+
+
 def _flatten(layer, directory):
     """Translate only documented keys; never evaluate substitutions or commands."""
     values = {**layer.get("agent", {}), **layer.get("generation", {})}
@@ -217,7 +232,7 @@ def _flatten(layer, directory):
             value = value if value.is_absolute() else directory / value
         values[name] = value
     if "checks" in values:
-        values["checks"] = tuple(tuple(argv) for argv in values["checks"])
+        values.update(_check_settings(values["checks"]))
     return values
 
 
@@ -230,12 +245,9 @@ def _validate_layer(layer, directory):
         entry = _table(layer.get(name, {}), fields, name)
         if name == "tools" and any(type(value) is not bool for value in entry.values()):
             raise ValueError("tool settings must be booleans")
-    checks = layer.get("agent", {}).get("checks", [])
     for name in ("check_before_task", "check_after_edit"):
         if name in layer.get("agent", {}) and type(layer["agent"][name]) is not bool:
             raise ValueError("agent " + name + " must be a boolean")
-    if not isinstance(checks, list) or any(not isinstance(argv, list) for argv in checks):
-        raise ValueError("agent checks must be an array of argv arrays")
     execution = layer.get("execution", {})
     if "command" in layer.get("editor", {}) and not isinstance(layer["editor"]["command"], list):
         raise ValueError("editor.command must be an argv array")
@@ -537,6 +549,9 @@ class Settings:
         tool_policy = {**self.data.get("tools", {}), **profile.get("tools", {})}
         if self.project_path:
             project_values = _flatten(self.project_data, self.project_path.parent)
+            # An empty project list must not disable the user's fixed checks.
+            project_values.pop("checks", None)
+            project_values.pop("check_cwds", None)
             if values.get("read_only") and project_values.get("read_only") is False:
                 raise ValueError("project configuration cannot disable trusted read-only policy")
             if values.get("check_before_task") and project_values.get("check_before_task") is False:
@@ -561,6 +576,8 @@ class Settings:
                         "session_dir", "change_history_dir", "command_log_dir", "show_metrics", "instruction_files", "response_language",
                         "session_max_age_days", "session_max_count", "command_output_limit", "skill_dirs", "web_enabled", "background_enabled", "background_timeout"}
         overrides = {name: value for name, value in options.items() if name in configurable and value is not None}
+        if "checks" in overrides:
+            overrides.update(_check_settings(overrides["checks"]))
         if "skill_dirs" in overrides:
             overrides["skill_dirs"] = tuple(overrides["skill_dirs"])
         if "reference_files" in overrides:
@@ -573,7 +590,6 @@ class Settings:
         for name in options.get("disable_tool") or ():
             tool_policy[name] = False
         values["disabled_tools"] = tuple(name for name in TOOL_NAMES if tool_policy.get(name) is False)
-        values["checks"] = tuple(tuple(argv) for argv in values["checks"])
         if "instruction_files" in values:
             values["instruction_files"] = tuple(values["instruction_files"])
         for name in TOOL_NAMES:
@@ -638,7 +654,7 @@ def public_config(config, metadata):
     """Deliberate allowlist; header/environment/credential values stay private."""
     return redact({**metadata, "model": config.model, "base_url": config.base_url,
             "api_key_present": bool(config.api_key), "workdir": str(config.workdir),
-            "agent": {name: getattr(config, name) for name in AGENT_DEFAULTS},
+            "agent": {**{name: getattr(config, name) for name in AGENT_DEFAULTS}, "checks": config.check_manifest()},
             "generation": config.generation_options(),
             "context": {name: getattr(config, field) for name, field in CONTEXT_FIELDS.items()},
             "transport": {"request_timeout": config.request_timeout, "request_deadline": config.request_deadline, "proxy": config.proxy,

@@ -45,7 +45,7 @@ from .message_origin import ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
-from .check_repro import OBSERVATION_KEY, check_observation, hide_check_paths, model_check_message, retry_argv
+from .check_repro import OBSERVATION_KEY, check_observation, hide_check_paths, model_check_message, retry_check
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -1253,7 +1253,9 @@ class Agent:
         phase = "baseline" if baseline else "edit-check" if after_edit else "acceptance"
         if target is not None:
             phase = "requirement"
-        checks = self.config.checks if target is None else tuple(self.config.checks[i - 1] for i in target.indices)
+        checks = self.config.fixed_checks()
+        if target is not None:
+            checks = tuple(checks[i - 1] for i in target.indices)
         if reproduction is not None:
             phase, checks = "reproduction", (reproduction,)
         total = len(checks)
@@ -1278,20 +1280,23 @@ class Agent:
         scope_stable = True
         watch = bool(self.config.check_files) and isinstance(self.tools, Tools)
         self._event("check", check=phase, check_total=total)
-        for check_index, argv in enumerate(checks, 1):
+        for check_index, (argv, cwd) in enumerate(checks, 1):
             self._check_cancelled()
             if self._steer(messages):
                 return "steered"
             sample = (before if scoped and check_index == 1 else self._capture_verification()) if watch else None
             call_id = CHECK_PREFIXES[phase] + uuid.uuid4().hex
             seen_ids.add(call_id)
+            command = {"argv": list(argv)}
+            if cwd != ".":
+                command["cwd"] = cwd
             messages.append({"role": "assistant", "content": None, "sprig_check": phase, "tool_calls": [{
                 "id": call_id, "type": "function", "function": {
-                    "name": "run", "arguments": json.dumps({"argv": list(argv)})}}]})
+                    "name": "run", "arguments": json.dumps(command)}}]})
             self._checkpoint(messages)
-            self.emit("[" + phase + "] " + json.dumps(list(argv), ensure_ascii=False))
+            self.emit("[" + phase + "] " + json.dumps(command if cwd != "." else list(argv), ensure_ascii=False))
             with self._tool_activity("run", check=phase, check_index=check_index, check_total=total) as activity:
-                result = redact(self.tools.execute("run", {"argv": list(argv)}), self.config.secrets)
+                result = redact(self.tools.execute("run", command), self.config.secrets)
             content = json.dumps(result, ensure_ascii=False)
             observed = {"role": "tool", "tool_call_id": call_id, "content": content}
             messages.append(observed)
@@ -1484,11 +1489,11 @@ class Agent:
             raise ValueError("no fixed checks configured; use --check or [agent].checks")
         if messages is not None and not isinstance(messages, list):
             raise ValueError("verification history must be a list")
-        argv = None
+        command = None
         if reproduction is not None:
             if requirement is not None or indices:
                 raise ValueError("rerun one historical fixed check at a time")
-            argv = retry_argv(self.config, messages, reproduction)
+            command = retry_check(self.config, messages, reproduction)
             if len(messages) + 4 > MAX_HISTORY_MESSAGES:
                 raise ValueError("session history is full; start a new session before running checks")
         elif requirement is not None:
@@ -1528,7 +1533,7 @@ class Agent:
             self._checkpoint(messages)
             seen_ids = {call["id"] for message in messages for call in message.get("tool_calls", [])}
             try:
-                status = self._verify(messages, seen_ids, target=target, reproduction=argv)
+                status = self._verify(messages, seen_ids, target=target, reproduction=command)
             finally:
                 if isinstance(self.tools, Tools):
                     self.tools.read_versions.clear()

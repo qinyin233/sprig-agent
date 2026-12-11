@@ -14,7 +14,7 @@ from .image_inputs import IMAGE_KEY, wire_content
 from .message_origin import ORIGIN, application_origin, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
-from .check_repro import OBSERVATION_KEY, model_check_message
+from .check_repro import OBSERVATION_KEY, check_command, model_check_message
 from .multi_patch import patch_set
 from .requirement_edits import EDIT_SCOPE
 
@@ -160,7 +160,7 @@ def _successful(result):
 
 
 def _fixed_check(config, function, content):
-    """Only complete approved observations of a configured default-cwd check."""
+    """Only complete approved observations of a configured command and directory."""
     name = function.get("name")
     if not config.checks or name not in {"run", "run_check"}:
         return None
@@ -171,13 +171,10 @@ def _fixed_check(config, function, content):
         index = arguments.get("index")
         if set(arguments) != {"index"} or type(index) is not int or not 1 <= index <= len(config.checks):
             return None
-        argv = config.checks[index - 1]
+        command = config.fixed_checks()[index - 1]
     else:
-        if (set(arguments) != {"argv"} or not isinstance(arguments["argv"], list)
-                or not all(isinstance(arg, str) for arg in arguments["argv"])):
-            return None
-        argv = tuple(arguments["argv"])
-        if argv not in config.checks:
+        command = check_command(arguments)
+        if arguments.get("cwd") == "." or command not in config.fixed_checks():
             return None
     result = _result(content)
     if (result is None or "error" in result or result.get("approved") is not True
@@ -187,9 +184,9 @@ def _fixed_check(config, function, content):
                 "timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome"))):
         return None
     if name == "run_check" and (type(result.get("check")) is not int or result["check"] != index
-                                or result.get("overall_acceptance") is not False):
+                                or result.get("overall_acceptance") is not False or result.get("cwd", ".") != command[1]):
         return None
-    return argv
+    return command
 
 
 def _edit_path(arguments, *, by_line=False):

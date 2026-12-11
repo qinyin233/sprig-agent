@@ -69,11 +69,12 @@ def _object(value):
     return result if isinstance(result, dict) else {}
 
 
-def _check_argv(call):
-    args = _object(call["function"]["arguments"])
+def check_command(args):
     argv = args.get("argv")
-    if set(args) == {"argv"} and isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv):
-        return argv
+    cwd = args.get("cwd", ".")
+    if (set(args) in ({"argv"}, {"argv", "cwd"}) and isinstance(cwd, str) and cwd
+            and isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv)):
+        return tuple(argv), cwd
     return None
 
 
@@ -120,10 +121,13 @@ def model_check_message(config, messages, index):
     if "sprig_check" in row:
         phase = application_check(row)
         call = row["tool_calls"][0]
-        argv = tuple(_check_argv(call) or ())
-        numbers = [number for number, check in enumerate(config.checks, 1) if check == argv]
+        command = check_command(_object(call["function"]["arguments"]))
+        numbers = [number for number, check in enumerate(config.fixed_checks(), 1) if check == command]
         number = numbers[0] if len(numbers) == 1 else None
-        description = f"Application fixed-check observation ({phase}" + (f", check {number}" if number else "") + ")."
+        description = f"Application fixed-check observation ({phase}" + (f", check {number}" if number else "")
+        if number is not None and command[1] != ".":
+            description += ", cwd " + json.dumps(command[1], ensure_ascii=False)
+        description += ")."
         arguments = {"index": number} if number is not None else {}
         return {"role": "assistant", "content": description, "tool_calls": [
             {"id": call["id"], "type": "function", "function": {
@@ -131,7 +135,8 @@ def model_check_message(config, messages, index):
     if index and row.get("role") == "tool":
         intent = messages[index - 1]
         if application_check(intent) is not None and intent["tool_calls"][0]["id"] == row.get("tool_call_id"):
-            output = hide_check_paths(row["content"], _check_argv(intent["tool_calls"][0]) or ())
+            command = check_command(_object(intent["tool_calls"][0]["function"]["arguments"]))
+            output = hide_check_paths(row["content"], command[0] if command else ())
             if output is not row["content"]:
                 return {**row, "content": output}
         content = row.get("content")
@@ -177,11 +182,12 @@ def observation(messages, position):
     call = intent["tool_calls"][0]
     if call["id"] != observed.get("tool_call_id"):
         return None
-    argv = _check_argv(call)
-    if argv is None:
+    command = check_command(_object(call["function"]["arguments"]))
+    if command is None:
         return None
+    argv, cwd = command
     result = _object(observed.get("content"))
-    return {"message": position, "phase": phase, "argv": argv, "outcome": _status(result),
+    return {"message": position, "phase": phase, "argv": list(argv), "cwd": cwd, "outcome": _status(result),
             "result": result, "samples": observed.get(OBSERVATION_KEY)}
 
 
@@ -192,11 +198,12 @@ def failure(messages, position):
     return row
 
 
-def retry_argv(config, messages, position):
-    argv = tuple(failure(messages, position)["argv"])
-    if argv not in config.checks:
-        raise ValueError("this exact argv is not a current configured fixed check")
-    return argv
+def retry_check(config, messages, position):
+    observed = failure(messages, position)
+    command = (tuple(observed["argv"]), observed["cwd"])
+    if command not in config.fixed_checks():
+        raise ValueError("this exact argv and cwd are not a current configured fixed check")
+    return command
 
 
 def _summary(row, *, runtime=False):
@@ -214,12 +221,13 @@ def _summary(row, *, runtime=False):
 def catalog(config, messages, offset, *, limit=12):
     messages = messages or []
     rows = []
+    checks = config.fixed_checks()
     for position in range(len(messages), 1, -1):
         row = observation(messages, position)
         if row is not None and row["outcome"] in FAILURES:
             program = row["argv"][0].replace("\\", "/").rsplit("/", 1)[-1]
             rows.append({**_summary(row), "program": redact(program[:40], config.secrets),
-                         "rerun_available": tuple(row["argv"]) in config.checks})
+                         "rerun_available": (tuple(row["argv"]), row["cwd"]) in checks})
     page = {"failures": [], "offset": offset, "total": len(rows), "next_offset": None}
     budget = min(config.max_output, 8192)
     for row in rows[offset:offset + limit]:
@@ -264,14 +272,15 @@ def card(config, messages, position):
     latest = None
     for index in range(len(messages), position, -1):
         row = observation(messages, index)
-        if row is not None and row["argv"] == source["argv"]:
+        if row is not None and row["argv"] == source["argv"] and row["cwd"] == source["cwd"]:
             latest = row
             break
     original = source["samples"] or {}
     recent = (latest["samples"] or {}) if latest else {}
-    result = {"argv": redact(source["argv"], config.secrets), "cwd": ".", "source": _summary(source, runtime=True),
+    result = {"argv": redact(source["argv"], config.secrets), "cwd": redact(source["cwd"], config.secrets),
+              "source": _summary(source, runtime=True),
               "latest_same_check": None if latest is None else _summary(latest, runtime=True),
-              "rerun_available": tuple(source["argv"]) in config.checks,
+              "rerun_available": (tuple(source["argv"]), source["cwd"]) in config.fixed_checks(),
               "tracked_files_changed_between_runs": _file_changes(config, original.get("before"), recent.get("before")),
               "tracked_files_changed_during_source": _file_changes(config, original.get("before"), original.get("after")),
               "tracked_files_changed_during_latest": _file_changes(config, recent.get("before"), recent.get("after"))}
@@ -307,9 +316,10 @@ def _code_block(text, language="text"):
 
 
 def markdown(report):
-    lines = ["# Fixed check reproduction", "", "The command ran from the workspace root with merged stdout/stderr.",
-             "Each exit code describes a single check.", "", "## Command argv", "",
-             _code_block(json.dumps(report["argv"], ensure_ascii=False), "json")]
+    command = {"argv": report["argv"], "cwd": report["cwd"]}
+    lines = ["# Fixed check reproduction", "", "The check used merged stdout/stderr.",
+             "", "## Command and workspace-relative directory", "",
+             _code_block(json.dumps(command, ensure_ascii=False, indent=2), "json")]
     for title, row in (("Original failure", report["source"]), ("Latest later observation", report["latest_same_check"])):
         lines += ["", "## " + title, ""]
         if row is None:

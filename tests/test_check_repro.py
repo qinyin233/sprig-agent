@@ -13,7 +13,9 @@ from sprig_agent import check_repro, cli
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import provider_messages
+from sprig_agent.filesystem import Directory
 from sprig_agent.session import SessionError, SessionStore, validate_history
+from sprig_agent.settings import load_settings
 from sprig_agent.tools import Tools
 from sprig_agent.tui import ApprovalScreen, TaskInput
 from tests import test_tui as ui
@@ -111,7 +113,7 @@ class CheckReproTests(unittest.TestCase):
         history = [{"role": "system", "content": "fixture"}, attempt, observed]
         self.assertEqual(check_repro.catalog(self.config, history, 0)["failures"], [])
         with self.assertRaises(ValueError):
-            check_repro.retry_argv(self.config, history, 3)
+            check_repro.retry_check(self.config, history, 3)
         with self.assertRaises(SessionError):
             validate_history([*history[:-1], {**observed, check_repro.OBSERVATION_KEY: check_repro.check_observation(None, None)}])
 
@@ -123,7 +125,65 @@ class CheckReproTests(unittest.TestCase):
             self.assertEqual(report["source"]["outcome"], flag)
             self.assertIsNone(report["tracked_files_changed_during_source"])
         with self.assertRaisesRegex(ValueError, "current configured fixed check"):
-            check_repro.retry_argv(replace(self.config, checks=self.config.checks[1:]), history, 3)
+            check_repro.retry_check(replace(self.config, checks=self.config.checks[1:]), history, 3)
+
+    def test_equal_argv_in_two_subprojects_runs_and_reruns_only_in_its_configured_directory(self):
+        left, right = self.root / "left package", self.root / "右侧"
+        left.mkdir()
+        right.mkdir()
+        (left / "check.py").write_text(FAILING, encoding="utf-8")
+        (right / "check.py").write_text(PASSING, encoding="utf-8")
+        argv = list(python_check("check.py"))
+        config_file = self.parent / "config.toml"
+        entries = [f'{{ argv = {json.dumps(argv)}, cwd = {json.dumps(path.name)} }}' for path in (left, right)]
+        with Directory(self.parent) as directory:
+            directory.write_new(config_file.name, ('[agent]\nchecks = [' + ', '.join(entries) + ']\n').encode("utf-8"), private=True)
+        settings = load_settings(config_file, required=True)
+        options = {"model": "fixture", "workdir": self.root, "_manage_sessions": True}
+        config, _ = settings.resolve(options, {})
+        self.assertEqual(config.fixed_checks(), ((tuple(argv), left.name), (tuple(argv), right.name)))
+        self.assertEqual(config.binding()["checks"][1], {"argv": argv, "cwd": right.name})
+        project_file = self.root / "project.toml"
+        with Directory(self.root) as directory:
+            directory.write_new(project_file.name, b"[agent]\nchecks=[]\n", private=True)
+        inherited, _ = settings.with_project(project_file).resolve(options, {})
+        self.assertEqual(inherited.fixed_checks(), config.fixed_checks())
+        override, _ = settings.resolve({**options, "checks": [argv]}, {})
+        self.assertEqual(override.fixed_checks(), ((tuple(argv), "."),))
+        with self.assertRaises(ValueError):
+            replace(config, check_cwds=("../outside", right.name))
+
+        approvals = []
+        with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+            agent = Agent(config, None, tools, lambda _: None)
+            history, verification = agent.verify()
+            self.assertEqual(verification["verification"], "failed")
+            position = check_repro.catalog(config, history, 0)["failures"][0]["message"]
+            report = check_repro.card(config, history, position)
+            self.assertEqual(report["cwd"], left.name)
+            self.assertIn(f'"cwd": "{left.name}"', check_repro.markdown(report))
+            self.assertIsNone(report["latest_same_check"])
+            self.assertEqual(check_repro.retry_check(config, history, position), (tuple(argv), left.name))
+            with self.assertRaisesRegex(ValueError, "argv and cwd"):
+                check_repro.retry_check(replace(config, check_cwds=(right.name, right.name)), history, position)
+
+            visible = provider_messages(config, history)
+            calls = [message for message in visible if message.get("tool_calls")]
+            self.assertEqual([json.loads(row["tool_calls"][0]["function"]["arguments"])["index"] for row in calls], [1, 2])
+            self.assertIn(left.name, calls[0]["content"])
+            self.assertNotIn(sys.executable, json.dumps(visible))
+
+            (left / "check.py").write_text(PASSING, encoding="utf-8")
+            _, retry = agent.verify(history, reproduction=position)
+            self.assertEqual(retry["verification"], "passed")
+            self.assertEqual(len(approvals), 3)
+            self.assertIn(left.name, approvals[-1])
+
+            result = tools.execute("run_check", {"index": 2})
+            self.assertEqual((result["cwd"], result["returncode"]), (right.name, 0))
+            (self.root / ".sprigignore").write_text(right.name + "/\n", encoding="utf-8")
+            self.assertIn("excluded", tools.execute("run_check", {"index": 2})["error"])
+            self.assertEqual(len(approvals), 4)
 
     def test_chat_lists_previews_and_runs_only_after_command_approval(self):
         emitted, approvals = [], []

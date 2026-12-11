@@ -2139,7 +2139,10 @@ class Tools:
             raise ToolError("wait for owned background commands to settle before running a configured check")
         owner = (self.config, self._conversation_version)
         reads = self.read_versions.snapshot()
-        result = self.run(list(self.config.checks[index - 1]))
+        argv, cwd = self.config.fixed_checks()[index - 1]
+        result = self.run(list(argv), cwd=cwd)
+        if cwd != ".":
+            result["cwd"] = cwd
         if self.jobs.revision != revision or self.jobs.unsettled():
             result.update(outcome="uncertain", error="background state changed during the configured check")
         if (reads and result.get("approved") is True and type(result.get("returncode")) is int

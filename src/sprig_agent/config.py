@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, fields
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
@@ -132,6 +132,7 @@ class Config:
     max_output: int = 16000
     stream: bool = False
     checks: tuple = ()
+    check_cwds: tuple = field(default=(), kw_only=True)
     check_files: tuple = ()
     read_only: bool = False
     inherit_env: bool = False
@@ -348,6 +349,19 @@ class Config:
             raise ValueError("check-history-format must be tool_calls or observations")
         if not isinstance(self.checks, tuple) or len(self.checks) > 16:
             raise ValueError("at most 16 acceptance checks are supported")
+        if not isinstance(self.check_cwds, tuple) or (self.check_cwds and len(self.check_cwds) != len(self.checks)):
+            raise ValueError("check directories must correspond to the configured checks")
+        if self.check_cwds:
+            from .references import reference_paths
+            directories = []
+            for cwd in self.check_cwds:
+                if not isinstance(cwd, str) or PureWindowsPath(cwd).drive:
+                    raise ValueError("check cwd must be a permitted workspace-relative POSIX directory")
+                cwd = "." if cwd == "." else reference_paths((cwd,))[0]
+                if redact(cwd, self.secrets) != cwd:
+                    raise ValueError("check cwd must not include configured secrets")
+                directories.append(cwd)
+            object.__setattr__(self, "check_cwds", tuple(directories) if any(cwd != "." for cwd in directories) else ())
         if self.check_files:
             from .references import reference_paths
             paths = reference_paths(self.check_files)
@@ -561,6 +575,12 @@ class Config:
                 and (name != "run_check" or "run" not in self.disabled_tools)
                 and (name != "patch_files" or not any(tool in self.disabled_tools for tool in PATCH_PREREQUISITES)))
 
+    def fixed_checks(self):
+        return tuple(zip(self.checks, self.check_cwds or (".",) * len(self.checks)))
+
+    def check_manifest(self):
+        return [list(argv) if cwd == "." else {"argv": list(argv), "cwd": cwd} for argv, cwd in self.fixed_checks()]
+
     def binding(self):
         binding = {"base_url": self.base_url, "model": self.model, "workdir": str(self.workdir)}
         if self.retry_attempts:
@@ -580,7 +600,7 @@ class Config:
         if self.command_log_dir is not None:
             binding["command_log_dir"] = str(self.command_log_dir)
         if self.checks:
-            binding["checks"] = [list(argv) for argv in self.checks]
+            binding["checks"] = self.check_manifest()
         if self.check_files:
             binding["check_files"] = list(self.check_files)
         if self.check_before_task:

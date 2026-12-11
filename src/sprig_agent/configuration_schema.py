@@ -20,7 +20,10 @@ def configuration_schema():
     environment = {"type": "string", "pattern": r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"}
     boolean = {"type": "boolean"}
     model_name = {**text, "maxLength": 200}
-    checks = {"type": "array", "maxItems": 16, "items": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string"}}}
+    check_argv = {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string"}}
+    checks = {"type": "array", "maxItems": 16, "items": {"oneOf": [check_argv, obj({
+        "argv": check_argv, "cwd": {**text, "description": "Workspace-relative directory using '/' separators."}},
+        required=["argv", "cwd"])]}}
     generation = obj({
         "max_tokens": integer(1, 65536), "thinking": boolean, "temperature": number(0, 2), "top_p": number(0, 1),
         "seed": integer(0, 2147483647), "reasoning_effort": {"enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]},
