@@ -192,8 +192,10 @@ class JobTests(unittest.TestCase):
     def test_retained_prefix_is_one_mib_and_is_not_the_process_output_limit(self):
         tools = self.tools(command_output_limit=3 * 1024 * 1024)
         row = tools.run(argv("import sys; sys.stdout.write('a'*(2*1024*1024))"), background=True)
-        result = self.done(tools, row["job_id"])
+        # Let the job reach its own deadline and publish its final state.
+        result = self.done(tools, row["job_id"], seconds=tools.config.background_timeout + 2)
         self.assertEqual(result["returncode"], 0)
+        self.assertEqual(result["output_bytes"], 2 * 1024 * 1024)
         self.assertTrue(result["retention_limited"])
         self.assertFalse(result["output_limited"])
         self.assertEqual(result["retained_bytes"], 1024 * 1024)
