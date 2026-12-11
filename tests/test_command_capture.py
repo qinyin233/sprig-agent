@@ -120,6 +120,26 @@ class CommandCaptureTests(unittest.TestCase):
     def run_command(self, script, config=None, **kwargs):
         return self.tools(config).execute("run", {"argv": [sys.executable, "-I", "-B", "-c", script], **kwargs})
 
+    def test_pytest_import_hint_respects_the_command_directory_and_current_file_policy(self):
+        package = self.root / "package"
+        source = package / "src" / "example_module"
+        source.mkdir(parents=True)
+        (source / "__init__.py").write_text("", encoding="utf-8")
+        (package / "pytest.py").write_text(
+            'import sys\nprint("E   ModuleNotFoundError: No module named \'example_module\'")\nsys.exit(4)\n', encoding="utf-8")
+        tools = self.tools()
+        args = {"argv": [sys.executable, "-m", "pytest", "-q"], "cwd": "package"}
+        result = tools.execute("run", args)
+        self.assertEqual(result["returncode"], 4)
+        self.assertEqual(result["diagnostic"]["suggested_args"], ["-o", "pythonpath=src"])
+        self.assertEqual(len(self.prompts), 1)
+
+        retried = tools.execute("run", {**args, "argv": [*args["argv"], "-o", "pythonpath=src"]})
+        self.assertNotIn("diagnostic", retried)
+        (self.root / ".sprigignore").write_text("package/src/\n", encoding="utf-8")
+        self.assertNotIn("diagnostic", tools.execute("run", args))
+        self.assertEqual(len(self.prompts), 3)
+
     def test_verbose_failed_and_successful_commands_finish_and_keep_final_diagnostic(self):
         for exit_code in (0, 1):
             self.output.clear()

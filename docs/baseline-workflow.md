@@ -60,3 +60,7 @@ uv run --locked sprig --workdir /path/to/project --use-check uv-pytest --check-b
 uv 工作区成员可以使用根目录的 `uv.lock`。建议通过根清单的 `members` 和 `exclude` 确认成员后，为其生成 `uv run --locked --package …`，并从成员目录执行测试。 [uv 工作区文档](https://docs.astral.sh/uv/concepts/projects/workspaces/)
 
 检查建议遵守工作区文件排除和只读策略。清单读取上限为 128 KiB。子目录扫描跳过隐藏目录、依赖目录和链接，超过扫描或输出预算时标记 `truncated`，可以指定更窄的目录继续查看。禁用 `glob` 时只检查明确指定的目录。首次运行可能需要安装依赖，需先审阅建议命令和项目脚本。每次运行仍需要新的批准。Aider 的测试命令及编辑后自动测试开关提供了配置入口的参考。[Aider 源码](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/args.py#L548-L558)
+
+## pytest 导入诊断
+
+`python -m pytest` 在收集时报告缺少模块，且 Sprig 能确认该模块位于命令目录的可见 `src/` 下时，运行结果会附上 `pytest_source_import` 诊断。如果 pytest 的 `rootdir` 就是命令目录，可在下一次提议里加入 `-o pythonpath=src`。原始退出码和错误输出会保留，复跑仍需新批准。 [真实任务复现](live-evaluation-click-20261212.md)

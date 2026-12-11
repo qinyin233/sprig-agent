@@ -6,6 +6,8 @@
 
 同日另做两次 Sprig 直连复测，记录 2,048 token 输出上限出现的位置和各自的后置验收。[直连复测](live-evaluation-click-direct-20261121.md)
 
+2026 年 12 月 12 日继续用 8 次请求预算运行真实 Click 任务。一次三文件补丁让独立后置验收从 635/642 到 640/642，最后一轮触发了可复现的 pytest 导入错误。[实测和导入诊断](live-evaluation-click-20261212.md)
+
 另有独立的 [Requests 异常序列化任务](requests-task-benchmark.md)，使用同一项目中的完整 Sprig / mini 环境检查 pickle 与真正进程池行为。2026-10-26 两套验收改为让内层 worker 继承外层已批准命令的进程组 / Job，补验取消与超时后的普通子孙进程收尾；Click 的任务、642 项检查及已知失败集合保持。更新后的本地校准范围见[本批记录](benchmarks/requests-task-20261026.json)，没有新的真实模型成绩。
 
 ## 输入和验收

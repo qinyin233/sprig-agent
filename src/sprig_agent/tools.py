@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
 import selectors
 import signal
 import stat
@@ -2151,6 +2152,36 @@ class Tools:
             self.revalidate_check_reads(reads, owner, revision)
         return {"check": index, "overall_acceptance": False, **result}
 
+    def _pytest_import_hint(self, argv, parts, result):
+        if (result.get("approved") is not True or result.get("returncode") not in (2, 4)
+                or any(result.get(key) for key in ("timed_out", "output_limited", "interrupted", "outcome", "error"))
+                or not self.config.tool_enabled("read_file")):
+            return
+        program = PureWindowsPath(argv[0]).name.casefold()
+        if (argv[1:3] != ["-m", "pytest"] or not re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)?)?(?:\.exe)?", program)
+                or any("pythonpath=" in argument for argument in argv[3:])):
+            return
+        match = re.search(r"(?m)^[ \t]*(?:E[ \t]+)?ModuleNotFoundError: No module named '([a-zA-Z_][a-zA-Z0-9_]{0,63})'[ \t]*\r?$",
+                          result.get("output", ""))
+        if not match:
+            return
+        name = match[1]
+        for tail in ((name, "__init__.py"), (name + ".py",)):
+            self._check_cancelled()
+            try:
+                with self._open_read("/".join((*parts, "src", *tail))):
+                    break
+            except (OSError, ValueError, ToolError):
+                continue
+        else:
+            return
+        diagnostic = {"kind": "pytest_source_import", "module": name, "source_directory": "src",
+                      "suggested_args": ["-o", "pythonpath=src"],
+                      "hint": "Use these pytest options if its rootdir is the command directory. Propose any rerun for fresh approval."}
+        candidate = {**result, "diagnostic": diagnostic}
+        if encoded_size(redact(candidate, self.config.secrets)) <= self.config.max_output:
+            result["diagnostic"] = diagnostic
+
     def run(self, argv, cwd=".", timeout=None, background=False, stdin="closed", *, backup=_MISSING):
         self._require_tool("run")
         if self.config.read_only:
@@ -2264,6 +2295,7 @@ class Tools:
         if observation is not None:
             result["command_changes"] = (observation.finish() if type(result.get("returncode")) is int
                                          else {"recorded": 0, "status": "unavailable"})
+        self._pytest_import_hint(argv, parts, result)
         return result
 
     def _execute_command(self, argv, directory, cwd_chain, launch, seconds, output_limit, stdin, job_epoch,

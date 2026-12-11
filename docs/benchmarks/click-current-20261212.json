@@ -1,0 +1,573 @@
+{
+  "schema": 1,
+  "scope": "one repository Sprig task; no overall performance or competitor ranking claim",
+  "case": "click-command-suggestions",
+  "category": "repository-feature",
+  "language": "python",
+  "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+  "verifier_sha256": "22c0115f193ed7ae80b1bfb66c29fc60306e7b1125bf0c7fec50a69e2962c19a",
+  "verifier_intact": true,
+  "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+  "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+  "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+  "driver_sha256": "8698d3bf820f0a5bdeff56f1c03f692704dd159a408d0fe14615d7c66f20d50a",
+  "python": "3.12.12",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "node": null,
+  "request_timeout_seconds": 120.0,
+  "request_deadline_seconds": 180.0,
+  "command_timeout_seconds": 60.0,
+  "generation_options": {
+    "max_tokens": 4096
+  },
+  "model": "deepseek-flash-2",
+  "base_url": "https://api.llm.ustc.edu.cn/v1",
+  "wire_api": "chat_completions",
+  "stream": false,
+  "request_usage": false,
+  "max_steps": 8,
+  "check_before_task": true,
+  "baseline_status": "failed",
+  "check_after_edit": true,
+  "preserve_reasoning": true,
+  "recover_output_limit": true,
+  "max_context_bytes": 131072,
+  "compact_context": true,
+  "synthetic_history": false,
+  "outcome": "not_completed",
+  "acceptance_passed": false,
+  "elapsed_ms": 229983.237,
+  "active_ms": 155415.495,
+  "approvals": {
+    "requests": 6,
+    "accepted": 6,
+    "rejected": 0,
+    "wait_ms": 74567.742
+  },
+  "tools": [
+    {
+      "tool": "run",
+      "active_ms": 2665.68,
+      "result_bytes": 917,
+      "diagnostics": {
+        "error": false,
+        "approved": true,
+        "timed_out": false,
+        "output_limited": false,
+        "returncode": 1
+      }
+    },
+    {
+      "tool": "list_files",
+      "active_ms": 0.504,
+      "result_bytes": 223,
+      "diagnostics": {
+        "error": false,
+        "truncated": false,
+        "listed_entries": 5,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "glob",
+      "active_ms": 1.715,
+      "result_bytes": 524,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "entries_scanned": 24,
+        "skipped_entries": 0,
+        "matched_files": 17,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 23.351,
+      "result_bytes": 3063,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 1,
+        "bytes_read": 10123,
+        "entries_scanned": 0,
+        "skipped_files": 0,
+        "matched_lines": 9,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 46.57,
+      "result_bytes": 6152,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 18,
+        "bytes_read": 396957,
+        "entries_scanned": 18,
+        "skipped_files": 0,
+        "matched_lines": 55,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 1.625,
+      "result_bytes": 2648,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 2324,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 1.898,
+      "result_bytes": 5634,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 5258,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 4.614,
+      "result_bytes": 2280,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 2010,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 74.627,
+      "result_bytes": 2665,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 31,
+        "bytes_read": 343728,
+        "entries_scanned": 32,
+        "skipped_files": 0,
+        "matched_lines": 5,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 1.08,
+      "result_bytes": 2111,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 1851,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 5.74,
+      "result_bytes": 775,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 524,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 54.39,
+      "result_bytes": 1843,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 31,
+        "bytes_read": 343728,
+        "entries_scanned": 32,
+        "skipped_files": 0,
+        "matched_lines": 4,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "grep",
+      "active_ms": 9.93,
+      "result_bytes": 2407,
+      "diagnostics": {
+        "error": false,
+        "timed_out": false,
+        "truncated": false,
+        "files_read": 1,
+        "bytes_read": 135359,
+        "entries_scanned": 0,
+        "skipped_files": 0,
+        "matched_lines": 4,
+        "regex": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 1.54,
+      "result_bytes": 3616,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 3248,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "read_file",
+      "active_ms": 4.189,
+      "result_bytes": 1734,
+      "diagnostics": {
+        "error": false,
+        "range_complete": true,
+        "content_bytes": 1470,
+        "revision_available": true,
+        "read_id_available": true,
+        "same_output_repeats": 0
+      }
+    },
+    {
+      "tool": "edit_lines",
+      "active_ms": 326.653,
+      "result_bytes": 430,
+      "diagnostics": {
+        "error": false,
+        "approved": true
+      }
+    },
+    {
+      "tool": "edit_lines",
+      "active_ms": 399.904,
+      "result_bytes": 424,
+      "diagnostics": {
+        "error": false,
+        "approved": true
+      }
+    },
+    {
+      "tool": "edit_lines",
+      "active_ms": 298.005,
+      "result_bytes": 428,
+      "diagnostics": {
+        "error": false,
+        "approved": true
+      }
+    },
+    {
+      "tool": "unknown",
+      "active_ms": 2930.133,
+      "result_bytes": 669,
+      "diagnostics": {
+        "error": false,
+        "approved": true
+      }
+    },
+    {
+      "tool": "run",
+      "active_ms": 2295.137,
+      "result_bytes": 401,
+      "diagnostics": {
+        "error": false,
+        "approved": true,
+        "timed_out": false,
+        "output_limited": false,
+        "returncode": 1
+      }
+    },
+    {
+      "tool": "run",
+      "active_ms": 1000.67,
+      "result_bytes": 364,
+      "diagnostics": {
+        "error": false,
+        "approved": true,
+        "timed_out": false,
+        "output_limited": false,
+        "returncode": 4
+      }
+    }
+  ],
+  "edit_preflight": [
+    {
+      "tool": "edit_lines",
+      "active_ms": 191.364,
+      "ready": true
+    },
+    {
+      "tool": "edit_lines",
+      "active_ms": 212.318,
+      "ready": true
+    },
+    {
+      "tool": "edit_lines",
+      "active_ms": 150.166,
+      "ready": true
+    }
+  ],
+  "requests": {
+    "available": true,
+    "scope": "current provider instance; not persisted or sent to the model",
+    "attempts": 8,
+    "not_attempted": 0,
+    "outcomes": {
+      "success": 8,
+      "error": 0,
+      "cancelled": 0
+    },
+    "failures": {},
+    "request_bytes": 389644,
+    "response_bytes": 43171,
+    "elapsed_ms": 140786.425,
+    "usage": {
+      "prompt_tokens": {
+        "reported_sum": 102081,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 102081
+      },
+      "completion_tokens": {
+        "reported_sum": 9283,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 9283
+      },
+      "total_tokens": {
+        "reported_sum": 111364,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 111364
+      }
+    },
+    "recent_limit": 128,
+    "recent_dropped": 0,
+    "recent": [
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 12160,
+        "response_bytes": 974,
+        "elapsed_ms": 1378.71,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 3158,
+          "completion_tokens": 75,
+          "total_tokens": 3233
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 13502,
+        "response_bytes": 1238,
+        "elapsed_ms": 2911.566,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 3509,
+          "completion_tokens": 242,
+          "total_tokens": 3751
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 24409,
+        "response_bytes": 1913,
+        "elapsed_ms": 5492.919,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 6504,
+          "completion_tokens": 399,
+          "total_tokens": 6903
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 41642,
+        "response_bytes": 13914,
+        "elapsed_ms": 45042.446,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 11255,
+          "completion_tokens": 3129,
+          "total_tokens": 14384
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 60146,
+        "response_bytes": 7589,
+        "elapsed_ms": 29436.204,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 15763,
+          "completion_tokens": 1633,
+          "total_tokens": 17396
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 73696,
+        "response_bytes": 1360,
+        "elapsed_ms": 3837.867,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 19185,
+          "completion_tokens": 189,
+          "total_tokens": 19374
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 76310,
+        "response_bytes": 11357,
+        "elapsed_ms": 33671.11,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 19884,
+          "completion_tokens": 2655,
+          "total_tokens": 22539
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      },
+      {
+        "attempted": true,
+        "streamed": false,
+        "outcome": "success",
+        "http_status": 200,
+        "request_bytes": 87779,
+        "response_bytes": 4826,
+        "elapsed_ms": 19015.603,
+        "first_text_ms": null,
+        "usage": {
+          "prompt_tokens": 22823,
+          "completion_tokens": 961,
+          "total_tokens": 23784
+        },
+        "finish_reason": "tool_calls",
+        "error_code": null
+      }
+    ]
+  },
+  "request_pacing": {
+    "interval_seconds": 0.0,
+    "backend_starts": 8,
+    "wait_ms": 0.0,
+    "source_sha256": "d51ef39ffd6cc5eb44264b807e6945083f20d515ccc8071394523cb929dc5a40",
+    "scope": "backend invocation starts; HTTP may be blocked by validation",
+    "automatic_retries": false
+  },
+  "tool_diagnostics": {
+    "source_sha256": "df71edc14951031a670312b4e0fb7fa9fbb04238ef1aafc44260cd16ad74131e",
+    "recent_inspection_limit": 128,
+    "scope": "numeric and fixed-status tool results; repeats require identical arguments/output apart from read_id within the retained window; no inspection skipped"
+  },
+  "repository_task": {
+    "protocol": 1,
+    "repository": "pallets/click",
+    "snapshot_files": 52,
+    "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+    "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+    "expected_upstream_checks": 642,
+    "public_exception_contract": true,
+    "acceptance_python": "3.12",
+    "acceptance_pytest": "8.4.2",
+    "entry_sha256": "705611bbcece32a4a053fc5a995d690892f59845ab770b052cb998744f10e3e4",
+    "adapter_sha256": "2b2d0a7f8edb1f91628dd5bf082781a191390591b695ab7e9095e07d6a140080",
+    "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+  },
+  "independent_post_check": {
+    "status": "failed",
+    "collected": 642,
+    "checks_passed": 640,
+    "skipped": 0,
+    "public_exception_contract": true
+  },
+  "recorded_at_utc": "2026-12-11T16:09:48.506332+00:00",
+  "sprig_commit": "713a6317d127713faf101e8a2c154e9d1fa6d39b",
+  "candidate_snapshot": {
+    "base_files": 52,
+    "retained_base_paths": 52,
+    "changed_base_paths": [
+      "src/click/__init__.py",
+      "src/click/core.py",
+      "src/click/exceptions.py"
+    ],
+    "candidate_base_path_sha256": "a39f9a3462e13633c1e408bd1132c752897b009d6700d3577dca51d3b2da7932",
+    "oracle_entry_sha256": "9b3ad426ac7cbc57096c844cb72c55c4818c16ea6adfb02dd5000633a8d30082"
+  },
+  "manual_observations": {
+    "first_patch_step": 7,
+    "patch_tool": "patch_files",
+    "baseline_checks_passed": 635,
+    "edit_check_passed_checks": 640,
+    "final_model_command_exit": 4,
+    "final_model_command_outcome": "pytest_source_import_error",
+    "independent_post_check_separately_approved": true
+  }
+}
