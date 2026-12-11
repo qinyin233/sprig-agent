@@ -7,7 +7,7 @@ import uuid
 
 from .edit_batch import MAX_BATCH_FILES
 from .message_origin import user_request
-from .search import search_window_rows
+from .search import source_window_mode, source_window_rows
 
 MAX_READ_VERSIONS = 128
 READ_ID_PATTERN = r"^r[0-9a-f]{12}-[1-9][0-9]*$"
@@ -32,7 +32,7 @@ def _object(text, limit):
 
 def _visible_reads(function, message, retained):
     name = function.get("name")
-    if name not in {"read_file", "grep", "search"}:
+    if name not in {"read_file", "grep", "search", "project_map"}:
         return
     arguments = _object(function.get("arguments"), 16384)
     path = arguments.get("path", "." if name != "read_file" else None)
@@ -42,10 +42,11 @@ def _visible_reads(function, message, retained):
     if (any(key in result for key in ("error", "approved", "outcome", "returncode"))
             or any(result.get(flag) for flag in ("context_elided", "timed_out", "skipped", "interrupted", "output_limited"))):
         return
-    mode = arguments.get("output_mode") if name != "read_file" else None
-    if mode == "windows" and result.get("output_mode") == mode:
-        rows = search_window_rows(arguments, result)
-    elif name == "read_file" or (mode == "read" and result.get("output_mode") == mode):
+    mode = source_window_mode(name, arguments)
+    if mode is not None:
+        rows = source_window_rows(arguments, result, mode)
+    elif name == "read_file" or (name in {"grep", "search"}
+                                 and arguments.get("output_mode") == result.get("output_mode") == "read"):
         rows = [result]
     else:
         return
@@ -60,7 +61,7 @@ def _visible_reads(function, message, retained):
                 or not isinstance(source, str) or not (snapshot or valid_read_id(identity))
                 or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
             continue
-        if (row.get("range_complete") is not True if mode == "windows" else source != path):
+        if (row.get("range_complete") is not True if mode is not None else source != path):
             continue
         yield source, digest, identity
 

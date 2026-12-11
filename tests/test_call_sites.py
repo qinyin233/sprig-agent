@@ -19,6 +19,8 @@ from sprig_agent.session import validate_history
 from sprig_agent.syntax import IndexUnavailable
 from sprig_agent.tools import Tools
 from tests.test_edit_checks import DONE, response
+from tests.test_glob_protocols import answer, values
+from tests.test_native_protocols import backend
 from tests.test_planning import replies
 
 
@@ -197,6 +199,93 @@ class CallSiteToolTests(unittest.TestCase):
 
     def lookup(self, **arguments):
         return self.tools.execute("project_map", {"query": "target", "include_calls": True, **arguments})
+
+    def test_one_map_supplies_editable_declaration_and_call_locations_on_each_protocol(self):
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol):
+                self.write("library.py", "def target():\n return 'broken'\n")
+                self.write("client.py", "from library import target\ndef caller():\n return target()\n")
+                captured, approvals = [], []
+
+                def edit_using_map(body):
+                    result = next(row for row in values(body) if row.get("calls_are_syntactic") is True)
+                    library = next(row for row in result["files"] if row["path"] == "library.py")
+                    self.assertTrue(library["symbol_complete"])
+                    self.assertIn("2:  return 'broken'", library["content"])
+                    self.assertTrue(any(symbol.get("enclosing") == "caller"
+                                        for row in result["files"] for symbol in row["symbols"]))
+                    return answer(protocol, False, calls=[("edit", "edit_lines", {
+                        "path": "library.py", "read_id": library["read_id"],
+                        "edits": [{"start_line": 2, "end_line": 2, "new": " return 'fixed'\n"}]})])
+
+                first = answer(protocol, False, calls=[("map", "project_map", {
+                    "query": "target", "include_calls": True, "include_source": True})])
+                with backend(protocol, [first, edit_using_map, answer(protocol, False, text="Done")], captured) as url:
+                    config = replace(self.config, read_only=False, base_url=url, wire_api=protocol, proxy="direct",
+                                     max_steps=3, max_context_bytes=16384,
+                                     checks=((sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0,'.'); from client import caller; assert caller()=='fixed'"),))
+                    with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Repair target")
+                self.assertTrue(complete)
+                self.assertEqual(len(captured), 3)
+                self.assertTrue(all(request["bytes"] <= config.max_context_bytes for request in captured))
+                self.assertEqual(len(approvals), 2)
+                self.assertTrue(history[-1]["tool_call_id"].startswith("sprig-check-"))
+
+    def test_source_preview_checks_fresh_bytes_and_preserves_location_under_small_budget(self):
+        self.write("library.py", "def target():\n return 'first'\n")
+        original = self.tools._read_validated
+
+        def changed(path, **options):
+            self.write(path, "def target():\n return 'changed during lookup'\n")
+            return original(path, **options)
+
+        with patch.object(self.tools, "_read_validated", side_effect=changed):
+            result = self.lookup(include_source=True)
+        self.assertEqual(result["files"][0]["symbols"][0]["name"], "target")
+        self.assertTrue(result["source_limited"])
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.assertNotIn("changed during lookup", json.dumps(result))
+
+        self.write("library.py", "def target():\n return 'private fixture'\n")
+        with self.tools.limit_page("project_map", 450):
+            result = self.lookup(include_source=True)
+        self.assertEqual(result["files"][0]["path"], "library.py")
+        self.assertTrue(result["source_limited"])
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+
+    def test_source_preview_requires_read_permission_and_exact_unambiguous_name(self):
+        self.write("library.py", "class A:\n def target(self): return 1\nclass B:\n def target(self): return 2\n")
+        result = self.lookup(include_source=True)
+        self.assertTrue(result["source_limited"])
+        self.assertEqual([row["name"] for row in result["files"][0]["symbols"]], ["A.target", "B.target"])
+        self.assertNotIn("read_id", result["files"][0])
+
+        result = self.lookup(query="A.target", include_calls=False, include_source=True)
+        self.assertEqual(result["files"][0]["ranges"], [[2, 2]])
+        self.assertIn("return 1", result["files"][0]["content"])
+        self.assertFalse(result["source_limited"])
+
+        self.tools.config = replace(self.config, disabled_tools=("read_file",))
+        with patch.object(self.tools, "_directory") as directory:
+            self.assertIn("disabled", self.lookup(include_source=True)["error"])
+            directory.assert_not_called()
+
+    def test_source_preview_caps_whole_lines_and_omits_files_with_configured_secrets(self):
+        key = "disposable-configured-credential"
+        self.tools.config = replace(self.config, api_key=key)
+        self.write("private.py", "def target(): return 1\n# " + key)
+        self.write("public.py", "@decorate\ndef target():\n" + " value = 1\n" * 40 + " return value\n")
+        result = self.lookup(include_source=True)
+        self.assertTrue(result["source_limited"])
+        self.assertEqual([row["path"] for row in result["files"]], ["public.py"])
+        row = result["files"][0]
+        self.assertEqual(row["ranges"], [[1, 32]])
+        self.assertEqual(row["symbol_end_line"], 43)
+        self.assertTrue(row["range_complete"])
+        self.assertFalse(row["symbol_complete"])
+        self.assertNotIn("return value", row["content"])
+        self.assertNotIn(key, repr(self.tools.index.entries))
 
     def test_cross_file_definition_and_call_sites_are_one_bounded_readonly_result(self):
         self.write("library.py", "def target():\n return 1\n")

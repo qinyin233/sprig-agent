@@ -38,9 +38,17 @@ def ranges_before_eof(ranges, total_lines):
     return [[start, min(end, total_lines)] for start, end in ranges if start <= total_lines]
 
 
-def search_window_rows(arguments, result):
-    """Correlate bounded window records with their original search scope."""
-    if arguments.get("output_mode") != "windows" or result.get("output_mode") != "windows":
+def source_window_mode(name, arguments):
+    if name == "project_map" and arguments.get("include_source") is True:
+        return "symbol_windows"
+    if name in {"grep", "search"} and arguments.get("output_mode") == "windows":
+        return "windows"
+    return None
+
+
+def source_window_rows(arguments, result, mode):
+    """Correlate bounded source windows with their original path scope."""
+    if result.get("output_mode") != mode:
         return ()
     scope, rows = arguments.get("path", "."), result.get("files")
     if not isinstance(scope, str) or not isinstance(rows, list) or len(rows) > MAX_SEARCH_WINDOW_FILES:

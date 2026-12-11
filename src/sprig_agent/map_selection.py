@@ -46,12 +46,15 @@ class Candidate:
 
 
 class MapSelection:
-    def __init__(self, max_output, measure=encoded_size, *, include_calls=False):
+    def __init__(self, max_output, measure=encoded_size, *, include_calls=False, include_source=False):
         self.heap = []
         self.size = 0
         self.measure = measure
         self.include_calls = include_calls
+        self.include_source = include_source
         self.extra = {"calls_are_syntactic": True} if include_calls else {}
+        if include_source:
+            self.extra.update(output_mode="symbol_windows", source_limited=False)
         # At most 5,000 files can be visited. Reserve the complete envelope.
         self.budget = max_output - measure({"files": [], "truncated": False, "matched_files": 5000, **self.extra})
         self.truncated = False
@@ -63,7 +66,9 @@ class MapSelection:
             matches = []
             for symbol in record["symbols"]:
                 check_cancelled()
-                name = symbol["name"].replace("::", ".").replace("r#", "") if self.include_calls else symbol["name"]
+                name = symbol["name"]
+                if self.include_calls or self.include_source:
+                    name = name.replace("::", ".").replace("r#", "")
                 score = max(path_score, match_score(name, query))
                 if score:
                     if self.include_calls:

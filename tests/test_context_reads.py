@@ -14,6 +14,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_body
 from sprig_agent.provider import Provider
+from sprig_agent.revisions import recent_visible_reads
 from sprig_agent.session import validate_history
 from sprig_agent.tools import TOOL_SCHEMAS, Tools
 from tests.test_context_checks import call, replies
@@ -506,6 +507,33 @@ class ReadRetentionTests(unittest.TestCase):
         self.assertEqual((self.root / "a.txt").read_bytes(), b"fixed\r\n")
         self.assertEqual((self.root / "b.txt").read_bytes(), b"changed\r\n")
         self.assertEqual(json.loads(saved[3]["content"]), result)
+
+    def test_map_source_windows_are_scoped_observations_and_compact_without_old_handles(self):
+        source = self.root / "source.py"
+        source.write_text("def target():\n return 1\n", encoding="utf-8")
+        (self.root / "caller.py").write_text("target()\n", encoding="utf-8")
+        arguments = {"query": "target", "include_calls": True, "include_source": True}
+        with closing(Tools(self.config, Mock())) as tools:
+            result = tools.execute("project_map", arguments)
+        record = result["files"][0]
+        history = self.history()[:2] + [call("map", "project_map", arguments),
+                  {"role": "tool", "tool_call_id": "map", "content": json.dumps(result)}]
+        history.extend({"role": "assistant", "content": "Inspected."} for _ in range(7))
+        observed = list(recent_visible_reads(history, lambda: None))
+        self.assertEqual(observed, [(source.name, record["sha256"], record["read_id"])])
+
+        compacted, report = self.compact(history)
+        snapshot = json.loads(compacted[3]["content"])["files"]
+        self.assertEqual(len(snapshot), 1)
+        self.assertEqual(snapshot[0]["content"], record["content"])
+        self.assertNotIn("read_id", snapshot[0])
+        self.assertEqual(report["retained_reads"][0]["tool_call_id"], "map")
+        self.assertEqual(list(recent_visible_reads(compacted, lambda: None, retained={"map"})),
+                         [(source.name, record["sha256"], None)])
+
+        for wrong in ({**arguments, "include_source": False}, {**arguments, "path": "other"}):
+            history[2] = call("map", "project_map", wrong)
+            self.assertEqual(list(recent_visible_reads(history, lambda: None)), [])
 
 
 if __name__ == "__main__":

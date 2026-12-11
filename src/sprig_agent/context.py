@@ -6,7 +6,8 @@ from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import valid_read_id
-from .search import MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof, search_window_rows
+from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof,
+                     source_window_mode, source_window_rows)
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
@@ -500,13 +501,14 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             for identity, (index, call) in calls.items():
                 function = call.get("function", {})
                 name = function.get("name")
-                if name in {"read_file", "grep", "search"}:
+                if name in {"read_file", "grep", "search", "project_map"}:
                     arguments = _result(function.get("arguments"))
                     if arguments is None:
                         continue
-                    mode = arguments.get("output_mode") if name != "read_file" else None
-                    if name != "read_file" and mode == "windows":
-                        window_calls[identity] = (index, arguments)
+                    window_mode = source_window_mode(name, arguments)
+                    if window_mode is not None:
+                        window_calls[identity] = (index, arguments, window_mode)
+                    mode = arguments.get("output_mode") if name in {"grep", "search"} else None
                     if isinstance(arguments.get("path"), str) and (name == "read_file" or mode == "read"):
                         read_calls[identity] = (index, arguments, mode if name != "read_file" else None)
                         path = arguments["path"]
@@ -635,10 +637,11 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                                             result["sha256"], _read_spans(result), "symbol" in read_arguments, None))
             if ("files" in fields and identity in window_calls and read[0] < index
                     and len(message["content"]) <= MAX_WINDOW_RESULT_CHARS):
-                for number, row in enumerate(search_window_rows(window_calls[identity][1], result)):
+                _, arguments, mode = window_calls[identity]
+                for number, row in enumerate(source_window_rows(arguments, result, mode)):
                     if _complete_read(row, {"path": row["path"]}, mode="windows"):
                         read_candidates.append((index, identity, message["content"], row["path"], row["sha256"],
-                                                _read_spans(row), False, number))
+                                                _read_spans(row), row.get("symbol_complete") is True, number))
             if index in plan_results and index != latest_plan:
                 fields.extend(("plan", "explanation"))
             if not fields:
@@ -652,7 +655,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
         candidate_paths = dict.fromkeys(candidate[3] for candidate in read_candidates)
         windows = {}
-        for identity, (call_index, arguments) in window_calls.items() if candidate_paths else ():
+        for identity, (call_index, arguments, mode) in window_calls.items() if candidate_paths else ():
             if check_cancelled:
                 check_cancelled()
             result_index, content = results.get(identity, (-1, None))
@@ -661,7 +664,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             result = _result(content)
             if result is None:
                 continue
-            for row in search_window_rows(arguments, result):
+            for row in source_window_rows(arguments, result, mode):
                 path = row["path"]
                 if path not in candidate_paths:
                     continue

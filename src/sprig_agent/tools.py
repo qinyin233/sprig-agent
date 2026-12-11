@@ -50,6 +50,8 @@ MAX_FILE = 512 * 1024
 MAX_READ = 8 * 1024 * 1024
 MAX_EDITS = 32
 MAX_SEARCH_WINDOW_BYTES = 4096
+MAX_MAP_SOURCE_LINES = 32
+MAX_MAP_SOURCE_FILES = 4
 MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
 FILE_PAGE_BUDGET_ERROR = "request budget cannot fit the file result; request fewer lines or use byte pages"
@@ -92,9 +94,9 @@ TOOL_SCHEMAS = [
             "matches_per_file": {"type": "integer", "minimum": 1, "maximum": MAX_WINDOW_MATCHES},
             "cursor": STRING,
             "output_mode": {"enum": ["content", "files", "count", "read", "windows"]}}, ["pattern"]),
-    schema("project_map", "File/dir declarations; literal name/path. include_calls: syntax, not resolved refs. Check flags; read source.",
+    schema("project_map", "Name/path map. include_calls: syntax. include_source: versioned source.",
            {"path": STRING, "query": {"type": "string", "minLength": 1, "maxLength": 256},
-            "include_calls": {"type": "boolean"}}),
+            "include_calls": {"type": "boolean"}, "include_source": {"type": "boolean"}}),
     schema("edit_file", "Unique old/new (old='' creates) OR <=32 edits in original text. Full diff approval, atomic write, undo. Reread mismatches.",
            {"path": STRING, "old": STRING, "new": STRING,
             "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
@@ -1542,11 +1544,13 @@ class Tools:
                 result["truncated"] = True
         return result
 
-    def project_map(self, path=".", query="", include_calls=False):
+    def project_map(self, path=".", query="", include_calls=False, include_source=False):
         self._require_tool("project_map")
         self._check_cancelled()
         if type(include_calls) is not bool:
             raise ToolError("include_calls must be a boolean")
+        if type(include_source) is not bool:
+            raise ToolError("include_source must be a boolean")
         if not isinstance(query, str) or len(query.encode("utf-8")) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in query):
             raise ToolError("query must be a literal string of at most 256 UTF-8 bytes without control characters")
         if query and not query.strip():
@@ -1554,13 +1558,24 @@ class Tools:
         query = query.strip().casefold()
         if include_calls and not query.replace("$", "_").isidentifier():
             raise ToolError("include_calls requires query to be one simple identifier, without a path or qualified name")
+        if include_source:
+            if not query:
+                raise ToolError("include_source requires a declaration query")
+            self._require_tool("read_file")
+            query = query.replace("::", ".").replace("r#", "")
+
         def measure(record):
             size = encoded_size(record)
             if self.config.secrets:
                 size = max(size, encoded_size(redact(record, self.config.secrets)))
             return size
 
-        selection = MapSelection(self.config.max_output, measure, include_calls=include_calls) if query else None
+        max_output = self.config.max_output
+        map_budget = max_output - min(2048, max_output // 3) if include_source and max_output > 1024 else max_output
+        selection = MapSelection(map_budget, measure, include_calls=include_calls,
+                                 include_source=include_source) if query else None
+        symbol_options = {"spans": True} if include_source else {}
+        sources = {}
         parts = self._parts(path)
         files, scanned, budget, truncated = [], 0, 8 * 1024 * 1024, False
         # Reserve the complete envelope; redaction can expand short credentials.
@@ -1580,14 +1595,20 @@ class Tools:
                 else:
                     try:
                         text = self._decode(raw)
-                        if include_calls and any(secret in text for secret in self.config.secrets):
-                            raise ToolError("configured credential blocks call-site indexing")
-                        symbols = self.index.symbols(text, language, self._check_cancelled)
+                        if (include_calls or include_source) and any(secret in text for secret in self.config.secrets):
+                            raise ToolError("configured credential blocks source indexing")
+                        symbols = self.index.symbols(text, language, self._check_cancelled, **symbol_options)
                         self._check_cancelled()
                         if symbols is None:
                             record["symbols_unavailable"] = True
                         else:
                             record["symbols"] = symbols
+                            if include_source:
+                                matches = [item for item in symbols if match_score(
+                                    item["name"].replace("::", ".").replace("r#", ""), query) == 3]
+                                if matches:
+                                    sources[record["path"]] = ((hashlib.sha256(raw).hexdigest(), matches[0])
+                                                               if len(matches) == 1 else None)
                             if include_calls:
                                 sites = self.index.call_sites(text, language, self._check_cancelled)
                                 if sites is None:
@@ -1651,13 +1672,77 @@ class Tools:
                 scan_file(parent, parts[-1], parts[:-1])
                 self._parts(path)  # Recheck privacy rules before publishing this explicit file.
             else:
-                with self._directory(parts) as directory, self.index.scan(
-                        lambda: not truncated, modes=(b"\0", b"\0calls\0") if include_calls else (b"\0",)):
+                modes = (b"\0spans\0" if include_source else b"\0",)
+                if include_calls:
+                    modes += (b"\0calls\0",)
+                with self._directory(parts) as directory, self.index.scan(lambda: not truncated, modes=modes):
                     walk(directory, parts, 0)
         self._check_cancelled()
         if selection is not None:
-            return selection.result(truncated, self._check_cancelled)
+            result = selection.result(truncated, self._check_cancelled)
+            return self._map_source_windows(result, sources, measure) if include_source else result
         return {"files": sorted(files, key=lambda item: item["path"]), "truncated": truncated}
+
+    def _map_source_windows(self, result, sources, measure):
+        wire_budget = self._wire_budget_for("project_map")
+        if len(result["files"]) > MAX_SEARCH_WINDOW_FILES:
+            result["files"] = result["files"][:MAX_SEARCH_WINDOW_FILES]
+            result["truncated"] = True
+        if wire_budget is not None:
+            result = self._fit_discovery_result(result, "files", wire_budget)
+            if wire_budget >= 1024 and self._result_wire_size(result) > wire_budget // 2:
+                smaller = self._fit_discovery_result(result, "files", wire_budget // 2)
+                if smaller["files"] and sources.get(smaller["files"][0]["path"]) is not None:
+                    result = smaller
+
+        limited = not sources.keys() <= {record["path"] for record in result["files"]}
+        attempted = 0
+        for record in result["files"]:
+            self._check_cancelled()
+            path = record["path"]
+            if path not in sources:
+                continue
+            source = sources[path]
+            if source is None or attempted >= MAX_MAP_SOURCE_FILES:
+                limited = True
+                continue
+            attempted += 1
+            output_cap = min(MAX_SEARCH_WINDOW_BYTES, self.config.max_output - measure(result))
+            wire_cap = None if wire_budget is None else wire_budget - self._result_wire_size(result)
+            digest, symbol = source
+            start, stop = symbol["start_line"], symbol["end_line"]
+            end = min(stop, start + MAX_MAP_SOURCE_LINES - 1)
+            try:
+                parts = self._parts(path)
+                raw, source_text = self._read_validated(path, scan_limit=MAX_FILE)
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    limited = True
+                    continue
+                if self.config.project_instructions:
+                    self.instructions.register(parts[:-1])
+                window = self._render_ranges(path, parts, [[start, end]], raw, source_text,
+                                             output_cap=output_cap, wire_cap=wire_cap, symbol=symbol["name"],
+                                             symbol_start_line=start, symbol_end_line=stop, symbol_complete=end == stop)
+                if "read_id" in window:
+                    record.update(window)
+                    limited |= end != stop
+                else:
+                    limited = True
+            except (OSError, ToolError):
+                limited = True
+
+        self.policy.reload()
+        visible = []
+        for record in result["files"]:
+            self._check_cancelled()
+            parts = PurePosixPath(record["path"]).parts
+            if self.policy.excluded(parts):
+                self.read_versions.discard(parts)
+                result["truncated"] = limited = True
+            else:
+                visible.append(record)
+        result.update(files=visible, source_limited=limited)
+        return result
 
     @staticmethod
     def _diff(path, before, after):
