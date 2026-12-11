@@ -18,11 +18,12 @@ from sprig_agent.agent import Agent
 from sprig_agent import cli
 from sprig_agent.command_logs import CommandLogs, LogCapture, LogError, MAX_STORE, RETENTION, FILE, TEMP, NAME
 from sprig_agent.config import Config
-from sprig_agent.context import prepare_context, request_size
+from sprig_agent.context import prepare_context, request_payload, request_size
 from sprig_agent.filesystem import Directory
 from sprig_agent.provider import Provider
 from sprig_agent.session import SessionStore, SessionError
 from sprig_agent.settings import Settings, public_config
+from sprig_agent.summary import history_page
 from sprig_agent.tools import Tools
 from sprig_agent.tui import ApprovalScreen, TaskInput
 from tests import test_tui as fixture
@@ -592,6 +593,67 @@ class CommandLogTests(unittest.TestCase):
                     self.assertEqual(len(captured), 3)
                     self.assertEqual(len(approvals), 1)
                     self.assertEqual(messages[-1]["content"], "examined")
+
+    def test_fixed_check_diagnostic_pages_keep_absolute_argv_paths_local(self):
+        verifier = str(self.parent / "private-verifier-路径.py")
+        script = ("import json,sys; p=sys.argv[1]; "
+                  "sys.stdout.buffer.write(('X'*4096+'\\nMIDDLE_DIAG '+p+' '+json.dumps(p)+'\\n'+'Y'*4096).encode('utf-8')); "
+                  "raise SystemExit(9)")
+        argv = (sys.executable, "-I", "-B", "-c", script, verifier)
+        for protocol in ("chat_completions", "messages", "responses"):
+            for persistent in (False, True):
+                with self.subTest(protocol=protocol, persistent=persistent):
+                    captured, approvals = [], []
+
+                    def ask_log(_):
+                        return answer(protocol, False, calls=[("diagnostic", "read_log", {
+                            "log_id": identity, "query": "MIDDLE_DIAG"})])
+
+                    def follow_up(_):
+                        return answer(protocol, False, calls=[("follow-up", "read_log", {
+                            "log_id": identity, "query": "MIDDLE_DIAG"})])
+
+                    with backend(protocol, [ask_log, follow_up], captured) as url:
+                        config = replace(self.config, base_url=url, wire_api=protocol, proxy="direct", checks=(argv,),
+                                         max_steps=2, max_context_bytes=16384, max_output=1536,
+                                         command_log_dir=self.parent / protocol if persistent else None)
+                        tools = self.tools(config, lambda message: approvals.append(message) or True)
+                        checked = tools.run_check(1)
+                        self.assertEqual(checked["returncode"], 9)
+                        self.assertNotIn("MIDDLE_DIAG", checked["output"])
+                        identity = checked["log"]["log_id"]
+                        local = tools.log_control("read", log_id=identity, query="MIDDLE_DIAG")
+                        _, complete = Agent(config, Provider(config), tools, lambda _: None).run("Review the failed check")
+                        self.assertEqual(tools.log_control("read", log_id=identity, query="MIDDLE_DIAG"), local)
+                    self.assertFalse(complete)
+                    self.assertEqual(len(approvals), 1)
+                    self.assertIn(verifier, local["text"])
+                    self.assertEqual(len(captured), 2)
+                    observed = next(row for row in values(captured[-1]["body"]) if row.get("historical") and "text" in row)
+                    self.assertEqual(observed["text"].splitlines()[0], 'MIDDLE_DIAG [check path] "[check path]"')
+                    self.assertEqual(observed["returncode"], 9)
+                    self.assertNotIn("private-verifier-", json.dumps(captured[-1]["body"]))
+                    tail = tools.read_log(identity, offset=observed["next_offset"])
+                    self.assertEqual(tail["offset"], observed["next_offset"])
+                    self.assertTrue(tail["text"].startswith("Y"))
+                    hidden = tools.read_log(identity, query=verifier)
+                    self.assertIsNone(hidden["match_offset"])
+
+    def test_restored_legacy_log_page_stays_local_even_if_it_ends_inside_a_check_path(self):
+        verifier = str(self.parent / "legacy-private-verifier.py")
+        config = replace(self.config, checks=((sys.executable, verifier),))
+        arguments = {"log_id": "a" * 32}
+        call = fixture.call("old-log-page", "read_log", arguments)
+        fragment = verifier[:-2]
+        result = {"role": "tool", "tool_call_id": "old-log-page", "content": json.dumps({
+            "offset": 0, "text": "DIAGNOSTIC " + fragment, "next_offset": len(fragment) + 11,
+            "historical": True, "not_current_evidence": True, **STATUS})}
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "Review"}, call, result]
+        projected = request_payload(config, history, [])
+        self.assertNotIn("legacy-private-verifier", json.dumps(projected))
+        self.assertNotIn("legacy-private-verifier", history_page(history, 4, model_config=config)["text"])
+        self.assertIn("legacy-private-verifier", history_page(history, 4)["text"])
+        self.assertIn("legacy-private-verifier", history[3]["content"])
 
 
 class CommandLogTuiTests(unittest.IsolatedAsyncioTestCase):

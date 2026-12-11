@@ -51,6 +51,8 @@ def provider_messages(config, messages, *, check_cancelled=None):
                 selected.extend([intent, {key: result[key] for key in ("role", "tool_call_id", "content")}])
             index += 2
             continue
+        if config.checks and message.get("role") == "tool":
+            message = model_check_message(config, messages, index)
         drop_reasoning = not config.preserve_reasoning or message.get("role") != "assistant"
         if _LOCAL_FIELDS & message.keys() or (drop_reasoning and "reasoning_content" in message):
             message = {key: value for key, value in message.items()

@@ -1,6 +1,7 @@
 """Local cards for app-owned fixed check observations, indexed by result message."""
 
 from datetime import datetime, timedelta, timezone
+from itertools import chain
 import json
 import locale
 import os
@@ -14,6 +15,7 @@ from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 
 
 OBSERVATION_KEY = "sprig_check_observation"
+CHECK_PATHS_HIDDEN = "check_paths_hidden"
 FAILURES = {"failed", "timed_out", "output_limited", "incomplete"}
 USAGE = "Use /repro [OFFSET], show MESSAGE, run MESSAGE, report MESSAGE, or export MESSAGE PATH"
 
@@ -75,7 +77,7 @@ def _check_argv(call):
     return None
 
 
-def hide_check_paths(content, argv):
+def absolute_check_paths(argv):
     paths = set()
     for argument in argv:
         if not argument.startswith(("/", "\\")) and not (len(argument) >= 3 and argument[1] == ":"):
@@ -90,13 +92,25 @@ def hide_check_paths(content, argv):
         # result decodes those bytes as UTF-8, with replacement for invalid data.
         paths.update(path.encode(locale.getencoding(), errors="replace").decode("utf-8", errors="replace")
                      for path in tuple(paths))
-    for path in sorted(paths, key=len, reverse=True):
-        # Results contain JSON strings. Escape the literal as JSON rather than
-        # treating either backslashes or quotes as regular-expression syntax.
-        for literal in {json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1]}:
-            content = content.replace(json.dumps(literal, ensure_ascii=False)[1:-1], "[check path]")
-            content = content.replace(literal, "[check path]")
+    return paths
+
+
+def mask_check_paths(content, paths, *, plain_text=False):
+    # Command output can contain either literal paths or serialized strings.
+    # Also handle source log text being wrapped in a JSON tool result.
+    spellings = set(paths) if plain_text else set()
+    for path in paths:
+        escaped = {json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1]}
+        spellings.update(escaped)
+        if not plain_text:
+            spellings.update(json.dumps(value, ensure_ascii=False)[1:-1] for value in escaped)
+    for spelling in sorted(spellings, key=len, reverse=True):
+        content = content.replace(spelling, "[check path]")
     return content
+
+
+def hide_check_paths(content, argv):
+    return mask_check_paths(content, absolute_check_paths(argv))
 
 
 def model_check_message(config, messages, index):
@@ -120,6 +134,23 @@ def model_check_message(config, messages, index):
             output = hide_check_paths(row["content"], _check_argv(intent["tool_calls"][0]) or ())
             if output is not row["content"]:
                 return {**row, "content": output}
+        content = row.get("content")
+        if config.checks and isinstance(content, str) and '"historical"' in content and '"text"' in content:
+            parent = index - 1
+            while parent > 0 and messages[parent].get("role") == "tool":
+                parent -= 1
+            if any(call["id"] == row["tool_call_id"] and call["function"]["name"] == "read_log"
+                   for call in messages[parent].get("tool_calls", ())):
+                result = _object(content)
+                if (isinstance(result.get("text"), str) and result.get(CHECK_PATHS_HIDDEN) is not True
+                        and absolute_check_paths(chain.from_iterable(config.checks))):
+                    # A legacy page may end in the middle of a private path.
+                    # Keep its receipt and local text, but make the model reread
+                    # a page from the path-projected view.
+                    for key in ("text", "offset", "next_offset", "match_offset", "complete"):
+                        result.pop(key, None)
+                    result["note"] = "This old log page is available locally. Reread the log from offset 0 for a model-visible page."
+                    return {**row, "content": json.dumps(result, ensure_ascii=False)}
     return row
 
 

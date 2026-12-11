@@ -2000,7 +2000,7 @@ class Tools:
 
     def read_log(self, log_id, offset=0, *, query=None):
         self._require_tool("read_log")
-        return self.logs.read(log_id, offset, query=query, wire_budget=self._wire_budget_for("read_log"))
+        return self.logs.read(log_id, offset, query=query, wire_budget=self._wire_budget_for("read_log"), model_view=True)
 
     def log_control(self, action="list", **arguments):
         self.root.ensure_open()

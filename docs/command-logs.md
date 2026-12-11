@@ -37,6 +37,8 @@ CLI 可用 `--command-log-dir PATH` 覆盖，`--show-config` 和 TUI `/config` �
 
 模型可用 `read_log(log_id, query="AssertionError")` 在脱敏后的保留文本中做区分大小写的字面查找。结果从 `offset` 处或之后的首个匹配开始，`match_offset` 给出位置，找不到时为 `null`。要看匹配之前的上下文，可用更早的偏移按普通方式分页。
 
+模型回查会先把完整保留文本中与固定检查 argv 匹配的绝对路径替换为 `[check path]`，再查找和分页。诊断正文和退出状态随页面保留。`next_offset` 以模型看到的文本为准，`/log` 仍按本地正文定位。旧会话中可能含路径片段的日志页可通过本地历史复查。模型需要该页时，可用原日志 ID 从偏移 0 重新读取。
+
 有下一轮模型请求时，`read_log` 会按协议序列化后的剩余字节预算缩短页面。同一批 `read_log` 和 `read_history` 调用共享空间。如果连一小段正文也放不下，可在本地用 `/log` 查看。保存的日志和本地翻页上限保持原样，模型仍按返回的 `next_offset` 续读。
 
 默认非交互任务有十种工具；交互回调另可提供 [question](questions.md)。启用磁盘日志后，只要 `[tools].read_log=true` 就提供回查工具。有摘要时可再增加 `read_history`。`read_log=false` / `--disable-tool read_log` 禁用模型回查，用户的本地查看入口仍保留。启用的确定性上下文压缩可省略旧成功回查正文，保留元数据；失败/超时/超限和近期记录仍受原保护规则约束。

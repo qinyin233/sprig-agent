@@ -3,6 +3,7 @@
 import codecs
 from contextlib import contextmanager
 import hashlib
+from itertools import chain
 import json
 import math
 import re
@@ -12,6 +13,7 @@ import time
 import uuid
 
 from .config import redact
+from .check_repro import CHECK_PATHS_HIDDEN, absolute_check_paths, mask_check_paths
 from .json_budget import JsonBudgetExceeded, encoded_size
 from .streaming import TextOutput
 
@@ -385,7 +387,7 @@ class CommandLogs:
                           "capture_limited": row["capture_limited"], "status": row["status"]}
                          for row in rows], "historical": True, "not_current_evidence": True}
 
-    def read(self, log_id, offset=0, *, query=None, wire_budget=None):
+    def read(self, log_id, offset=0, *, query=None, wire_budget=None, model_view=False):
         self._check_open()
         if not isinstance(log_id, str) or not IDENTIFIER.fullmatch(log_id) or type(offset) is not int or not 0 <= offset <= MAX_LOG:
             raise LogError("read_log requires a valid log_id and nonnegative next_offset")
@@ -403,7 +405,16 @@ class CommandLogs:
             if row is None or time.time() - row["created"] >= RETENTION:
                 raise LogError("command log is unavailable in this conversation or has expired")
         # Re-redact the entire record if credentials changed before paging.
-        text, redaction_limited = self._capture(row["text"], MAX_MEMORY_LOG if memory else MAX_LOG)
+        capacity = MAX_MEMORY_LOG if memory else MAX_LOG
+        text, redaction_limited = self._capture(row["text"], capacity)
+        paths = absolute_check_paths(chain.from_iterable(self.config.checks)) if model_view else ()
+        projection = {}
+        if paths:
+            safe = mask_check_paths(text, paths, plain_text=True)
+            if safe != text:
+                text, projection_limited = self._capture(safe, capacity)
+                redaction_limited |= projection_limited
+            projection[CHECK_PATHS_HIDDEN] = True
         if offset > len(text):
             raise LogError("log offset exceeds the retained text")
         match = {}
@@ -416,7 +427,7 @@ class CommandLogs:
             return {"offset": offset, "text": text[offset:end],
                     "next_offset": end if end < len(text) else None, "complete": end == len(text),
                     "capture_limited": row["capture_limited"] or redaction_limited, **row["status"],
-                    "historical": True, "not_current_evidence": True, **match}
+                    "historical": True, "not_current_evidence": True, **match, **projection}
         def fits(value):
             if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > limit:
                 return False
