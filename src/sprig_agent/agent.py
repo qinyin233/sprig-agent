@@ -626,6 +626,7 @@ class Agent:
         if any(row["function"]["name"] == "explore" for row in self.schemas):
             prompt += ("\nUse explore for a focused read-only investigation when a separate context is useful. "
                        "Supply a self-contained task, a narrow directory and the smallest useful request cap. "
+                       "To follow up on a completed report, use its investigation_id as resume and omit path. "
                        "Only one exploration approval is offered per run. Verify returned findings before editing.")
         if any(row["function"]["name"] == "question" for row in self.schemas):
             prompt += ("\nUse question for necessary requirement or preference clarification, never credentials or approval. "
@@ -1758,6 +1759,8 @@ class Agent:
                         self.emit("[rejected] No action taken")
                     elif name == "update_plan":
                         self.emit("[plan; model-reported, not acceptance] " + content)
+                    elif name == "explore" and result.get("status") == "complete":
+                        self.emit("[explore; historical findings] " + content)
                     elif name in {"edit_file", "edit_lines"} and "syntax" in result:
                         self.emit("[syntax; parser observations, not acceptance] "
                                   + json.dumps(redact(result["syntax"], self.config.secrets), ensure_ascii=False))

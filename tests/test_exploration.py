@@ -13,6 +13,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.filesystem import Directory
 from sprig_agent.provider import Provider
+from sprig_agent.session import SessionStore
 from sprig_agent.settings import load_settings, public_config
 from sprig_agent.tools import Tools
 from tests.test_glob_protocols import answer, values
@@ -28,6 +29,110 @@ def chat_reply(*, text=None, calls=()):
 
 
 class ExplorationTests(unittest.TestCase):
+    def test_saved_exploration_can_continue_in_the_same_scope_on_each_protocol(self):
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as temp:
+                parent = Path(temp)
+                root = parent / "workspace"
+                scope = root / "src"
+                scope.mkdir(parents=True)
+                source = scope / "code.py"
+                source.write_text("SOURCE_BEFORE = 42\n", encoding="utf-8")
+                (root / "outside.txt").write_text("OUTSIDE_BODY", encoding="utf-8")
+                captured, approvals = [], []
+
+                def reply(*, calls=(), text=None):
+                    return answer(protocol, False, calls=calls, text=text)
+
+                def use_saved_id(data):
+                    prior = next(row for row in values(data) if row.get("findings") == "Reported value was 42")
+                    return reply(calls=[("resume", "explore", {
+                        "resume": prior["investigation_id"], "task": "Check the current value", "requests": 2})])
+
+                responses = [
+                    reply(calls=[("explore", "explore", {"task": "Locate the value", "path": "src", "requests": 2})]),
+                    reply(calls=[("read-first", "read_file", {"path": "src/code.py"})]),
+                    reply(text="Reported value was 42"), reply(text="Initial investigation complete"),
+                    use_saved_id,
+                    reply(calls=[("read-current", "read_file", {"path": "src/code.py"}),
+                                 ("outside", "read_file", {"path": "outside.txt"})]),
+                    reply(text="Reported value is now 52"), reply(text="Follow-up complete"),
+                ]
+                with backend(protocol, responses, captured) as url:
+                    config = Config(root, "fixture", base_url=url, proxy="direct", wire_api=protocol,
+                                    explore_enabled=True, max_steps=2)
+                    approve = lambda text: approvals.append(text) or True
+                    with closing(SessionStore(parent / "sessions", config)) as store, closing(Tools(config, approve)) as tools:
+                        agent = Agent(config, Provider(config), tools, lambda _: None)
+                        agent.checkpoint = lambda rows: store.save("investigation", rows, **agent.reference_save_options())
+                        history, finished = agent.run("Main conversation sentinel")
+                        self.assertTrue(finished)
+                        identity = report(history).get("investigation_id")
+                        self.assertRegex(identity or "", r"^[0-9a-f]{32}$")
+                        self.assertNotIn("SOURCE_BEFORE", json.dumps(history))
+                    source.write_text("SOURCE_AFTER = 52\n", encoding="utf-8")
+                    with closing(SessionStore(parent / "sessions", config)) as store, closing(Tools(config, approve)) as tools:
+                        history = store.load("investigation")
+                        agent = Agent(config, Provider(config), tools, lambda _: None)
+                        agent.restore_usage(store.loaded_usage, history)
+                        agent.checkpoint = lambda rows: store.save("investigation", rows, **agent.reference_save_options())
+                        history, finished = agent.run("Continue the saved investigation", history)
+                        self.assertTrue(finished)
+                        self.assertEqual(agent.usage_ledger.report()["attempts"], 8)
+                        self.assertEqual(store.load("investigation"), history)
+                self.assertEqual(len(captured), 8)
+                self.assertEqual(len(approvals), 2)
+                self.assertIn('EXPLORE "src"', approvals[1])
+                self.assertIn("Reported value was 42", approvals[1])
+                follow_up = json.dumps(captured[5]["body"], ensure_ascii=False)
+                self.assertIn("Reported value was 42", follow_up)
+                self.assertIn("Check the current value", follow_up)
+                self.assertNotIn("Main conversation sentinel", follow_up)
+                self.assertNotIn("SOURCE_BEFORE", follow_up)
+                final = json.dumps(captured[6]["body"], ensure_ascii=False)
+                self.assertIn("SOURCE_AFTER", final)
+                self.assertNotIn("OUTSIDE_BODY", final)
+                results = [json.loads(row["content"]) for row in history if row["role"] == "tool"]
+                self.assertEqual([row["investigation_id"] for row in results], [identity, identity])
+                self.assertEqual(results[-1]["findings"], "Reported value is now 52")
+
+    def test_resume_checks_saved_origin_refuses_wider_scope_and_requires_new_approval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "src").mkdir()
+            config = Config(root, "fixture", explore_enabled=True, max_steps=4)
+            provider = Mock()
+            provider.complete.side_effect = [chat_reply(calls=[("init", "explore", {
+                "task": "Inspect the directory", "path": "src", "requests": 1})]),
+                chat_reply(text="A previous observation"), chat_reply(text="Done")]
+            with closing(Tools(config, lambda _: True)) as tools:
+                history, _ = Agent(config, provider, tools, lambda _: None).run("Begin investigation")
+            identity = report(history)["investigation_id"]
+
+            foreign = "f" * 32
+            history.extend([chat_reply(calls=[("other", "read_file", {"path": "outside.txt"})]),
+                            {"role": "tool", "tool_call_id": "other", "content": json.dumps({
+                                "investigation_id": foreign, "approved": True, "status": "complete",
+                                "findings": "This result is unrelated to an investigation"})}])
+            expected = len(history)
+            provider.reset_mock()
+            provider.complete.side_effect = [
+                chat_reply(calls=[("foreign", "explore", {"task": "Follow up", "resume": foreign})]),
+                chat_reply(calls=[("wider", "explore", {"task": "Follow up", "resume": identity, "path": "."})]),
+                chat_reply(calls=[("declined", "explore", {"task": "Follow up", "resume": identity})]),
+                chat_reply(text="Done"),
+            ]
+            approvals = []
+            with closing(Tools(config, lambda text: approvals.append(text) or False)) as tools:
+                history, _ = Agent(config, provider, tools, lambda _: None).run("Follow up", history)
+            results = [json.loads(row["content"]) for row in history[expected:] if row["role"] == "tool"]
+            self.assertIn("no complete investigation", results[0]["error"])
+            self.assertIn("omit path", results[1]["error"])
+            self.assertEqual(results[2], {"approved": False, "model_calls": 0})
+            self.assertEqual(provider.complete.call_count, 4)
+            self.assertEqual(len(approvals), 1)
+            self.assertIn('EXPLORE "src"', approvals[0])
+
     def test_isolated_scoped_reads_and_measured_findings_over_all_protocols(self):
         for protocol in ("chat_completions", "messages", "responses"):
             for streaming in (False, True):
