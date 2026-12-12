@@ -277,7 +277,10 @@ class MultiPatchTests(unittest.TestCase):
                     ids = {row["path"]: row["read_id"] for row in result["match_reads"]}
                     return answer(protocol, stream, calls=[("change", "patch_files", {"files": manifest(ids)})])
 
-                replies = [answer(protocol, stream, calls=[("find", "grep", {"pattern": "old"})]), propose]
+                args = {"pattern": "old"}
+                if stream:
+                    args["matches_per_file"] = 12
+                replies = [answer(protocol, stream, calls=[("find", "grep", args)]), propose]
                 with (self.subTest(protocol=protocol, stream=stream),
                       backend(protocol, replies, captured, stream=stream) as url):
                     config = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct",
@@ -290,6 +293,8 @@ class MultiPatchTests(unittest.TestCase):
                     self.assertTrue(all(b'"new"' in data for data in self.source()))
                     self.assertTrue(any(row.get("sprig_check") == "acceptance" for row in history))
                     self.assertEqual(tool_result(history, "change")["changed_files"], 3)
+                    if stream:
+                        self.assertEqual(tool_result(history, "find")["limited_files"], 0)
 
     def test_stage_failure_keeps_batch_repair_available_with_verified_edit_receipts(self):
         paths = tuple(FILES)[:2]

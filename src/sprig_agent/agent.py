@@ -78,7 +78,7 @@ Follow with targeted searches and ranged reads; filenames are not content eviden
 Maps show declarations, not full behavior; check truncation and inspect implementation before edits.
 Use read_file with exact symbol (e.g. "Class.method"); check symbol_complete or symbol_suggestions.
 Use edit_lines with read_id from grep match_reads, reads or edits. Only edit observed lines. Omit display prefixes.
-For wider grep use output_mode="windows" with matches_per_file. Page via grep read.
+Grep matches_per_file: content 1-1000, windows 1-8 only. Page via grep read.
 Use update_plan when available for tasks with multiple stages; skip it for trivial requests.
 Keep the plan current after new guidance. Plan completion is your report, not approval or test evidence.
 For implementation requests, locate the relevant code, reproduce or establish a baseline when useful,

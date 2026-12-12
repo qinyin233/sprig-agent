@@ -93,7 +93,7 @@ TOOL_SCHEMAS = [
             "ignore_case": {"type": "boolean"}, "literal": {"type": "boolean"},
             "context": {"type": "integer", "minimum": 0, "maximum": MAX_SEARCH_CONTEXT},
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
-            "matches_per_file": {"type": "integer", "minimum": 1, "maximum": MAX_WINDOW_MATCHES},
+            "matches_per_file": {"type": "integer", "minimum": 1, "maximum": 1000},
             "cursor": STRING,
             "output_mode": {"enum": ["content", "files", "count", "read", "windows"]}}, ["pattern"]),
     schema("project_map", "Name/path map. include_calls: syntax. include_source: versioned source.",
@@ -1441,10 +1441,12 @@ class Tools:
         if cursor is not _MISSING and output_mode != "read":
             raise ToolError("cursor requires output_mode='read'")
         if matches_per_file is not _MISSING:
-            if output_mode != "windows":
-                raise ToolError("omit matches_per_file to keep this output mode, or set output_mode='windows'")
-            if type(matches_per_file) is not int or not 1 <= matches_per_file <= MAX_WINDOW_MATCHES:
-                raise ToolError(f"matches_per_file must be an integer from 1 to {MAX_WINDOW_MATCHES}")
+            if output_mode not in ("content", "windows"):
+                raise ToolError("omit matches_per_file for this mode, or use output_mode='content' (1-1000) "
+                                "or output_mode='windows' (1-8)")
+            maximum = MAX_WINDOW_MATCHES if output_mode == "windows" else 1000
+            if type(matches_per_file) is not int or not 1 <= matches_per_file <= maximum:
+                raise ToolError(f"matches_per_file must be an integer from 1 to {maximum} for {output_mode} mode")
         if output_mode == "read":
             if glob is not _MISSING:
                 raise ToolError("read mode requires a single explicit file path; omit glob")
@@ -1465,9 +1467,15 @@ class Tools:
             result["output_mode"] = output_mode
         if regex:
             result["timed_out"] = False
+        capped_content = output_mode == "content" and matches_per_file is not _MISSING
+        limited_paths = set()
+        if capped_content:
+            result["limited_files"] = 0
         # Reserve the whole JSON envelope and counter growth, including redaction.
         envelope = {**result, "skipped_files": 5000, "files_read": 5000,
                     "bytes_read": MAX_READ + 1, "entries_scanned": 5001}
+        if capped_content:
+            envelope["limited_files"] = 5000
         remaining = self.config.max_output - self._search_result_size(envelope)
         wire_budget = self._wire_budget_for("search", "grep")
         wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
@@ -1555,9 +1563,14 @@ class Tools:
                 if output_mode == "windows":
                     add_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
-                    first = True
-                    for hit in matched:
+                    for number, hit in enumerate(matched, 1):
                         self._check_cancelled()
+                        if capped_content and number > matches_per_file:
+                            # Only the first extra hit proves that a line was omitted.
+                            # Stop this file, not the directory walk.
+                            limited_paths.add(path)
+                            result["truncated"] = True
+                            break
                         # Avoid serializing a multi-megabyte line or its surrounding context just to discard it.
                         chars = len(hit["text"])
                         if context:
@@ -1569,8 +1582,7 @@ class Tools:
                                 if location and self._search_result_fits({**result, **location}, wire_budget):
                                     result.update(location)
                             return
-                        if first and collect_versions and len(digests) < MAX_SEARCH_WINDOW_FILES and len(raw) <= MAX_FILE:
-                            first = False
+                        if number == 1 and collect_versions and len(digests) < MAX_SEARCH_WINDOW_FILES and len(raw) <= MAX_FILE:
                             if ("\\" not in path and len(path) <= 4096
                                     and not any(secret in text or secret in path for secret in self.config.secrets)):
                                 digests[path] = hashlib.sha256(raw).hexdigest()
@@ -1642,6 +1654,8 @@ class Tools:
                     result["skipped_files"] += 1
             if excluded:
                 result[field] = [record for record in result[field] if record["path"] not in excluded]
+            if capped_content:
+                result["limited_files"] = len(limited_paths - excluded)
         if (not result[field] and "read_file_cursor" not in result and not regex
                 and any(char in query for char in "|^$[]().*+?{}\\")):
             guidance = "Literal query; set regex=true for patterns. Not retried."

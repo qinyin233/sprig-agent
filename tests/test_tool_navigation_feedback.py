@@ -208,7 +208,8 @@ class NavigationFeedbackTests(unittest.TestCase):
             self.assertTrue(result["symbol_complete"])
             self.assertIn("return 1", result["content"])
             self.assertIn("read_id", result)
-            return call("wrong_mode", "grep", {"pattern": "resolve_command", "path": path, "matches_per_file": 2})
+            return call("wrong_mode", "grep", {"pattern": "resolve_command", "path": path, "matches_per_file": 2,
+                                                "output_mode": "count"})
 
         def windows_mode(payload):
             result = json.loads(payload["messages"][-1]["content"])

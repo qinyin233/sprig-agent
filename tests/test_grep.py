@@ -378,9 +378,54 @@ class GrepTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertIn("matches_per_file", self.tools.execute("grep", {
                     "pattern": "hit", "output_mode": "windows", "matches_per_file": invalid})["error"])
-        for mode in ("content", "files", "count", "read"):
+        for mode in ("files", "count", "read"):
             self.assertIn("matches_per_file", self.tools.execute("grep", {
                 "pattern": "hit", "path": "a.txt", "output_mode": mode, "matches_per_file": 2})["error"])
+
+    def test_per_file_limit_keeps_other_sources_and_reports_only_proven_omissions(self):
+        (self.root / "dense.txt").write_bytes(b"hit\rhit\r\nhit\n" * 100)
+        (self.root / "sparse.txt").write_bytes(b"hit\nkeep\nhit")
+        (self.root / "single.txt").write_bytes(b"hit\n")
+        args = {"glob": "*.txt", "matches_per_file": 2, "context": 1}
+        with closing(Tools(replace(self.config, read_only=False), self.approve)) as tools:
+            with patch.object(tools, "_read", wraps=tools._read) as read:
+                result = tools.grep("hit", **args)
+                self.assertEqual(read.call_count, 3)
+            self.assertEqual(result, tools.search("hit", regex=True, output_mode="content", **args))
+            self.assertEqual(result["limited_files"], 1)
+            self.assertTrue(result["truncated"])
+            self.assertEqual(result["skipped_files"], 0)
+            rows = result["matches"]
+            self.assertEqual(sorted((r["path"], r["line"]) for r in rows),
+                             [("dense.txt", 1), ("dense.txt", 2), ("single.txt", 1),
+                              ("sparse.txt", 1), ("sparse.txt", 3)])
+            self.assertEqual({r["path"] for r in result["match_reads"]}, {r["path"] for r in rows})
+            self.assertEqual(next(r for r in rows if r["path"] == "sparse.txt")["after"], ["keep"])
+            self.assertEqual(len(tools.grep("hit", limit=3, **args)["matches"]), 3)
+            exact = tools.grep("hit", "sparse.txt", matches_per_file=2)
+            self.assertEqual(exact["limited_files"], 0)
+            self.assertFalse(exact["truncated"])
+            self.assertNotIn("limited_files", tools.grep("hit", "sparse.txt"))
+
+    def test_content_and_window_limits_are_distinct_and_obey_output_and_privacy(self):
+        (self.root / "dense.txt").write_bytes(b"hit\n" * 15)
+        (self.root / "hidden.txt").write_bytes(b"hit\n" * 20)
+        (self.root / ".sprigignore").write_bytes(b"hidden.txt\n")
+        args = {"pattern": "hit", "glob": "*.txt", "matches_per_file": 12}
+        result = self.tools.grep(**args)
+        self.assertEqual(len(result["matches"]), 12)
+        self.assertEqual(result["limited_files"], 1)
+        self.assertNotIn("hidden.txt", json.dumps(result))
+        with patch.object(self.tools, "_read", side_effect=AssertionError("bad limit attempted a read")):
+            for limit in (True, 0, 1001, "5", None):
+                invalid = self.tools.execute("grep", {**args, "matches_per_file": limit})
+                self.assertIn("1 to 1000", invalid["error"])
+            self.assertIn("1 to 8", self.tools.execute("grep", {**args, "output_mode": "windows"})["error"])
+        with closing(Tools(replace(self.config, max_output=256), self.approve)) as tools:
+            bounded = tools.grep(**args)
+            self.assertLessEqual(len(json.dumps(bounded).encode()), 256)
+            self.assertTrue(bounded["truncated"])
+            self.assertEqual(bounded["limited_files"], 0)
 
     def test_windows_fits_largest_complete_prefix_and_cursor_starts_at_omitted_match(self):
         (self.root / "source.txt").write_bytes(b"hit " + b"x" * 1700 + b"\r\nmiss\r\n"

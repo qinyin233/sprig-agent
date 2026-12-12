@@ -25,6 +25,8 @@ class ToolDiagnostics:
         if name in {"search", "grep"}:
             if isinstance(result.get("matches"), list):
                 summary["matched_lines"] = len(result["matches"])
+                if type(result.get("limited_files")) is int:
+                    summary["limited_files"] = result["limited_files"]
                 if isinstance(result.get("match_reads"), list):
                     summary["versioned_match_files"] = len(result["match_reads"])
             elif result.get("output_mode") in ("files", "count") and isinstance(result.get("files"), list):
