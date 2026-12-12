@@ -327,7 +327,7 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 工具路径在所有系统上都用 `/` 分隔。Windows 还拒绝 junction 等重解析点、设备名、备用数据流、尾随点和空格，并按大小写不敏感方式保护 `.git` / `.env`；通过文件句柄检查 DOS 短名对应的实际路径。文件编辑保留 POSIX 权限位或原文件的 Windows DACL。
 
-搜索会跳过不可读文件、二进制文件、`node_modules`、`.venv`、`.venv-*` 和 `__pycache__`，最多遍历 5,000 个条目、32 层目录、读取 8 MiB；单文件编辑和搜索读取限制为 512 KiB。结果带有截断标记，但“没有匹配”不代表被跳过的文件也已检查。
+目录搜索会跳过不可读文件、二进制文件、`node_modules`、`.venv`、`.venv-*` 和 `__pycache__`，最多遍历 5,000 个条目、32 层目录，单个文件最多 512 KiB，合计最多 8 MiB。若结果含 `over_file_limit`，表示有文件因过大未检查。启用 `read_file` 时，指定文件路径可搜索最多 8 MiB 的文本。遇到超长单行，可用 [`read_file_cursor` 跳到命中附近](docs/grep.md#定位超长单行)。单文件编辑上限仍为 512 KiB。
 
 代码地图采用相同遍历与读取预算。Python 使用 AST，其他支持的语言使用本地 Tree-sitter 语法包，提取类、函数、方法和类型等声明；Go 方法带接收者名称，Rust 方法带 `impl` 类型名称。`.h` 按 C++ 语法处理，`.C` 表示 C++，`.c` 表示 C；JavaScript 支持 `.js/.mjs/.cjs/.jsx`，TypeScript 支持 `.ts/.mts/.cts/.tsx`。行号从 1 开始，与按行读取的 CR/LF 行号一致。
 

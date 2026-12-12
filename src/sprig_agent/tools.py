@@ -42,7 +42,8 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import PatchFailure, apply as apply_line_patch
 from .search import (FileGlob, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
-                     RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
+                     RegexMatcher, match_byte_offset, match_window_prefixes, matching_lines, normalize_read_ranges,
+                     ranges_before_eof)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -854,6 +855,8 @@ class Tools:
                                        "symbol for a known indexed declaration, or cursor='start' for byte pages, within scan limits.")
         if not truncated and not any(secret in text for secret in self.config.credential_secrets):
             result["sha256"] = hashlib.sha256(raw).hexdigest()
+        if len(raw) > MAX_FILE:
+            result["edit_limit_bytes"] = MAX_FILE
         return self._read_result(parts, result)
 
     def _read_result(self, parts, result):
@@ -872,7 +875,7 @@ class Tools:
 
             return self._fit_file_prefix(len(lines) - 1, page)
 
-        if "sha256" in result and not result.get("line_truncated"):
+        if "sha256" in result and not result.get("line_truncated") and "edit_limit_bytes" not in result:
             def validate(identity):
                 nonlocal result
                 result = fit({**result, "read_id": identity})
@@ -949,7 +952,8 @@ class Tools:
         error = ("ranged read exceeds the 8 MiB scan limit" if scan_limit == MAX_READ else
                  "read exceeds the 512 KiB scan limit; use ordinary ranged reads or byte pages")
         with self._open_read(path) as handle:
-            if os.fstat(handle.fileno()).st_size > scan_limit:
+            opened = os.fstat(handle.fileno())
+            if opened.st_size > scan_limit:
                 raise ToolError(error)
             while True:
                 self._check_cancelled()
@@ -959,6 +963,8 @@ class Tools:
                 raw.extend(chunk)
                 if len(raw) > scan_limit:
                     raise ToolError(error)
+            if len(raw) != opened.st_size or self._revision(os.fstat(handle.fileno())) != self._revision(opened):
+                raise ToolError("file changed while reading; retry the read")
         self._check_cancelled()
         text = self._decode(raw)
         return raw, text
@@ -1054,6 +1060,10 @@ class Tools:
         return {source: (self.read_versions.remember(parts, source[1]), parts)
                 for source, parts in verified.items()}
 
+    @staticmethod
+    def _byte_version(parts, digest):
+        return hashlib.sha256("\0".join((*parts, digest)).encode("utf-8")).hexdigest()
+
     def _read_bytes(self, path, parts, cursor):
         if not isinstance(cursor, str) or len(cursor) > 80:
             raise ToolError("cursor must be 'start' or a returned next_cursor")
@@ -1063,7 +1073,7 @@ class Tools:
             if (not separator or len(version) != 65 or not version.startswith("b")
                     or any(char not in "0123456789abcdef" for char in version[1:])
                     or not position.isascii() or not position.isdecimal()
-                    or len(position) > 7 or not 1 <= int(position) <= MAX_READ):
+                    or len(position) > 7 or not 0 <= int(position) <= MAX_READ):
                 raise ToolError("cursor must be 'start' or a returned next_cursor")
             expected = version[1:]
             offset = int(position)
@@ -1075,7 +1085,7 @@ class Tools:
         digest = hashlib.sha256(raw).hexdigest()
         # Cursors are read-only content references, separate from edit read_ids.
         # Revalidate bytes and privacy even after a new run or restored session.
-        version = hashlib.sha256("\0".join((*parts, digest)).encode("utf-8")).hexdigest()
+        version = self._byte_version(parts, digest)
         if expected is not None and version != expected:
             raise ToolError("file changed or cursor belongs to another path; restart with cursor='start'")
         if offset > len(raw) or (offset < len(raw) and (raw[offset] & 0xc0) == 0x80):
@@ -1162,6 +1172,9 @@ class Tools:
 
         if not ranges or any(secret in text for secret in secrets):
             result.pop("next_cursor", None)
+            check_output(result)
+        elif len(raw) > MAX_FILE:
+            result["edit_limit_bytes"] = MAX_FILE
             check_output(result)
         else:
             result["sha256"] = hashlib.sha256(raw).hexdigest()
@@ -1263,6 +1276,8 @@ class Tools:
         # from content, including a secret outside the requested line range.
         if not any(secret in text for secret in self.config.credential_secrets):
             result["sha256"] = hashlib.sha256(raw).hexdigest()
+        if len(raw) > MAX_FILE:
+            result["edit_limit_bytes"] = MAX_FILE
         return result
 
     def grep(self, pattern, path=".", *, glob=_MISSING, ignore_case=False, literal=False, context=0, limit=100,
@@ -1283,24 +1298,48 @@ class Tools:
         payload = json.dumps(binding, ensure_ascii=True, separators=(",", ":")).encode()
         return f"s{hashlib.sha256(payload).hexdigest()}:{line}"
 
+    def _match_location(self, parts, raw, text, line, query, ignore_case, matcher):
+        if not self.config.tool_enabled("read_file") or any(secret in text for secret in self.config.secrets):
+            return {}
+        offset = match_byte_offset(text, line, query, ignore_case, matcher, self._check_cancelled)
+        if offset is None:
+            return {}
+        self._check_cancelled()
+        self._parts("/".join(parts))
+        # Supply nearby context and never split a UTF-8 code point, even at byte zero.
+        start = max(0, offset - 64)
+        while start and raw[start] & 0xc0 == 0x80:
+            start -= 1
+        version = self._byte_version(parts, hashlib.sha256(raw).hexdigest())
+        return {"line": line, "match_byte_offset": offset, "read_file_cursor": f"b{version}:{start}"}
+
+    def _search_result_size(self, value):
+        size = encoded_size(value)
+        secrets = self.config.secrets
+        return max(size, encoded_size(redact(value, secrets))) if secrets else size
+
+    def _search_result_fits(self, value, wire_cap):
+        return (self._search_result_size(value) <= self.config.max_output
+                and (wire_cap is None or self._result_wire_size(value) <= wire_cap))
+
     def _search_read(self, query, path, ignore_case, context, limit, matcher, cursor):
         self._require_tool("read_file")
         start_line = 1
         resume = cursor is not _MISSING and cursor != "start"
         if resume:
             invalid = "read cursor must be 'start' or a returned next_cursor"
-            if not isinstance(cursor, str) or len(cursor) > 72:
+            if not isinstance(cursor, str) or len(cursor) > 73:
                 raise ToolError(invalid)
             signature, separator, position = cursor.rpartition(":")
             if (not separator or len(signature) != 65 or not signature.startswith("s")
                     or any(char not in "0123456789abcdef" for char in signature[1:])
-                    or not position.isascii() or not position.isdecimal() or not 1 <= int(position) <= MAX_FILE):
+                    or not position.isascii() or not position.isdecimal() or not 1 <= int(position) <= MAX_READ):
                 raise ToolError(invalid)
             start_line = int(position)
         parts = self._parts(path)
         if self.config.project_instructions:
             self.instructions.register(parts[:-1])
-        raw, text = self._read_validated(path, scan_limit=MAX_FILE)
+        raw, text = self._read_validated(path)
         def page_cursor(line):
             return self._search_cursor(parts, raw, query, ignore_case, context, matcher is not None, line)
 
@@ -1310,11 +1349,30 @@ class Tools:
                                  start_line=start_line)
         try:
             prefixes, following = match_window_prefixes(matches, limit)
+            wire_cap = self._wire_budget_for("search", "grep")
+            try:
+                return self._render_search_page(path, parts, raw, text, prefixes, following, page_cursor,
+                                                wire_cap=wire_cap)
+            except _RangeOutputLimit as error:
+                if not prefixes:
+                    raise
+                location = self._match_location(parts, raw, text, prefixes[0][0], query, ignore_case, matcher)
+                if not location:
+                    raise
+                reason = "window exceeds max-output" if "max-output" in str(error) else "window exceeds request budget"
+                result = {"error": f"{reason}; pass read_file_cursor to read_file as cursor",
+                          "truncated": True, **location}
+                next_line = prefixes[1][0] if len(prefixes) > 1 else following
+                if next_line is not None:
+                    with_next = {**result, "next_cursor": page_cursor(next_line)}
+                    if self._search_result_fits(with_next, wire_cap):
+                        return with_next
+                if self._search_result_fits(result, wire_cap):
+                    return result
+                raise
         except RegexBudgetExceeded:
             return {"error": "read mode reached the regex work budget; no source window returned",
                     "truncated": True, "timed_out": True}
-        return self._render_search_page(path, parts, raw, text, prefixes, following, page_cursor,
-                                        wire_cap=self._wire_budget_for("search", "grep"))
 
     def _render_search_page(self, path, parts, raw, text, prefixes, following, cursor, *, window_cap=None, wire_cap=None):
         count = len(prefixes)
@@ -1381,21 +1439,18 @@ class Tools:
         if regex:
             result["timed_out"] = False
         # Reserve the whole JSON envelope and counter growth, including redaction.
-        def measure(value):
-            size = encoded_size(value)
-            return max(size, encoded_size(redact(value, self.config.secrets))) if self.config.secrets else size
         envelope = {**result, "skipped_files": 5000, "files_read": 5000,
-                    "bytes_read": 8 * 1024 * 1024 + 1, "entries_scanned": 5001}
-        remaining = self.config.max_output - measure(envelope)
+                    "bytes_read": MAX_READ + 1, "entries_scanned": 5001}
+        remaining = self.config.max_output - self._search_result_size(envelope)
         wire_budget = self._wire_budget_for("search", "grep")
         wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
         prior_ids = ({identity for identity, _ in self.read_versions.snapshot()}
                      if wire_budget is not None and output_mode == "windows" else set())
-        budget, stopped = 8 * 1024 * 1024, False
+        budget, stopped, oversized = MAX_READ, False, 0
 
         def add_record(record):
             nonlocal remaining, wire_remaining, stopped
-            size = measure(record) + 2
+            size = self._search_result_size(record) + 2
             # The record's outer quotes account for the comma and space between entries.
             wire_size = None if wire_remaining is None else self._result_wire_size(record)
             if (len(result[field]) >= limit or size > remaining
@@ -1439,33 +1494,49 @@ class Tools:
                 record = {"path": path, "line": prefixes[0][0], "window_omitted": True}
             add_record(record)
 
-        def scan_file(directory, name, prefix):
-            nonlocal budget, stopped
+        def scan_file(directory, name, prefix, *, explicit=None):
+            nonlocal budget, stopped, oversized
             self._check_cancelled()
             if file_glob is not None and not file_glob.matches((*prefix, name)):
                 return
             if budget <= 0:
                 result["truncated"] = stopped = True
                 return
-            raw = self._read(directory, name, min(MAX_FILE, budget))
+            path = "/".join((*prefix, name))
+            large = explicit is not None and explicit.st_size > MAX_FILE and self.config.tool_enabled("read_file")
+            if large:
+                raw, text = self._read_validated(path)
+                self._parts(path)
+            else:
+                raw = self._read(directory, name, min(MAX_FILE, budget))
             self._check_cancelled()
             budget -= len(raw)
             result["bytes_read"] += len(raw)
             result["files_read"] += 1
-            if len(raw) > MAX_FILE or budget < 0:
+            if (not large and len(raw) > MAX_FILE) or budget < 0:
+                oversized += len(raw) > MAX_FILE
                 result["skipped_files"] += 1
                 result["truncated"] = True
                 return
-            text = self._decode(raw)  # Check all contents before returning even one hit.
+            if not large:
+                text = self._decode(raw)  # Check all contents before returning even one hit.
             try:
                 matched = matching_lines(text, query, ignore_case, context, self._check_cancelled, matcher)
-                path = "/".join((*prefix, name))
                 if output_mode == "windows":
                     add_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
                     for hit in matched:
                         self._check_cancelled()
-                        if not add_record({"path": path, **hit}):
+                        # Avoid serializing a multi-megabyte line or its surrounding context just to discard it.
+                        chars = len(hit["text"])
+                        if context:
+                            chars += sum(map(len, hit["before"])) + sum(map(len, hit["after"]))
+                        if chars > remaining or not add_record({"path": path, **hit}):
+                            result["truncated"] = stopped = True
+                            if explicit is not None and not result[field]:
+                                location = self._match_location(parts, raw, text, hit["line"], query, ignore_case, matcher)
+                                if location and self._search_result_fits({**result, **location}, wire_budget):
+                                    result.update(location)
                             return
                 else:
                     count = 0
@@ -1511,11 +1582,17 @@ class Tools:
         self._check_cancelled()
         with self._scope_parent(parts) as (parent, info):
             if info is not None and stat.S_ISREG(info.st_mode):
-                scan_file(parent, parts[-1], parts[:-1])
+                scan_file(parent, parts[-1], parts[:-1], explicit=info)
             else:
                 with self._directory(parts) as fd:
                     walk(fd, parts, 0)
         self._check_cancelled()
+        if oversized:
+            candidate = {**result, "over_file_limit": oversized, "file_limit_bytes": MAX_FILE}
+            if self.config.tool_enabled("read_file"):
+                candidate["explicit_file_limit_bytes"] = MAX_READ
+            if self._search_result_fits(candidate, wire_budget):
+                result = candidate
         if output_mode == "windows" and result[field]:
             self.policy.reload()
             visible = []
@@ -1528,11 +1605,11 @@ class Tools:
                 else:
                     visible.append(record)
             result[field] = visible
-        if not result[field] and not regex and any(char in query for char in "|^$[]().*+?{}\\"):
+        if (not result[field] and "read_file_cursor" not in result and not regex
+                and any(char in query for char in "|^$[]().*+?{}\\")):
             guidance = "Literal query; set regex=true for patterns. Not retried."
             candidate = {**result, "search_guidance": guidance}
-            if measure(candidate) <= self.config.max_output and (
-                    wire_budget is None or self._result_wire_size(candidate) <= wire_budget):
+            if self._search_result_fits(candidate, wire_budget):
                 result = candidate
         if wire_budget is not None:
             # Check the combined result after counters and redaction are final.

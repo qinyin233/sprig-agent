@@ -36,7 +36,16 @@
 
 有 `next_cursor` 时，把它作为 `cursor` 传入同一个搜索。它绑定工作区、文件路径与内容、模式及匹配选项，`limit` 可以调整。文件内容变更后，从 `cursor="start"` 或省略游标重新搜索。后续页面从首个未处理的匹配继续，前后文仍可能重叠。每页都完整复查文件大小和隐私策略。未命中、凭据需遮盖或匹配超时都没有可用的 `read_id` 或续页标识。
 
-成功返回的 `read_id` 可直接用于同一文件的 `edit_lines`。写入仍展示完整差异、需要新批准，并复查文件版本和策略。历史压缩可保留单文件或跨文件搜索的完整源码窗口。明确继续任务时，Sprig 可为内容仍一致的窗口发放新标识。 [源码保留与恢复](read-retention.md)
+成功返回的 `read_id` 可直接用于同一文件的 `edit_lines`。文件超过 512 KiB 时，源码窗口会提示 `edit_limit_bytes`，不发放编辑标识。写入仍展示完整差异、需要新批准，并复查文件版本和策略。历史压缩可保留单文件或跨文件搜索的完整源码窗口。明确继续任务时，Sprig 可为内容仍一致且未超过编辑上限的窗口发放新标识。 [源码保留与恢复](read-retention.md)
+
+## 定位超长单行
+
+例如在一行压缩 JSON 中查找 `request_id`，可调用 `grep(pattern="request_id", path="data.json", output_mode="read")`。若首个完整窗口放不下，Sprig 会在预算允许时返回命中行号、从文件头算起的零起点字节位置 `match_byte_offset` 和 `read_file_cursor`。指定文件的默认 `content` 模式也能在首条记录放不下时返回定位信息。
+
+- 查看命中附近的原文时，把 `read_file_cursor` 原样交给 `read_file(path="data.json", cursor=...)`。起点在首个命中之前约 64 字节，向前对齐 UTF-8 边界。若页面过短，沿用该字节页返回的 `next_cursor` 继续读取。
+- 跳过当前命中行时，把搜索结果里的 `next_cursor` 交给原来的 `grep` 查询，保持 `output_mode="read"`。这两种游标不能混用。
+
+禁用 `read_file`、文件含受保护的配置值、正则超时或剩余预算太小时，不返回字节定位游标。每次读取都重新检查路径、文件内容和隐私规则。文件变化后需重新搜索。
 
 在固定 Click 初始快照的 `src/click/core.py` 上，用同一正则定位六个 `invoke` 或 `resolve_command` 声明。普通 grep 和随后一次编号读取共返回 4699 字节 JSON。单次搜索读取返回 2163 字节，包含相同的四段源码和相同文件版本。该离线测量只统计工具结果，不包括模型请求、token 或任务完成率。[固定快照](repository-task-benchmark.md)
 
@@ -46,7 +55,9 @@
 
 `[tools] search=false`、`grep=false` 或相应 `--disable-tool` 任一个均同时禁用两者；另一入口的 true 不能抵消合并策略中仍存在的 false。受限项目配置不能通过另一名称重新开启用户/profile 禁用的检索。生效设置来源会显示别名禁用的原因。文件排除作用于整个文件读取层，关闭单个工具不等于禁止其他读取工具或隔离获批命令。
 
-检索复用现有本地 RE2 和文件扫描器。各模式都进行完整文件的隐私校验，保留工作区路径限制、取消、512 KiB 单文件上限和序列化输出限制。目录检索另外受 8 MiB 总读取、5000 条目和 32 层目录限制。RE2 不支持 lookaround、回溯引用或跨物理 CR/LF 行匹配。1 MiB 引擎预算与协作式 1 秒工作预算的精确定义见[正则搜索](regex-search.md)。只读搜索无需批准，文件写入和命令仍需逐次批准。
+目录检索受单文件 512 KiB、总读取 8 MiB、5000 条目和 32 层目录限制。预算允许时，`over_file_limit` 表示因单文件过大而跳过的数量，`file_limit_bytes` 表示该上限。启用 `read_file` 后，明确指定一个文件可搜索最多 8 MiB 的文本，结果可用 `explicit_file_limit_bytes` 提示这个上限。目录里只匹配到一个文件的 `glob` 仍遵守目录限制。
+
+各模式都进行完整文件的隐私校验，保留工作区路径限制、取消和序列化输出限制。RE2 不支持 lookaround、回溯引用或跨物理 CR/LF 行匹配。1 MiB 引擎预算与协作式 1 秒工作预算的精确定义见[正则搜索](regex-search.md)。只读搜索无需批准，文件写入和命令仍需逐次批准。
 
 来源为固定 OpenCode `dev@9d90d892dcbfc52b47e95b2ea31b8aba877128fd` 的 [grep 输入实现](https://github.com/anomalyco/opencode/blob/9d90d892dcbfc52b47e95b2ea31b8aba877128fd/packages/core/src/tool/plugin/grep.ts)，借鉴明确的 `pattern` 与 `literal` 语义；Sprig 继续使用自己的受限扫描器和审批策略。源码阅读范围见[调研文档](research/opencode-source-reading-20261020.md)。
 

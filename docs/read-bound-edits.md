@@ -1,6 +1,6 @@
 # 读取版本绑定的整行编辑
 
-`read_file` 完整校验文件后，返回 `sha256` 和一个简短的 `read_id`。已知文件路径时，也可通过 `grep(output_mode="read")` 同时搜索和取得完整编号窗口及读取标识。模型用 `edit_lines` 提交当前版本的修改。[单文件搜索读取](grep.md#在单个文件内搜索并读取)
+`read_file` 完整校验可编辑的文件后，返回 `sha256` 和一个简短的 `read_id`。已知文件路径时，也可通过 `grep(output_mode="read")` 同时搜索和取得完整编号窗口及读取标识。模型用 `edit_lines` 提交当前版本的修改。超过 512 KiB 的文件仍可按行或字节读取至 8 MiB 上限，不发放 `read_id`。[单文件搜索读取](grep.md#在单个文件内搜索并读取)
 
 ```json
 {"path":"src/example.py","read_id":"r0123456789ab-1","edits":[{"start_line":3,"end_line":4,"new":"replacement\n"}]}

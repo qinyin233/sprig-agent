@@ -82,10 +82,10 @@ class RegexMatcher:
         options = re2.Options()
         options.max_mem = REGEX_MEMORY
         options.log_errors = False  # Native parse errors can otherwise print the query.
-        options.never_capture = True  # Only line membership is needed, not captured groups.
+        options.never_capture = True  # Only the whole match is needed.
         options.case_sensitive = not ignore_case
         try:
-            # Use the locked binding's native boolean operation directly: public
+            # Use the locked binding's native byte offsets directly: public
             # compile() caches 128 patterns, and search() builds unused captures
             # and Unicode offsets. Keep pattern/native caches call-local instead.
             self.pattern = re2._re2.RE2(query.encode("utf-8"), options)
@@ -100,9 +100,12 @@ class RegexMatcher:
 
     def _search(self, line):
         encoded = line.encode("utf-8")
-        return self.pattern.Match(self.anchor, encoded, 0, len(encoded))[0] != (-1, -1)
+        return self.pattern.Match(self.anchor, encoded, 0, len(encoded))[0][0]
 
     def __call__(self, line):
+        return self.find_byte(line) >= 0
+
+    def find_byte(self, line):
         self.check_cancelled()
         if self.elapsed >= REGEX_SECONDS:
             raise RegexBudgetExceeded
@@ -117,6 +120,47 @@ class RegexMatcher:
         if self.elapsed >= REGEX_SECONDS:
             raise RegexBudgetExceeded
         return found
+
+
+def match_byte_offset(text, number, query, ignore_case, matcher, check_cancelled):
+    """Locate a hit that could not fit as a full line. Only recheck that line."""
+    start = 0
+    for current, line in enumerate(io.StringIO(text, newline=""), 1):
+        if current % 256 == 0:
+            check_cancelled()
+        if current != number:
+            start += len(line.encode("utf-8"))
+            continue
+        check_cancelled()
+        line = line.rstrip("\r\n")
+        if matcher is not None:
+            # Use the same RE2 budget, including time already spent scanning.
+            pos = matcher.find_byte(line)
+            return start + pos if pos >= 0 else None
+        if not ignore_case:
+            pos = line.encode("utf-8").find(query.encode("utf-8"))
+            return start + pos if pos >= 0 else None
+        pos = line.casefold().find(query.casefold())
+        if pos < 0:
+            return None
+        if line.isascii():
+            return start + pos
+        # A folded match can start inside an expansion such as ß -> ss.
+        # Map it back to the start of the original code point without a table.
+        for index in range(0, len(line), 4096):
+            check_cancelled()
+            chunk = line[index:index + 4096]
+            width = len(chunk.casefold())
+            if pos < width:
+                for char in chunk:
+                    pos -= len(char.casefold())
+                    if pos < 0:
+                        return start
+                    start += len(char.encode("utf-8"))
+            pos -= width
+            start += len(chunk.encode("utf-8"))
+        break
+    return None
 
 
 class FileGlob:
