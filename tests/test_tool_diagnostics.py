@@ -125,6 +125,13 @@ class ToolDiagnosticsTests(unittest.TestCase):
         self.assertFalse(invalid["revision_available"])
         self.assertFalse(invalid["read_id_available"])
 
+    def test_patch_report_omits_locations_and_invalid_file_counts(self):
+        result = {"error": "private", "requested_files": 2, "stopped_file": 2, "changed_files": False,
+                  "unchanged_files": 1000, "edit_failure": {"reason": "patch_ambiguous", "hunk": 7,
+                  "first_matches": [3, 10], "read_ranges": [[1, 5], [8, 12]], "source": "private"}}
+        self.assertEqual(module.ToolDiagnostics().record("patch_files", {"files": ["private"]}, result),
+                         {"error": True, "requested_files": 2, "stopped_file": 2, "edit_failure_reason": "patch_ambiguous"})
+
 
 if __name__ == "__main__":
     unittest.main()

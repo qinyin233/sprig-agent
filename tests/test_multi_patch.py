@@ -68,13 +68,84 @@ class MultiPatchTests(unittest.TestCase):
             result = tools.execute("patch_files", {"files": malformed})
             self.assertEqual((result["error"], result["stopped_file"], result["changed_files"]),
                              ("Patch preflight failed", 3, 0))
+            self.assertEqual(result["edit_failure"]["reason"], "patch_not_found")
             expired = [*files[:-1], {**files[-1], "read_id": files[0]["read_id"]}]
-            self.assertEqual(tools.execute("patch_files", {"files": expired})["stopped_file"], 3)
+            failure = tools.execute("patch_files", {"files": expired})
+            self.assertEqual(failure["stopped_file"], 3)
+            self.assertEqual(failure["edit_failure"]["reason"], "unknown_read_id")
             alias = [files[0], {**files[0], "path": "./registry.py"}]
             self.assertIn("repeats", tools.execute("patch_files", {"files": alias})["error"])
             self.assertIsNone(tools._edit_batch)
             self.assertEqual(approvals, [])
             self.assertEqual(self.source(), source)
+
+    def test_minimum_output_preserves_failed_file_and_hunk_without_a_partial_write(self):
+        (self.root / "dispatch.py").write_bytes(b"item\n" * 8)
+        with closing(Tools(replace(self.config, max_output=256), lambda _: self.fail("unexpected approval"))) as tools:
+            files = self.live_manifest(tools)
+            files[1]["patch"] = "@@\n-item\n+updated\n"
+            with tools.edit_batch([("edit_lines", item, None) for item in files], model_action=False) as blocked:
+                self.assertLessEqual(len(json.dumps(blocked[1]).encode()), 256)
+                self.assertEqual(blocked[1]["edit_failure"]["reason"], "patch_ambiguous")
+            result = tools.execute("patch_files", {"files": files})
+            self.assertLessEqual(len(json.dumps(result).encode()), 256)
+            self.assertEqual((result["stopped_file"], result["changed_files"]), (2, 0))
+            self.assertEqual(result["edit_failure"]["hunk"], 1)
+            self.assertEqual(result["edit_failure"]["reason"], "patch_ambiguous")
+            self.assertEqual(tools.review_changes()["records"], [])
+
+    def test_streamed_failed_batch_rereads_both_candidates_then_repairs_only_selected_occurrence(self):
+        original = b"version = 1\r\ndef old():\r\n    return False\r\n" + b"\r\n" * 5 + b"def active():\r\n    return False\r\n"
+        check = (sys.executable, "-I", "-B", "-c",
+                 "import sys; sys.path.insert(0,'.'); import dispatch as d, registry as r; "
+                 "assert d.version == 2 and not d.old() and d.active() and r.REGISTRY == 'new'")
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol):
+                prepare(self.root)
+                target = self.root / "dispatch.py"
+                target.write_bytes(original)
+                before = self.source()
+                captured, approvals, files = [], [], []
+
+                def propose(payload):
+                    ids = {row["path"]: row["read_id"] for row in values(payload) if "content" in row and "read_id" in row}
+                    files.extend([{"path": "registry.py", "read_id": ids["registry.py"],
+                                   "patch": '@@\n-REGISTRY = "old"\n+REGISTRY = "new"\n'},
+                                  {"path": "dispatch.py", "read_id": ids["dispatch.py"],
+                                   "patch": "@@\n-version = 1\n+version = 2\n@@\n-    return False\n+    return True\n"}])
+                    return answer(protocol, True, calls=[("bad", "patch_files", {"files": files})])
+
+                def reread(payload):
+                    rejected = next(row for row in values(payload) if row.get("stopped_file") == 2)
+                    failure = rejected["edit_failure"]
+                    self.assertEqual(failure["hunk"], 2)
+                    self.assertEqual(failure["first_matches"], [3, 10])
+                    self.assertEqual(self.source(), before)
+                    self.assertFalse(approvals)
+                    return answer(protocol, True, calls=[("reread", "read_file", {
+                        "path": files[rejected["stopped_file"] - 1]["path"], "ranges": failure["read_ranges"]})])
+
+                def correct(payload):
+                    read = next(row for row in values(payload) if row.get("ranges") and "read_id" in row)
+                    self.assertIn("2: def old():", read["content"])
+                    self.assertIn("9: def active():", read["content"])
+                    corrected = dict(files[1], read_id=read["read_id"],
+                                     patch=files[1]["patch"].replace(
+                                         "@@\n-    return", "@@\n def active():\n-    return"))
+                    return answer(protocol, True, calls=[("fix", "patch_files", {"files": [files[0], corrected]})])
+
+                reads = [(f"read{i}", "read_file", {"path": p}) for i, p in enumerate(("registry.py", "dispatch.py"))]
+                replies = [answer(protocol, True, calls=reads), propose, reread, correct, answer(protocol, True, text="Done")]
+                with backend(protocol, replies, captured, stream=True) as url:
+                    config = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=True,
+                                     checks=(check,), max_steps=5, max_context_bytes=16384)
+                    with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Update active only")
+                self.assertTrue(complete)
+                self.assertTrue(all(row["bytes"] <= 16384 for row in captured))
+                self.assertEqual(tool_result(history, "fix")["changed_files"], 2)
+                self.assertEqual([prompt.split()[0] for prompt in approvals], ["WRITE", "WRITE", "RUN"])
+                self.assertEqual(target.read_bytes(), original.replace(b"1", b"2").removesuffix(b"False\r\n") + b"True\r\n")
 
     def test_refusal_keeps_completed_prefix_and_reports_bounded_detail(self):
         approvals = []

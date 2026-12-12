@@ -7,6 +7,8 @@ import os
 from pathlib import PurePosixPath
 import uuid
 
+from .edit_match import with_edit_failure
+
 
 MAX_BATCH_FILES = 16
 
@@ -120,8 +122,11 @@ def preflight(tools, requests, guard=None, *, model_action=True):
         skipped = {"error": f"Edit batch preflight failed at call {index + 1}; no batch writes executed. "
                             "Read the failure and propose a corrected batch.",
                    "skipped": True, "changed": False, "batch_writes_completed": 0}
-        yield [dict(result, batch_preflight="failed", batch_writes_completed=0)
-               if offset == index else dict(skipped) for offset in range(len(requests))]
+        failed = dict(result, batch_preflight="failed", batch_writes_completed=0)
+        if "edit_failure" in failed:
+            detail = failed.pop("edit_failure")
+            failed = with_edit_failure(tools.config, failed, detail)
+        yield [failed if offset == index else dict(skipped) for offset in range(len(requests))]
         return
     tools._edit_batch = EditBatch(previews, guard)
     try:

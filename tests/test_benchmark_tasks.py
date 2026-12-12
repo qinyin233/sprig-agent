@@ -206,6 +206,49 @@ class BenchmarkTests(unittest.TestCase):
                 for field in ("revision", "before", "after", "rules", "parts"):
                     self.assertTrue(all(field not in row for row in previews))
 
+    def test_benchmark_counts_patch_as_one_call_and_preserves_private_preflight(self):
+        import difflib
+
+        case = suite.cases()["py-pagination"]
+        asks = []
+
+        def response(name, proposals):
+            calls = [{"id": key, "type": "function", "function": {
+                "name": name, "arguments": json.dumps(args)}} for key, args in proposals]
+            return {"role": "assistant", "content": None, "tool_calls": calls}
+
+        class PatchProvider:
+            def __init__(self, config):
+                self.calls = 0
+
+            def complete(self, messages, tools, on_text=None):
+                self.calls += 1
+                if self.calls == 1:
+                    return response("read_file", [(str(i), {"path": path}) for i, path in enumerate(case["files"])])
+                if self.calls in (2, 3):
+                    inputs = [json.loads(row["content"]) for row in messages if row.get("role") == "tool"]
+                    ids = {row["path"]: row["read_id"] for row in inputs if "read_id" in row}
+                    files = []
+                    for path, source in case["files"].items():
+                        patch = list(difflib.unified_diff(source.splitlines(True), case["reference"][path].splitlines(True)))[2:]
+                        files.append({"path": path, "read_id": ids[path], "patch": "".join(patch)})
+                    if self.calls == 2:
+                        files[1]["patch"] = "@@\n-never-publish-marker\n+new\n"
+                    return response("patch_files", [(f"patch{self.calls}", {"files": files})])
+                return {"role": "assistant", "content": "Done"}
+
+        report = benchmark.run_case(case, {"model": "offline", "max_steps": 4},
+                                    provider_factory=PatchProvider, confirm=lambda ask: asks.append(ask) or True)
+        self.assertTrue(report["acceptance_passed"], report)
+        self.assertEqual([row["tool"] for row in report["tools"]],
+                         ["read_file", "read_file", "patch_files", "patch_files", "run"])
+        self.assertEqual([row["ready"] for row in report["edit_preflight"]], [True, False, True, True])
+        self.assertEqual([ask.split()[0] for ask in asks], ["WRITE", "WRITE", "RUN"])
+        failure, success = [row["diagnostics"] for row in report["tools"][2:4]]
+        self.assertEqual((failure["stopped_file"], failure["edit_failure_reason"]), (2, "patch_not_found"))
+        self.assertEqual((success["requested_files"], success["changed_files"]), (2, 2))
+        self.assertNotIn("never-publish-marker", json.dumps(report))
+
     def test_preflight_verifier_change_blocks_writes_and_invalidates_the_run(self):
         case = suite.cases()["py-pagination"]
         asks, observed = [], []

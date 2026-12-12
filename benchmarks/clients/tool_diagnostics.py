@@ -45,8 +45,14 @@ class ToolDiagnostics:
             summary["read_id_available"] = (isinstance(read_id, str) and len(read_id) <= 64
                                             and re.fullmatch(r"r[0-9a-f]{12}-[1-9][0-9]*", read_id) is not None)
         failure = result.get("edit_failure")
-        if name in {"edit_file", "edit_lines"} and isinstance(failure, dict):
-            if isinstance(failure.get("reason"), str) and failure["reason"] in {"missing_revision", "invalid_revision", "unknown_read_id", "stale_revision"}:
+        if name == "patch_files":
+            for key in ("requested_files", "changed_files", "unchanged_files", "stopped_file"):
+                if type(result.get(key)) is int and 0 <= result[key] <= 16:
+                    summary[key] = result[key]
+        if name in {"edit_file", "edit_lines", "patch_files"} and isinstance(failure, dict):
+            if isinstance(failure.get("reason"), str) and failure["reason"] in {
+                    "missing_revision", "invalid_revision", "unknown_read_id", "stale_revision", "patch_ambiguous",
+                    "patch_not_found", "patch_mismatch", "patch_counts", "patch_prefix", "patch_coordinates", "patch_format"}:
                 summary["edit_failure_reason"] = failure["reason"]
             if isinstance(failure.get("source"), str) and failure["source"] in {"sha256", "read_id"}:
                 summary["revision_source"] = failure["source"]

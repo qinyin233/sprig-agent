@@ -3,14 +3,51 @@ import io
 import re
 
 from .line_edits import line_ending, replace_lines
+from .search import normalize_read_ranges
 
 HEADER = re.compile(r"@@ -([0-9]{1,7})(?:,([0-9]{1,7}))? \+([0-9]{1,7})(?:,([0-9]{1,7}))? @@(?: .*)?")
 NO_NEWLINE = "\\ No newline at end of file"
 
 
-def _context_start(source, old_lines, check):
+class PatchFailure(ValueError):
+    """Bounded facts about the first rejected hunk. Never contains source text."""
+
+    def __init__(self, message, hunk, reason, *, total_lines=None, **facts):
+        super().__init__(message)
+        self.details = {"hunk": hunk, "reason": reason, **facts}
+        if total_lines:
+            locations = facts.get("first_matches") or facts.get("anchor_lines") or []
+            if "line" in facts:
+                locations = [facts["line"]]
+            if locations:
+                self.details["read_ranges"] = normalize_read_ranges(
+                    [[max(1, n - 2), min(total_lines, n + 2)] for n in locations])
+
+
+def _anchor_lines(source, old_lines, check):
+    # Prefer a rare line over a repeated delimiter for navigation only.
+    anchors = {}
+    for body, _ in old_lines[:64]:
+        anchor = body.strip()
+        if 0 < len(anchor) <= 256:
+            anchors[anchor] = []
+        if len(anchors) == 3:
+            break
+    if not anchors:
+        return []
+    for number, (body, _) in enumerate(source, 1):
+        if number % 256 == 0:
+            check()
+        hits = anchors.get(body.strip())
+        if hits is not None and len(hits) < 4:
+            hits.append(number)
+    return min(filter(bool, anchors.values()), key=len, default=[])[:3]
+
+
+def _context_start(source, old_lines, check, hunk, physical):
     if any(unterminated for _, unterminated in old_lines[:-1]):
-        raise ValueError("context hunk requires complete source lines with a single optional EOF marker")
+        raise PatchFailure("context hunk requires complete source lines with a single optional EOF marker",
+                           hunk, "patch_format")
     check()
     needle = "\n" + "".join(body + ("" if unterminated else "\n") for body, unterminated in old_lines)
     if old_lines[-1][1]:
@@ -18,10 +55,15 @@ def _context_start(source, old_lines, check):
         start = len(source) - len(needle) if source.endswith(needle) else -1
     else:
         start = source.find(needle)
-        if start >= 0 and source.find(needle, start + 1) >= 0:
-            raise ValueError("context hunk is ambiguous; include more unchanged lines or use a numbered hunk")
+        second = source.find(needle, start + 1) if start >= 0 else -1
+        if second >= 0:
+            matches = [source.count("\n", 0, pos) + 1 for pos in (start, second)]
+            raise PatchFailure("context hunk is ambiguous; include more unchanged lines or use a numbered hunk",
+                               hunk, "patch_ambiguous", first_matches=matches, total_lines=len(physical))
     if start < 0:
-        raise ValueError("context hunk not found; reread the exact source lines")
+        anchors = _anchor_lines(physical, old_lines, check)
+        raise PatchFailure("context hunk not found; reread the exact source lines",
+                           hunk, "patch_not_found", anchor_lines=anchors, total_lines=len(physical))
     return source.count("\n", 0, start)
 
 
@@ -50,21 +92,27 @@ def apply(text, patch, maximum, check):
     edits, cursor, delta, previous_end, previous_start = [], 0, 0, 0, -1
     while cursor < len(lines):
         check()
+        hunk = len(edits) + 1
         marker_line = lines[cursor]
         header = HEADER.fullmatch(marker_line)
         if len(edits) == 32 or (header is None and marker_line != "@@"):
-            raise ValueError("patch requires 1-32 @@ hunks with no file headers, fences or routing directives")
+            raise PatchFailure("patch requires 1-32 @@ hunks with no file headers, fences or routing directives",
+                               hunk, "patch_format")
         if contextual != (marker_line == "@@"):
-            raise ValueError("patch cannot mix numbered and context hunks")
+            raise PatchFailure("patch cannot mix numbered and context hunks", hunk, "patch_format")
         cursor += 1
         payload = []
+        old_size = new_size = 0
         while cursor < len(lines) and not lines[cursor].startswith('@@'):
-            if cursor % 256 == 0:
+            if len(payload) % 256 == 0:
                 check()
             line = lines[cursor]
             if not line or line[0] not in ' +-':
-                raise ValueError('each patch line requires a space, + or - prefix')
+                raise PatchFailure('each patch line requires a space, + or - prefix',
+                                   hunk, "patch_prefix", patch_line=cursor + 1)
             kind, body = line[0], line[1:]
+            old_size += kind != "+"
+            new_size += kind != "-"
             cursor += 1
             unterminated = cursor < len(lines) and lines[cursor] == NO_NEWLINE
             if unterminated:
@@ -73,46 +121,45 @@ def apply(text, patch, maximum, check):
         if contextual:
             old_lines = [(body, unterminated) for kind, body, unterminated in payload if kind != "+"]
             if not old_lines or not any(kind != " " for kind, _, _ in payload):
-                raise ValueError("context hunk requires at least one source line and a change")
-            start = _context_start(context_source, old_lines, check)
-            old_count = len(old_lines)
-            new_count = sum(kind != "-" for kind, _, _ in payload)
+                raise PatchFailure("context hunk requires at least one source line and a change", hunk, "patch_format")
+            start = _context_start(context_source, old_lines, check, hunk, source)
+            old_count, new_count = old_size, new_size
             target = start + delta
         else:
             old_start, old_count, new_start, new_count = [int(value) if value is not None else 1 for value in header.groups()]
+            if (old_count, new_count) != (old_size, new_size) or not (old_count or new_count):
+                raise PatchFailure("patch hunk counts must match complete payload lines", hunk, "patch_counts",
+                                   payload_old=old_size, payload_new=new_size)
             if (max(old_start, old_count, new_start, new_count) > 1000000
                     or (old_count and not old_start) or (new_count and not new_start)):
-                raise ValueError("invalid patch line coordinates")
+                raise PatchFailure("invalid patch line coordinates", hunk, "patch_coordinates")
             start = old_start - bool(old_count)
             target = new_start - bool(new_count)
         if (start < previous_end or start == previous_start or start + old_count > len(source)
                 or target != start + delta):
-            raise ValueError("patch hunks overlap, are out of order, or have invalid coordinates")
-        old_seen, new_seen, replacement = 0, 0, []
+            raise PatchFailure("patch hunks overlap, are out of order, or have invalid coordinates",
+                               hunk, "patch_coordinates")
+        old_seen, replacement = 0, []
         for index, (kind, body, unterminated) in enumerate(payload):
             if index % 256 == 0:
                 check()
             if kind != '+':
                 position = start + old_seen
-                if old_seen >= old_count or position >= len(source):
-                    raise ValueError('patch old-line count does not match its hunk')
                 original, ending = source[position]
                 if original != body or bool(ending) == unterminated:
-                    raise ValueError(f'patch context/deletion mismatch at physical line {position + 1}; reread, no fuzzy matching')
+                    raise PatchFailure(f'patch context/deletion mismatch at physical line {position + 1}; reread, no fuzzy matching',
+                                       hunk, "patch_mismatch", line=position + 1, total_lines=len(source),
+                                       eof_marker_mismatch=bool(ending) == unterminated)
                 old_seen += 1
             if kind != '-':
-                new_seen += 1
-                if new_seen > new_count:
-                    raise ValueError('patch new-line count does not match its hunk')
                 if kind == '+':
                     if len(endings) > 1 and not unterminated:
-                        raise ValueError('mixed source line endings require explicit edits instead of patch additions')
+                        raise PatchFailure('mixed source line endings require explicit edits instead of patch additions',
+                                           hunk, "patch_format")
                     ending = '' if unterminated else next(iter(endings), '\n')
                 if replacement and not replacement[-1].endswith(('\r', '\n')):
-                    raise ValueError('unterminated patch line must be the final output line')
+                    raise PatchFailure('unterminated patch line must be the final output line', hunk, "patch_format")
                 replacement.append(body + ending)
-        if old_seen != old_count or new_seen != new_count or not (old_count or new_count):
-            raise ValueError('patch hunk counts must match complete payload lines')
         edits.append({'start_line': start + 1, 'end_line': start + old_count, 'new': ''.join(replacement)})
         previous_start, previous_end = start, start + old_count
         delta += new_count - old_count

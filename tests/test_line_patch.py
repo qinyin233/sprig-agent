@@ -10,7 +10,7 @@ import threading
 import unittest
 
 from sprig_agent.config import Config
-from sprig_agent.line_patch import apply
+from sprig_agent.line_patch import _anchor_lines, apply
 from sprig_agent.tools import MAX_FILE, Tools
 
 
@@ -114,6 +114,64 @@ class LinePatchTests(unittest.TestCase):
                 self.assertIn(expected, result["error"])
                 self.assertEqual(self.path.read_bytes(), original)
         self.assertFalse(self.prompts)
+
+    def test_ambiguous_hunk_reports_overlapping_physical_starts_and_bounded_reread(self):
+        original = "\ufeffhead\u2028extra\r\nrepeat\rrepeat\nrepeat\n"
+        self.path.write_bytes(original.encode())
+        failed = self.change("@@\n-head\u2028extra\n@@\n-repeat\n repeat\n+new\n")
+        detail = failed["edit_failure"]
+        self.assertEqual((detail["reason"], detail["hunk"]), ("patch_ambiguous", 2))
+        self.assertEqual(detail["first_matches"], [2, 3])
+        self.assertEqual(detail["read_ranges"], [[1, 4]])
+        self.assertNotIn("repeat", json.dumps(failed))
+        self.assertEqual(self.path.read_bytes(), original.encode())
+        self.assertFalse(self.prompts)
+
+    def test_missing_patch_uses_rare_anchor_only_for_a_fresh_read(self):
+        original = ("common\r\n" * 1800 + "    unique_source_marker\r\ncommon\r\n").encode()
+        self.path.write_bytes(original)
+        observed = self.tools.read_file(self.path.name, limit=1)
+        args = {"path": self.path.name, "read_id": observed["read_id"],
+                "patch": "@@\n common\n-unique_source_marker\n+private_proposal\n"}
+        failed = self.tools.execute("edit_lines", args)
+        detail = failed["edit_failure"]
+        self.assertEqual(detail["reason"], "patch_not_found")
+        self.assertEqual(detail["anchor_lines"], [1801])
+        self.assertNotIn("unique_source_marker", json.dumps(failed))
+        self.assertNotIn("private_proposal", json.dumps(failed))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(self.prompts)
+        read = self.tools.read_file(self.path.name, ranges=detail["read_ranges"])
+        self.assertIn("1801:     unique_source_marker\r\n", read["content"])
+        self.path.write_bytes(b"new external version\n")
+        stale = self.tools.execute("edit_lines", args)
+        self.assertEqual(stale["edit_failure"], {"reason": "stale_revision", "source": "read_id"})
+        self.assertFalse(self.prompts)
+
+    def test_rejected_numbered_hunk_reports_actual_counts_line_or_prefix(self):
+        for patch, facts in [
+            ("@@ -1,1 +1,1 @@\n-one\n+new\n keep\n+extra\n", {"reason": "patch_counts", "payload_old": 2, "payload_new": 3}),
+            ("@@ -1 +1 @@\n-wrong\n+new\n", {"reason": "patch_mismatch", "line": 1, "eof_marker_mismatch": False}),
+            ("@@ -3 +3 @@\n-last\n\\ No newline at end of file\n+new\n",
+             {"reason": "patch_mismatch", "line": 3, "eof_marker_mismatch": True}),
+            ("@@ -1 +1 @@\n-one\nnew\n", {"reason": "patch_prefix", "patch_line": 3}),
+            ("@@ -1 +2 @@\n-one\n+new\n", {"reason": "patch_coordinates"}),
+        ]:
+            with self.subTest(reason=facts["reason"]):
+                failed = self.change(patch)
+                self.assertEqual(failed["edit_failure"]["hunk"], 1)
+                self.assertTrue(facts.items() <= failed["edit_failure"].items(), failed)
+        self.assertEqual(self.path.read_bytes(), b"one\nkeep\nlast\n")
+        self.assertFalse(self.prompts)
+
+    def test_missing_hunk_navigation_is_cancellable_and_limited(self):
+        source = [("marker", "\n")] * 2000
+        anchors = [("  marker", False)]
+        self.assertEqual(_anchor_lines(source, anchors, lambda: None), [1, 2, 3])
+        def cancel():
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            _anchor_lines(source, anchors, cancel)
 
     def test_insertion_deletion_existing_empty_file_and_new_coordinates(self):
         for before,patch,after in [

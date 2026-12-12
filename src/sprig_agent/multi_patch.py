@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 
 from .config import redact
 from .edit_batch import MAX_BATCH_FILES, path_key
+from .edit_match import with_edit_failure
 from .revisions import valid_read_id
 
 
@@ -25,13 +26,15 @@ def patch_set(files):
     return files
 
 
-def _bounded(tools, summary, details, error=None):
+def _bounded(tools, summary, details, error=None, failure=None):
     budget = tools.config.max_output
     secrets = tools.config.secrets
 
     def fits(candidate):
         return len(json.dumps(redact(candidate, secrets), ensure_ascii=False).encode("utf-8")) <= budget
 
+    if failure:
+        summary = with_edit_failure(tools.config, summary, failure)
     if error:
         text = redact(error, secrets)[:512]
         candidate = {**summary, "detail": text}
@@ -71,7 +74,7 @@ def apply(tools, files, *, superseded=None):
             index, result = next((index, result) for index, result in enumerate(blocked, 1)
                                  if result.get("batch_preflight") == "failed")
             return _bounded(tools, {**summary, "error": "Patch preflight failed", "stopped_file": index},
-                            (), result.get("error"))
+                            (), result.get("error"), result.get("edit_failure"))
 
         summary["batch_id"] = tools._edit_batch.identity
         details = []

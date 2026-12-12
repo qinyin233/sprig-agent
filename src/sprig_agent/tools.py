@@ -37,10 +37,10 @@ from .web_fetch import WebFetcher
 from .jobs import Jobs
 from .lsp import LanguageServers
 from .lsp_client import LspError
-from .edit_match import failure_details
+from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
-from .line_patch import apply as apply_line_patch
+from .line_patch import PatchFailure, apply as apply_line_patch
 from .search import (FileGlob, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
                      RegexMatcher, match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
 from .syntax import IndexUnavailable
@@ -1882,7 +1882,13 @@ class Tools:
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
         if (edits is _MISSING) == (patch is _MISSING):
             raise ToolError("edit_lines requires exactly one of edits or patch")
-        result = self.edit_file(path, sha256=digest, line_edits=edits, line_patch=patch)
+        try:
+            result = self.edit_file(path, sha256=digest, line_edits=edits, line_patch=patch)
+        except PatchFailure as failure:
+            result = {"error": str(failure), "changed": False}
+            if not self.config.tool_enabled("read_file"):
+                return result
+            return with_edit_failure(self.config, result, {"source": "read_id", **failure.details})
         if isinstance(result, dict) and "edit_failure" in result:
             result["edit_failure"] = {**result["edit_failure"], "source": "read_id"}
         return result

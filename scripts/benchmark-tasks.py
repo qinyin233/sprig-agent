@@ -179,6 +179,8 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
             return answer and intact()
 
         class MeasuredTools(Tools):
+            _inside_patch = False
+
             def execute(self, name, arguments):
                 if not intact():
                     return {"error": "benchmark verifier changed; run is invalid"}
@@ -196,13 +198,22 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                     finally:
                         record["active_ms"] = round((time.perf_counter() - started) * 1000, 3)
                         edit_preflight.append(record)
+                if self._inside_patch:
+                    # The outer call owns this time and its file counts. Keep
+                    # verifying each nested write without double-counting it.
+                    result = super().execute(name, arguments)
+                    if not intact():
+                        return {"error": "benchmark verifier changed; run is invalid"}
+                    return result
                 started = time.perf_counter()
                 before = approvals["wait_ms"]
+                self._inside_patch = name == "patch_files"
                 try:
                     result = super().execute(name, arguments)
                 finally:
+                    self._inside_patch = False
                     elapsed = (time.perf_counter() - started) * 1000
-                    tool_records.append({"tool": name if name in {"read_file", "list_files", "glob", "search", "grep", "project_map", "edit_file", "edit_lines", "run", "run_check", "update_plan"} else "unknown",
+                    tool_records.append({"tool": name if name in {"read_file", "list_files", "glob", "search", "grep", "project_map", "edit_file", "edit_lines", "patch_files", "run", "run_check", "update_plan"} else "unknown",
                                          "active_ms": round(max(0, elapsed - (approvals["wait_ms"] - before)), 3),
                                          "result_bytes": None})
                 tool_records[-1]["result_bytes"] = len(json.dumps(result, ensure_ascii=True).encode("utf-8"))

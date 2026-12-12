@@ -46,3 +46,35 @@ Sprig 在第一次审批前验证全部目标、读取版本和 hunk。通过后
 结果中的 `changed_files` 是确认完成的写入数量，`stopped_file` 是从 1 开始计数的停止位置。若回执处于输出上限内，`files` 会返回各文件的结果，完成写入的条目可带路径和新的版本标识。空间足够时还带文件摘要，供[恢复会话时复核](read-bound-edits.md)。部分完成的补丁组只复核停止位置之前可见、确认为已写入的条目。每份新补丁仍须单独批准。配置了编辑后检查时，确定已完成的写入可进入独立的检查环节。对完整成功且较旧的补丁组，启用上下文压缩后可省略请求中的补丁正文，原始会话保留完整参数。
 
 可用 `[tools].patch_files=false` 或 `--disable-tool patch_files` 禁用。运行还要求启用 `read_file`、`edit_file`、`edit_lines` 和允许写入。逐文件审批、隐私、文件大小和换行规则沿用现有编辑后端。
+
+## 预检失败后修正补丁
+
+当 `edit_lines` 的补丁定位失败时，查看 `edit_failure.hunk` 和 `reason`。段号从 1 开始。多文件补丁还会给出从 1 开始的 `stopped_file`，对应原提案的文件顺序。预检失败时尚未写入任何文件，修正后应重新提交完整提案。若是在审批或写入期间停止，先核对已完成的文件。
+
+例如，第二个文件的第二段要替换 `return False`，而第 3 行和第 10 行都符合条件。Sprig 会拒绝这份提案，并在输出预算允许时给出以下字段。
+
+```json
+{
+  "stopped_file": 2,
+  "edit_failure": {
+    "source": "read_id",
+    "hunk": 2,
+    "reason": "patch_ambiguous",
+    "first_matches": [3, 10],
+    "read_ranges": [[1, 5], [8, 10]]
+  }
+}
+```
+
+将 `read_ranges` 传给该文件的 `read_file(ranges=...)`，查明目标属于哪个函数，再用最新的 `read_id` 和能唯一定位的上下文提交补丁。每个文件仍需单独审批。
+
+| 原因 | 如何处理 |
+| --- | --- |
+| `patch_ambiguous` | 查看最先匹配的两个起始行。文件中可能还有其他匹配。 |
+| `patch_not_found` | `anchor_lines` 最多列出三处单行线索，查找时忽略行首尾空白。核对缩进和完整原文后再提案。 |
+| `patch_mismatch` | 核对 `line` 指向的物理行，`eof_marker_mismatch` 表示末行换行标记是否与原文不符。 |
+| `patch_counts` | 核对编号段头与正文实际的 `payload_old`、`payload_new` 行数。上下文行两边都计入。 |
+| `patch_prefix` | 检查补丁本身的 `patch_line` 行前缀。 |
+| `patch_coordinates`、`patch_format` | 检查坐标、段顺序、统一格式和行尾规则。 |
+
+提示只包含位置、计数和状态，不回显源码或补丁正文。空间不足时优先保留失败类型和段号。Sprig 不会自动选中候选位置、调整坐标或重试写入。

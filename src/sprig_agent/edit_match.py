@@ -2,6 +2,19 @@
 
 import io
 
+from .config import redact
+from .map_selection import encoded_size
+
+
+def with_edit_failure(config, result, failure):
+    """Fit optional navigation after the caller has added its status fields."""
+    brief = {key: failure[key] for key in ("reason", "hunk", "source", "index") if key in failure}
+    for detail in (failure, brief):
+        candidate = {**result, "edit_failure": detail}
+        if max(encoded_size(candidate), encoded_size(redact(candidate, config.secrets))) <= config.max_output:
+            return candidate
+    return result
+
 
 def line_number(text, position):
     # Physical CR/LF lines, including lone CR; a CRLF is one boundary.
