@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.provider import Provider
+from sprig_agent.revisions import recent_visible_reads
 from sprig_agent.search import RegexBudgetExceeded, RegexMatcher
 from sprig_agent.session import validate_history
 from sprig_agent.settings import load_settings
@@ -60,6 +61,93 @@ class GrepTests(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
         self.assertEqual(missed["matches"], [])
         self.assertNotIn("search_guidance", missed)
+
+    def test_default_matches_bind_one_version_per_file_without_rereading_or_approving(self):
+        approvals = []
+        with closing(Tools(replace(self.config, read_only=False), lambda text: approvals.append(text) or False)) as tools:
+            with patch.object(tools, "_read", wraps=tools._read) as read:
+                result = tools.grep("alpha", context=1)
+                self.assertEqual(read.call_count, 1)
+            self.assertEqual(len(result["matches"]), 2)
+            row, = result["match_reads"]
+            self.assertEqual(row, tools.search("alpha")["match_reads"][0])
+            self.assertEqual(row["read_id"], tools.read_file("source.py")["read_id"])
+            request = {"path": row["path"], "read_id": row["read_id"],
+                       "edits": [{"start_line": 1, "end_line": 1, "new": "replacement\r\n"}]}
+            original = (self.root / "source.py").read_bytes()
+            self.assertFalse(tools.execute("edit_lines", request)["approved"])
+            self.assertEqual((self.root / "source.py").read_bytes(), original)
+            (self.root / "source.py").write_bytes(original + b"changed elsewhere\n")
+            self.assertEqual(tools.execute("edit_lines", request)["edit_failure"]["reason"], "stale_revision")
+            self.assertEqual(len(approvals), 1)
+
+    def test_match_versions_use_only_leftover_budget_and_respect_tool_and_file_limits(self):
+        self.assertNotIn("match_reads", self.tools.grep("alpha"))
+        config = replace(self.config, read_only=False, api_key="private-marker")
+        for disabled in ("read_file", "edit_lines", "edit_file"):
+            with closing(Tools(replace(config, disabled_tools=(disabled,)), self.approve)) as tools:
+                self.assertNotIn("match_reads", tools.grep("alpha"))
+        with closing(Tools(config, self.approve)) as tools:
+            base = self.tools.grep("alpha", "source.py", context=1)
+            with tools.limit_page("grep", tools._result_wire_size(base) + 32):
+                self.assertEqual(tools.grep("alpha", "source.py", context=1), base)
+            self.assertFalse(tools.read_versions.snapshot())
+            for mode in ("files", "count"):
+                self.assertNotIn("match_reads", tools.grep("alpha", output_mode=mode))
+            (self.root / "other").write_bytes(b"alpha\nprivate-marker\n")
+            self.assertNotIn("match_reads", tools.grep("alpha", "other"))
+            (self.root / "large").write_bytes(b"alpha\n" + b"x" * (512 * 1024))
+            self.assertNotIn("match_reads", tools.grep("alpha", "large"))
+            self.assertFalse(tools.read_versions.snapshot())
+            for index in range(10):
+                (self.root / f"{index}.py").write_bytes(b"alpha\n")
+            result = tools.grep("alpha", glob="*.py")
+            self.assertEqual(len(result["matches"]), 12)
+            self.assertEqual(len(result["match_reads"]), 8)
+            self.assertEqual(len(tools.read_versions.snapshot()), 8)
+            self.assertFalse(result["truncated"])
+
+    def test_policy_change_removes_all_matches_and_the_prior_handle_once(self):
+        with closing(Tools(replace(self.config, read_only=False), self.approve)) as tools:
+            prior = tools.read_file("source.py")["read_id"]
+            read = tools._read
+
+            def exclude(*args):
+                body = read(*args)
+                (self.root / ".sprigignore").write_bytes(b"source.py\n")
+                return body
+
+            with patch.object(tools, "_read", side_effect=exclude):
+                result = tools.grep("alpha", "source.py")
+            self.assertEqual(result["matches"], [])
+            self.assertEqual(result["skipped_files"], 1)
+            self.assertTrue(result["truncated"])
+            self.assertNotIn("match_reads", result)
+            self.assertIsNone(tools.read_versions.resolve(prior, ("source.py",)))
+
+    def test_match_receipt_needs_its_visible_hit_and_exact_version_on_resume(self):
+        config = replace(self.config, read_only=False)
+        with closing(Tools(config, self.approve)) as tools:
+            result = tools.grep("alpha")
+        row, = result["match_reads"]
+
+        def observations(value, **args):
+            history = [call("find", "grep", {"pattern": "alpha", **args}),
+                       {"role": "tool", "tool_call_id": "find", "content": json.dumps(value)}]
+            return list(recent_visible_reads(history, lambda: None))
+
+        observed = observations(result)
+        self.assertEqual(observed, [("source.py", row["sha256"], row["read_id"])])
+        self.assertFalse(observations(result, path="other"))
+        self.assertFalse(observations(result, output_mode="count"))
+        self.assertFalse(observations({**result, "matches": []}))
+        self.assertFalse(observations({**result, "match_reads": [row, row]}))
+        self.assertFalse(observations({**result, "timed_out": True}))
+        with closing(Tools(config, self.approve)) as tools:
+            restored = tools.revalidate_resume_reads(observed)
+            self.assertNotEqual(restored["source.py", row["sha256"]][0], row["read_id"])
+            (self.root / "source.py").write_bytes(b"alpha changed")
+            self.assertEqual(tools.revalidate_resume_reads(observed), {})
 
     def test_read_mode_merges_complete_physical_windows_and_issues_one_version(self):
         path = self.root / "source.py"
@@ -234,6 +322,12 @@ class GrepTests(unittest.TestCase):
             if line == "beta":
                 raise RegexBudgetExceeded
             return search(matcher, line)
+        with (closing(Tools(replace(self.config, read_only=False), self.approve)) as tools,
+              patch.object(RegexMatcher, "_search", limited)):
+            partial = tools.grep("alpha", "source.py")
+            self.assertTrue(partial["matches"] and partial["timed_out"])
+            self.assertNotIn("match_reads", partial)
+            self.assertFalse(tools.read_versions.snapshot())
         for mode in ("read", "windows"):
             with self.subTest(mode=mode), patch.object(RegexMatcher, "_search", limited):
                 result = self.tools.grep("alpha", "source.py", output_mode=mode)
@@ -599,6 +693,21 @@ class GrepFoldingTests(unittest.TestCase):
     setUp = folding.InspectionFoldingTests.setUp
     append = folding.InspectionFoldingTests.append
     project = folding.InspectionFoldingTests.project
+
+    def test_historical_match_versions_disappear_with_their_lines(self):
+        history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Keep constraints"}]
+        for n in range(16):
+            self.append(history, str(n), "grep", {"pattern": "alpha"},
+                        {"matches": [{"path": "a", "line": 1, "text": "alpha" * 600}],
+                         "match_reads": [{"path": "a", "read_id": "r0123456789ab-1", "sha256": "f" * 64}]})
+        history.extend({"role": "user", "content": "Next"} for _ in range(6))
+        original = copy.deepcopy(history)
+        selected, report = self.project(history, replace(self.config, max_context_bytes=6000))
+        self.assertTrue(report["within_budget"])
+        self.assertNotIn("match_reads", json.dumps(selected))
+        self.assertNotIn("r0123456789ab-1", json.dumps(selected))
+        self.assertEqual(history, original)
+        validate_history(selected)
 
     def test_old_cross_file_windows_drop_nested_provenance_with_the_body(self):
         history = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Keep constraints"}]

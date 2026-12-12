@@ -663,7 +663,8 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 content = json.dumps(reduced, ensure_ascii=False, separators=(",", ":"))
                 replace_string(message, "content", content, index, message["tool_call_id"], ["content"])
                 continue
-            fields = [name for name in ("content", "output", "files", "entries", "matches", "read_guidance", "search_guidance") if name in result]
+            fields = [name for name in ("content", "output", "files", "entries", "matches", "match_reads",
+                                        "read_guidance", "search_guidance") if name in result]
             note = "Older successful output elided; reread files if needed. Full result remains in saved history."
             identity = message["tool_call_id"]
             read = calls.get(identity, (len(selected), {}))

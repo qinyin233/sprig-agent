@@ -50,7 +50,22 @@ def source_window_rows(arguments, result, mode):
     """Correlate bounded source windows with their original path scope."""
     if result.get("output_mode") != mode:
         return ()
-    scope, rows = arguments.get("path", "."), result.get("files")
+    return _scoped_rows(arguments, result.get("files"))
+
+
+def match_read_rows(arguments, result):
+    """Versions are usable only alongside visible matching lines from the same result."""
+    hits = result.get("matches")
+    if (arguments.get("output_mode", "content") != "content" or result.get("output_mode", "content") != "content"
+            or not isinstance(hits, list) or not 1 <= len(hits) <= 1000):
+        return ()
+    paths = {hit["path"] for hit in hits if isinstance(hit, dict) and isinstance(hit.get("path"), str)
+             and type(hit.get("line")) is int and hit["line"] > 0 and isinstance(hit.get("text"), str)}
+    return [row for row in _scoped_rows(arguments, result.get("match_reads")) if row["path"] in paths]
+
+
+def _scoped_rows(arguments, rows):
+    scope = arguments.get("path", ".")
     if not isinstance(scope, str) or not isinstance(rows, list) or len(rows) > MAX_SEARCH_WINDOW_FILES:
         return ()
     scope = PurePosixPath(scope)
@@ -60,7 +75,7 @@ def source_window_rows(arguments, result, mode):
         if not isinstance(path, str):
             return ()
         parts = PurePosixPath(path)
-        if parts in paths or not parts.is_relative_to(scope):
+        if parts in paths or parts.is_absolute() or ".." in parts.parts or not parts.is_relative_to(scope):
             return ()
         paths.add(parts)
     return rows

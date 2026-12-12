@@ -223,6 +223,35 @@ class MultiPatchTests(unittest.TestCase):
                     prepare(self.root)
                     self.run_protocol(protocol, stream)
 
+    def test_one_default_grep_supports_a_final_three_file_patch_and_separate_check(self):
+        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                 "assert all('new' in Path(p).read_text() for p in ('registry.py','dispatch.py','exports.py'))")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                prepare(self.root)
+                captured, approvals = [], []
+
+                def propose(payload):
+                    self.assertIn("patch_files", offered(payload))
+                    result = next(row for row in values(payload) if "match_reads" in row)
+                    self.assertEqual({hit["path"] for hit in result["matches"]}, set(FILES))
+                    ids = {row["path"]: row["read_id"] for row in result["match_reads"]}
+                    return answer(protocol, stream, calls=[("change", "patch_files", {"files": manifest(ids)})])
+
+                replies = [answer(protocol, stream, calls=[("find", "grep", {"pattern": "old"})]), propose]
+                with (self.subTest(protocol=protocol, stream=stream),
+                      backend(protocol, replies, captured, stream=stream) as url):
+                    config = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct",
+                                     max_steps=2, max_context_bytes=16384, checks=(check,))
+                    with closing(Tools(config, lambda description: approvals.append(description) or True)) as tools:
+                        history, done = Agent(config, Provider(config), tools, lambda _: None).run("Update all three")
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertEqual(len(approvals), 4)
+                    self.assertTrue(all(b'"new"' in data for data in self.source()))
+                    self.assertTrue(any(row.get("sprig_check") == "acceptance" for row in history))
+                    self.assertEqual(tool_result(history, "change")["changed_files"], 3)
+
     def test_stage_failure_keeps_batch_repair_available_with_verified_edit_receipts(self):
         paths = tuple(FILES)[:2]
         for protocol in ("chat_completions", "messages", "responses"):

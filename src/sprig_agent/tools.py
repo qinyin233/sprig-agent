@@ -1393,6 +1393,32 @@ class Tools:
                 # matching or creating a read_id for rejected output.
                 count = count - 1 if window_cap is not None else count // 2
 
+    def _attach_match_reads(self, result, digests, wire_budget):
+        """Spend only leftover space on versions of files whose lines survived paging."""
+        if not digests or result.get("timed_out"):
+            return
+        paths = {hit["path"] for hit in result["matches"]}
+        rows = []
+        for path, digest in digests.items():
+            self._check_cancelled()
+            if path not in paths:
+                continue
+            parts = PurePosixPath(path).parts
+
+            def validate(identity):
+                row = {"path": path, "read_id": identity, "sha256": digest}
+                if not self._search_result_fits({**result, "match_reads": [*rows, row]}, wire_budget):
+                    raise _RangeOutputLimit(SEARCH_RESULT_BUDGET_ERROR)
+                self.instructions.register(parts[:-1])
+                rows.append(row)
+
+            try:
+                self.read_versions.remember(parts, digest, validate=validate)
+            except (_RangeOutputLimit, InstructionError):
+                continue
+        if rows:
+            result["match_reads"] = rows
+
     def search(self, query, path=".", *, glob=_MISSING, ignore_case=False, regex=False, context=0, limit=100,
                output_mode="content", cursor=_MISSING, matches_per_file=_MISSING):
         self._require_tool("search")
@@ -1447,6 +1473,9 @@ class Tools:
         prior_ids = ({identity for identity, _ in self.read_versions.snapshot()}
                      if wire_budget is not None and output_mode == "windows" else set())
         budget, stopped, oversized = MAX_READ, False, 0
+        collect_versions = (output_mode == "content" and not self.config.read_only
+                            and self.config.tool_enabled("read_file") and self.config.tool_enabled("edit_lines"))
+        digests = {}
 
         def add_record(record):
             nonlocal remaining, wire_remaining, stopped
@@ -1525,6 +1554,7 @@ class Tools:
                 if output_mode == "windows":
                     add_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
+                    first = True
                     for hit in matched:
                         self._check_cancelled()
                         # Avoid serializing a multi-megabyte line or its surrounding context just to discard it.
@@ -1538,6 +1568,11 @@ class Tools:
                                 if location and self._search_result_fits({**result, **location}, wire_budget):
                                     result.update(location)
                             return
+                        if first and collect_versions and len(digests) < MAX_SEARCH_WINDOW_FILES and len(raw) <= MAX_FILE:
+                            first = False
+                            if ("\\" not in path and len(path) <= 4096
+                                    and not any(secret in text or secret in path for secret in self.config.secrets)):
+                                digests[path] = hashlib.sha256(raw).hexdigest()
                 else:
                     count = 0
                     for _ in matched:
@@ -1593,18 +1628,19 @@ class Tools:
                 candidate["explicit_file_limit_bytes"] = MAX_READ
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
-        if output_mode == "windows" and result[field]:
+        if output_mode in ("windows", "content") and result[field]:
             self.policy.reload()
-            visible = []
-            for record in result[field]:
-                file_parts = PurePosixPath(record["path"]).parts
+            excluded = set()
+            for source in dict.fromkeys(record["path"] for record in result[field]):
+                self._check_cancelled()
+                file_parts = PurePosixPath(source).parts
                 if self.policy.excluded(file_parts):
                     self.read_versions.discard(file_parts)
+                    excluded.add(source)
                     result["truncated"] = True
                     result["skipped_files"] += 1
-                else:
-                    visible.append(record)
-            result[field] = visible
+            if excluded:
+                result[field] = [record for record in result[field] if record["path"] not in excluded]
         if (not result[field] and "read_file_cursor" not in result and not regex
                 and any(char in query for char in "|^$[]().*+?{}\\")):
             guidance = "Literal query; set regex=true for patterns. Not retried."
@@ -1621,6 +1657,7 @@ class Tools:
                 if identity is not None and identity not in prior_ids:
                     self.read_versions.forget(identity)
                 result["truncated"] = True
+        self._attach_match_reads(result, digests, wire_budget)
         return result
 
     def project_map(self, path=".", query="", include_calls=False, include_source=False):

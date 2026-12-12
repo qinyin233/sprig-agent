@@ -345,8 +345,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual([row["matched_lines"] for row in records], [0, 0, 1])
         self.assertEqual([row["same_output_repeats"] for row in records], [0, 1, 0])
         self.assertEqual([row["regex"] for row in records], [False, False, True])
+        self.assertEqual(records[2]["versioned_match_files"], 1)
         self.assertTrue(all(row["files_read"] == 1 and not row["truncated"] for row in records))
         self.assertNotIn("private-query", json.dumps(report))
+
+    def test_match_diagnostics_ignore_rotated_handles_but_notice_source_changes(self):
+        from benchmarks.clients.tool_diagnostics import ToolDiagnostics
+        tracker = ToolDiagnostics()
+        summaries = []
+        for index, digest in enumerate(("a", "a", "b"), 1):
+            summaries.append(tracker.record("grep", {"pattern": "private-value"}, {
+                "matches": [{"path": "private-path", "line": 2, "text": "private-value"}],
+                "match_reads": [{"path": "private-path", "sha256": digest * 64, "read_id": f"r0123456789ab-{index}"}]}))
+        self.assertEqual([row["same_output_repeats"] for row in summaries], [0, 1, 0])
+        self.assertNotIn("private", json.dumps(summaries))
+        self.assertNotIn("r0123456789ab", json.dumps(summaries))
 
     def test_existing_report_is_rejected_before_any_live_request(self):
         with benchmark.disposable() as parent:

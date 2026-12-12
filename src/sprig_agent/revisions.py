@@ -7,7 +7,7 @@ import uuid
 
 from .edit_batch import MAX_BATCH_FILES
 from .message_origin import user_request
-from .search import source_window_mode, source_window_rows
+from .search import match_read_rows, source_window_mode, source_window_rows
 
 MAX_READ_VERSIONS = 128
 READ_ID_PATTERN = r"^r[0-9a-f]{12}-[1-9][0-9]*$"
@@ -43,25 +43,28 @@ def _visible_reads(function, message, retained):
             or any(result.get(flag) for flag in ("context_elided", "timed_out", "skipped", "interrupted", "output_limited"))):
         return
     mode = source_window_mode(name, arguments)
+    matches = mode is None and name in {"grep", "search"} and "match_reads" in result
     if mode is not None:
         rows = source_window_rows(arguments, result, mode)
+    elif matches:
+        rows = match_read_rows(arguments, result)
     elif name == "read_file" or (name in {"grep", "search"}
                                  and arguments.get("output_mode") == result.get("output_mode") == "read"):
         rows = [result]
     else:
         return
     for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("content"), str) or not row["content"]:
+        if not isinstance(row, dict) or (not matches and (not isinstance(row.get("content"), str) or not row["content"])):
             continue
         source, digest, identity = (row.get(key) for key in ("path", "sha256", "read_id"))
         # Only this projection's retention report can identify a selected
         # historical snapshot whose former handle was deliberately removed.
-        snapshot = (retained and row.get("context_retained") is True and "read_id" not in row)
+        snapshot = (not matches and retained and row.get("context_retained") is True and "read_id" not in row)
         if (row.get("line_truncated") or row.get("context_elided") or row.get("window_omitted")
                 or not isinstance(source, str) or not (snapshot or valid_read_id(identity))
                 or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
             continue
-        if (row.get("range_complete") is not True if mode is not None else source != path):
+        if not matches and (row.get("range_complete") is not True if mode is not None else source != path):
             continue
         yield source, digest, identity
 

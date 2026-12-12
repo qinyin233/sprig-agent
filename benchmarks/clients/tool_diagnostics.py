@@ -25,6 +25,8 @@ class ToolDiagnostics:
         if name in {"search", "grep"}:
             if isinstance(result.get("matches"), list):
                 summary["matched_lines"] = len(result["matches"])
+                if isinstance(result.get("match_reads"), list):
+                    summary["versioned_match_files"] = len(result["match_reads"])
             elif result.get("output_mode") in ("files", "count") and isinstance(result.get("files"), list):
                 summary["output_mode"] = result["output_mode"]
                 summary["matched_files"] = len(result["files"])
@@ -70,6 +72,10 @@ class ToolDiagnostics:
             # Equality of bounded tool output does not imply a complete or
             # unchanged workspace. Never cache or skip the actual inspection.
             inspected = {key: value for key, value in result.items() if key != "read_id"}
+            if name in {"grep", "search"} and isinstance(inspected.get("match_reads"), list):
+                inspected["match_reads"] = [
+                    {key: value for key, value in row.items() if key != "read_id"} if isinstance(row, dict) else row
+                    for row in inspected["match_reads"]]
             digest = hashlib.sha256(json.dumps([name, arguments, inspected], sort_keys=True,
                                                ensure_ascii=True).encode()).digest()
             repeats = self._recent.pop(digest, 0)
