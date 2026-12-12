@@ -473,6 +473,32 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
         changes.append({"message": index, "tool_call_id": identity, "fields": fields,
                         "before_bytes": old_bytes, "after_bytes": new_bytes})
         return old_bytes - new_bytes
+    # A derived comparison is expendable before any original output, even
+    # when the user has disabled history compaction.
+    if size > config.max_context_bytes and config.checks:
+        fixed_calls = {}
+        for index, message in enumerate(selected):
+            if check_cancelled:
+                check_cancelled()
+            if message.get("role") == "assistant":
+                for call in message.get("tool_calls", []):
+                    if call["function"]["name"] == "run_check" or application_check(message):
+                        fixed_calls[call["id"]] = call["function"]
+            if message.get("role") != "tool" or '"failure_delta"' not in message.get("content", ""):
+                continue
+            intent = fixed_calls.get(message["tool_call_id"])
+            if not intent or _fixed_check(config, intent, message["content"]) is None:
+                continue
+            result = _result(message["content"])
+            if "failure_delta" not in result:
+                continue
+            del result["failure_delta"]
+            size -= replace_string(message, "content", json.dumps(result, **JSON_OPTIONS), index,
+                                   message["tool_call_id"], ["failure_delta"], min_savings=1)
+            if size <= config.max_context_bytes:
+                break
+        if changes:
+            size = request_size(config, selected, tools, check_cancelled=check_cancelled)
     triggered = compact and (force or before >= config.max_context_bytes * config.context_trigger_ratio)
     if triggered:
         cutoff = max(0, len(selected) - config.context_keep_recent_messages)

@@ -45,7 +45,9 @@ from .message_origin import ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
-from .check_repro import OBSERVATION_KEY, check_observation, hide_check_paths, model_check_message, retry_check
+from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
+                          model_check_message, retry_check)
+from .check_failures import failure_delta, failure_list
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -188,6 +190,7 @@ class Agent:
         self.compact_context = config.compact_context
         self.baseline_status = "not_run"
         self.edit_check_status = "not_run"
+        self._check_reports = {}
 
     def runtime_snapshot(self):
         return self.runtime_state.snapshot() if self.runtime_state else None
@@ -1248,6 +1251,21 @@ class Agent:
             self.invalidate_verification()
         return {"files": len(self.config.check_files), "state": self.verification_state}
 
+    def _check_feedback(self, command, phase, result):
+        # A rejected, partial or unrecognized result breaks the comparison chain.
+        previous = self._check_reports.pop(command, None)
+        current = failure_list(result)
+        if current is None:
+            return result
+        self._check_reports[command] = (phase, current)
+        if previous:
+            delta = failure_delta(previous[1], current)
+            if delta:
+                candidate = {**result, "failure_delta": {"compared_with": previous[0], **delta}}
+                if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) <= self.config.max_output:
+                    return candidate
+        return result
+
     def _verify(self, messages, seen_ids, *, baseline=False, after_edit=False, target=None, reproduction=None):
         """Run fixed checks with fresh approval; checkpoints never complete tasks."""
         phase = "baseline" if baseline else "edit-check" if after_edit else "acceptance"
@@ -1297,6 +1315,7 @@ class Agent:
             self.emit("[" + phase + "] " + json.dumps(command if cwd != "." else list(argv), ensure_ascii=False))
             with self._tool_activity("run", check=phase, check_index=check_index, check_total=total) as activity:
                 result = redact(self.tools.execute("run", command), self.config.secrets)
+            result = self._check_feedback((argv, cwd), phase, result)
             content = json.dumps(result, ensure_ascii=False)
             observed = {"role": "tool", "tool_call_id": call_id, "content": content}
             messages.append(observed)
@@ -1422,6 +1441,7 @@ class Agent:
             raise
         finally:
             self._context_files = []
+            self._check_reports.clear()
             self._tool_images = []
             self._prepared_reference_context = None
             self._clear_resumed_reads()
@@ -1528,6 +1548,10 @@ class Agent:
             elif reproduction is not None:
                 notice = application_message(f"The user selected a rerun of fixed check result message {reproduction}. "
                                              "This run covers only the selected command; overall acceptance remains pending.")
+                original = check_failure(messages, reproduction)
+                report = failure_list(redact(original["result"], self.config.secrets))
+                if report is not None:
+                    self._check_reports[command] = ("selected_failure", report)
             messages.append(notice)
             self._current_history = messages
             self._checkpoint(messages)
@@ -1748,9 +1772,13 @@ class Agent:
                             and result.get("approved") is True and "error" not in result
                             and not any(result.get(flag) for flag in ("outcome", "skipped", "cancelled", "interrupted"))):
                         edited = True
-                    content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
+                    visible = redact(result, self.config.secrets)
                     if name == "run_check" and type(result.get("check")) is int and 1 <= result["check"] <= len(self.config.checks):
-                        content = hide_check_paths(content, self.config.checks[result["check"] - 1])
+                        check = self.config.fixed_checks()[result["check"] - 1]
+                        visible = self._check_feedback(check, "run_check", visible)
+                        content = hide_check_paths(json.dumps(visible, ensure_ascii=False), check[0])
+                    else:
+                        content = json.dumps(visible, ensure_ascii=False)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
                     self._checkpoint(messages)
                     outcome = tool_outcome(result)
@@ -1772,7 +1800,7 @@ class Agent:
                     elif name in {"file_action", "patch_files"}:
                         self.emit(content)
                     elif name in {"run", "run_check"}:
-                        self.emit(json.dumps({key: value for key, value in result.items() if key != "output"}, ensure_ascii=False)
+                        self.emit(json.dumps({key: value for key, value in visible.items() if key != "output"}, ensure_ascii=False)
                                   if result.get("streamed") else content)
                     if patch_guidance and self._steer(messages, calls[index + 1:], tasks=patch_guidance):
                         batch_steered = True

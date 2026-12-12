@@ -11,6 +11,7 @@ import sys
 import time
 
 from .config import redact, terminal_text
+from .check_failures import failure_delta, failure_list
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 
 
@@ -285,6 +286,11 @@ def card(config, messages, position):
               "tracked_files_changed_during_source": _file_changes(config, original.get("before"), original.get("after")),
               "tracked_files_changed_during_latest": _file_changes(config, recent.get("before"), recent.get("after"))}
     budget = min(config.max_output, 16384)
+    if latest:
+        delta = failure_delta(failure_list(redact(source["result"], config.secrets)),
+                              failure_list(redact(latest["result"], config.secrets)))
+        if delta and encoded_size({**result, "failure_delta": delta}) <= budget:
+            result["failure_delta"] = delta
     for label, row in (("source", source), ("latest_same_check", latest)):
         if row is None:
             continue
@@ -335,6 +341,10 @@ def markdown(report):
             lines += ["", _code_block(row["output_excerpt"])]
         if row.get("excerpt_truncated"):
             lines.append("Output excerpt is incomplete.")
+    if "failure_delta" in report:
+        lines += ["", "## Reported test failures", "",
+                  "Compared with the original failure. Missing IDs alone do not prove that tests passed.",
+                  "", _code_block(json.dumps(report["failure_delta"], ensure_ascii=False), "json")]
     lines += ["", "## Tracked file contents", ""]
     for title, field in (("During original check", "tracked_files_changed_during_source"),
                          ("Between checks", "tracked_files_changed_between_runs"),
