@@ -1,5 +1,7 @@
 # 固定 Click 仓库任务
 
+2026 年 12 月 12 日，Sprig `c01532c` 配合 USTC `deepseek-flash-2` 在 16 次模型请求内完成任务。最终及独立后置验收均为 642/642，零跳过，公开异常契约通过。同一版本的三组 8 轮对照均停在原始基线。[模型、客户端和轮次对照](live-evaluation-click-controls-20261212.md)
+
 此入口让 Sprig 和 mini-SWE-agent 2.4.6 从同一 Click 源码快照、任务文字和外部验收开始，各自保留正常行动循环。任务来自 [Click #3107](https://github.com/pallets/click/issues/3107)，行为与验收参考 [#3228](https://github.com/pallets/click/pull/3228)：增加拼错子命令的建议，统一命令和选项错误格式，并导出独立的 `NoSuchCommand` 异常。它为实际模型对照提供入口，当前校准和脚本回复测试都不是模型成绩。
 
 2026 年 11 月 21 日在原生 Windows 完成两次同起点的模型尝试，分别记录请求超时和预算耗尽，以及实际取得的验收结果。[实测记录](live-evaluation-click-pair-20261121.md)
@@ -10,7 +12,7 @@
 
 同日用 `c989f1c` 复测，独立验收为 638/642。两次都在第 7 轮才开始修改，第 8 轮遇到导入错误。随后 `2f670ea` 的一次运行用完 8 轮仍未提出修改，保留基线成绩 635/642。[修改时机与剩余失败](live-evaluation-click-source-20261212.md)
 
-加入普通检索的版本标识后，模型在第 6 轮提议三文件补丁。首个文件因补丁格式问题未通过预检，独立验收仍为 635/642。[检索与预检复测](live-evaluation-click-matches-20261212.md)
+加入普通检索的版本标识后，模型在第 6 轮提议三文件补丁。首个文件因补丁格式问题未通过预检。接下来的两次复测分别出现 4 次和 0 次检索参数错误，三次独立验收均为 635/642。[检索与预检复测](live-evaluation-click-matches-20261212.md)
 
 另有独立的 [Requests 异常序列化任务](requests-task-benchmark.md)，使用同一项目中的完整 Sprig / mini 环境检查 pickle 与真正进程池行为。2026-10-26 两套验收改为让内层 worker 继承外层已批准命令的进程组 / Job，补验取消与超时后的普通子孙进程收尾；Click 的任务、642 项检查及已知失败集合保持。更新后的本地校准范围见[本批记录](benchmarks/requests-task-20261026.json)，没有新的真实模型成绩。
 

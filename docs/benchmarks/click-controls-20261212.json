@@ -1,0 +1,248 @@
+{
+  "sprig_commit": "c01532ca3121b002b7bdecb5de2e2928021a32f4",
+  "sprig_tree": "238550da847a0055143d68db706715610595704a",
+  "common": {
+    "case": "click-command-suggestions",
+    "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "verifier_sha256": "d2b0a37e86f2eef5b849685553be28b8daadbc50e12e35653c87714adf410218",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "repository_task": {
+      "protocol": 1,
+      "repository": "pallets/click",
+      "snapshot_files": 52,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "expected_upstream_checks": 642,
+      "public_exception_contract": true,
+      "acceptance_python": "3.12",
+      "acceptance_pytest": "8.4.2",
+      "entry_sha256": "705611bbcece32a4a053fc5a995d690892f59845ab770b052cb998744f10e3e4",
+      "adapter_sha256": "2b2d0a7f8edb1f91628dd5bf082781a191390591b695ab7e9095e07d6a140080",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+    },
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "base_url": "https://api.llm.ustc.edu.cn/v1",
+    "stream": false,
+    "python": "3.12.12",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "command_timeout_seconds": 60.0,
+    "request_timeout_seconds": 120.0,
+    "check_before_task": true,
+    "max_context_bytes": 131072
+  },
+  "runs": [
+    {
+      "model": "deepseek-flash-2",
+      "max_steps": 8,
+      "outcome": "not_completed",
+      "recorded_at_utc": "2026-12-12T15:18:03.844092+00:00",
+      "approvals": {
+        "requests": 2,
+        "accepted": 2,
+        "rejected": 0,
+        "wait_ms": 44101.861
+      },
+      "baseline_status": "failed",
+      "acceptance_passed": false,
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "driver_sha256": "52795699d2d1b475d292c631336274ff409f1485d3eb412ab771373efd994b44",
+      "client": "sprig",
+      "client_version": "c01532ca3121b002b7bdecb5de2e2928021a32f4",
+      "report_sha256": "f2534040b287ebcf6e0720af62b8ccde51ff83171fddba3562fae8df5eb2e17c",
+      "attempts": 8,
+      "http_200": 8,
+      "usage": {
+        "prompt_tokens": 93960,
+        "completion_tokens": 4222,
+        "total_tokens": 98182
+      },
+      "tools_after_baseline": {
+        "list_files": 1,
+        "grep": 8,
+        "read_file": 3,
+        "run": 1
+      },
+      "limited_outputs": 0,
+      "candidate_snapshot": {
+        "base_files": 52,
+        "retained_base_paths": 52,
+        "changed_base_paths": [],
+        "candidate_base_path_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+        "oracle_entry_sha256": "9b3ad426ac7cbc57096c844cb72c55c4818c16ea6adfb02dd5000633a8d30082"
+      },
+      "preserve_reasoning": true,
+      "recover_output_limit": true,
+      "check_after_edit": true,
+      "compact_context": true,
+      "request_deadline_seconds": 180.0
+    },
+    {
+      "model": "deepseek-flash",
+      "max_steps": 8,
+      "outcome": "not_completed",
+      "recorded_at_utc": "2026-12-12T15:31:44.181164+00:00",
+      "approvals": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0,
+        "wait_ms": 12180.617
+      },
+      "baseline_status": "failed",
+      "acceptance_passed": false,
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "driver_sha256": "52795699d2d1b475d292c631336274ff409f1485d3eb412ab771373efd994b44",
+      "client": "sprig",
+      "client_version": "c01532ca3121b002b7bdecb5de2e2928021a32f4",
+      "report_sha256": "7854ebba2127d856e94ef0c234ccf645c20d22e5ad3cbe3a28e8149e2ed081e5",
+      "attempts": 8,
+      "http_200": 8,
+      "usage": {
+        "prompt_tokens": 70680,
+        "completion_tokens": 5179,
+        "total_tokens": 75859
+      },
+      "tools_after_baseline": {
+        "list_files": 1,
+        "glob": 1,
+        "grep": 7,
+        "read_file": 5
+      },
+      "limited_outputs": 0,
+      "candidate_snapshot": {
+        "base_files": 52,
+        "retained_base_paths": 52,
+        "changed_base_paths": [],
+        "candidate_base_path_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+        "oracle_entry_sha256": "9b3ad426ac7cbc57096c844cb72c55c4818c16ea6adfb02dd5000633a8d30082"
+      },
+      "preserve_reasoning": true,
+      "recover_output_limit": true,
+      "check_after_edit": true,
+      "compact_context": true,
+      "request_deadline_seconds": 180.0
+    },
+    {
+      "model": "deepseek-flash-2",
+      "max_steps": 8,
+      "outcome": "limits_exceeded",
+      "recorded_at_utc": "2026-12-12T15:36:26.363680+00:00",
+      "approvals": {
+        "requests": 9,
+        "accepted": 9,
+        "rejected": 0,
+        "wait_ms": 172896.533
+      },
+      "baseline_status": "failed",
+      "acceptance_passed": false,
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "driver_sha256": "1b2a31e5cba57047986b800fb8ac8b5149676eef9fab62f3046c0888e57c2186",
+      "client": "mini",
+      "client_version": "2.4.6",
+      "report_sha256": "3ad9e965cd6e0f41a5b792a2b236a998d3b0aa26f3adb267008a6d820d3a2252",
+      "attempts": 8,
+      "http_200": 8,
+      "usage": {
+        "prompt_tokens": 68313,
+        "completion_tokens": 2947,
+        "total_tokens": 71260
+      },
+      "tools_after_baseline": {
+        "bash": 8
+      },
+      "limited_outputs": 2,
+      "candidate_snapshot": {
+        "base_files": 52,
+        "retained_base_paths": 52,
+        "changed_base_paths": [],
+        "candidate_base_path_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+        "oracle_entry_sha256": "9b3ad426ac7cbc57096c844cb72c55c4818c16ea6adfb02dd5000633a8d30082"
+      },
+      "sdk_sources_sha256": "0e69b25a0d648c733fbeea0084a442721d010e1457dd378d9acce66044cf16f6",
+      "client_lock_sha256": "e2955e64b92770d329b59d7e18120fff8b0ade634f1ce21fc20ed23972d0c67f",
+      "model_task_sha256": "7369f428189f52e5feaa5f270ebbd93e17a0ecfe36314d17d38c25fc731328b2",
+      "config_sha256": "b539a8965f5bf41dd0f32daafa5d2db22581923d13812fa378fd09569b9d6b0c"
+    },
+    {
+      "model": "deepseek-flash-2",
+      "max_steps": 16,
+      "outcome": "acceptance_passed",
+      "recorded_at_utc": "2026-12-12T15:46:43.402528+00:00",
+      "approvals": {
+        "requests": 11,
+        "accepted": 11,
+        "rejected": 0,
+        "wait_ms": 114023.946
+      },
+      "baseline_status": "failed",
+      "acceptance_passed": true,
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "driver_sha256": "52795699d2d1b475d292c631336274ff409f1485d3eb412ab771373efd994b44",
+      "client": "sprig",
+      "client_version": "c01532ca3121b002b7bdecb5de2e2928021a32f4",
+      "report_sha256": "3012acf116c9c49dceb3c91dc0467725f26695a7e2178866052f3d79eae97778",
+      "attempts": 16,
+      "http_200": 16,
+      "usage": {
+        "prompt_tokens": 307338,
+        "completion_tokens": 25764,
+        "total_tokens": 333102
+      },
+      "tools_after_baseline": {
+        "run": 6,
+        "grep": 6,
+        "list_files": 1,
+        "read_file": 6,
+        "patch_files": 1,
+        "glob": 2,
+        "edit_lines": 2,
+        "edit_file": 1
+      },
+      "limited_outputs": 0,
+      "candidate_snapshot": {
+        "base_files": 52,
+        "retained_base_paths": 52,
+        "changed_base_paths": [
+          "src/click/__init__.py",
+          "src/click/core.py",
+          "src/click/exceptions.py"
+        ],
+        "candidate_base_path_sha256": "55a6e4138f14f9f778bbc0793522d71bb16a1f97e4a7ac5db76cad53dd157748",
+        "oracle_entry_sha256": "9b3ad426ac7cbc57096c844cb72c55c4818c16ea6adfb02dd5000633a8d30082"
+      },
+      "preserve_reasoning": true,
+      "recover_output_limit": true,
+      "check_after_edit": true,
+      "compact_context": true,
+      "request_deadline_seconds": 180.0
+    }
+  ]
+}
