@@ -19,9 +19,22 @@ from sprig_agent.session import SessionStore, validate_history
 from sprig_agent.tools import Tools
 from tests import test_tui as ui
 from tests.test_mcp_stdio import rows, running
-from tests.test_worktrees import init_repo
+from tests.test_worktrees import git, init_repo
 
 FIXTURE = Path(__file__).parent / "fixtures/mcp_stdio_server.py"
+
+
+def unmerged_file(root):
+    base = init_repo(root)
+    target = root / "base.txt"
+    trees = []
+    for content in (b"incoming\n", b"local\n"):
+        target.write_bytes(content)
+        git(root, "add", "--", "base.txt")
+        trees.append(git(root, "write-tree"))
+    incoming, local = trees
+    git(root, "read-tree", "-i", "-m", base, local, incoming)
+    target.write_bytes(b"combined\n")
 
 
 class LocalActionTests(unittest.TestCase):
@@ -94,6 +107,16 @@ class LocalActionTests(unittest.TestCase):
         self.assertEqual(len(rows(self.state)), before)
         self.assertEqual(len(self.notices(agent.provider.calls[-1])), 1)
         validate_history(history)
+
+    def test_chat_conflict_review_does_not_send_patch_to_model(self):
+        unmerged_file(self.root)
+        agent, history, _ = self.agent(self.tools())
+        self.assertEqual(self.terminal(agent, history, ["/diff --theirs base.txt", "/exit"]), 2)
+        self.assertEqual(len(self.notices(history)), 1)
+        self.assertIn("-incoming", "".join(self.output))
+        self.assertIn("--theirs", self.prompts[-1])
+        self.assertNotIn("-incoming", json.dumps(history))
+        self.assertEqual(len(agent.provider.calls), 1)
 
     def test_git_cancel_before_approval_does_not_invent_effects(self):
         init_repo(self.root)
@@ -178,6 +201,23 @@ class LocalActionTuiTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = ui.TuiTests.asyncSetUp
     until = ui.TuiTests.until
     click = ui.TuiTests.click
+
+    async def test_conflict_side_requires_approval_and_stays_local(self):
+        unmerged_file(self.config.workdir)
+        provider = ui.ScriptedProvider([])
+        app = ui.TuiTests.app(self, provider)
+        with patch.object(app, "emit", wraps=app.emit) as emitted:
+            async with app.run_test(size=(100, 32)) as pilot:
+                app.slash_command("/diff --ours base.txt")
+                await self.until(pilot, lambda: isinstance(app.screen, ui.ApprovalScreen))
+                self.assertIn("--ours", app.screen.description)
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: not app.busy)
+        content = "\n".join(call.args[0] for call in emitted.call_args_list if call.args)
+        self.assertIn("-local", content)
+        self.assertIn("+combined", content)
+        self.assertNotIn("-incoming", content)
+        self.assertEqual(provider.calls, [])
 
     async def test_git_status_scopes_files_and_stays_local_after_approval(self):
         init_repo(self.config.workdir)

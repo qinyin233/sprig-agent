@@ -2126,7 +2126,7 @@ class SprigApp(App[int]):
                         "/repro [偏移] 看失败消息号；show、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
                         "/requirements show 名称、evidence 名称、set 名称 正文、clear 名称\n"
-                        "/map [名称或路径查询] /git [路径] /diff [--staged] 路径 /compact\n"
+                        "/map [名称或路径查询] /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact\n"
                         "/summary（本地预览） /summary create [END]（逐次确认额外请求） /summary clear\n"
                         "/logs（当前会话日志） /log ID [OFFSET]（本地回查） /logs clear（逐次确认清理）\n"
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
@@ -2519,7 +2519,7 @@ class SprigApp(App[int]):
                 self.choose_revision()
             elif identity in {"diff", "git"}:
                 if identity == "diff" and self.config.command_sandbox == "bubblewrap":
-                    self.append("\n命令隔离下请用 /diff 文件路径 或 /diff --staged 文件路径。\n")
+                    self.append("\n命令隔离下请用 /diff [--staged|--base|--ours|--theirs] 文件路径。\n")
                 else:
                     self.start(local=("run", {"argv": ["git", "diff", "--", "."]}) if identity == "diff" else ("git_status", {}))
             elif identity == "map":

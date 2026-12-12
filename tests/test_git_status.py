@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from sprig_agent.config import Config
+from sprig_agent.git_status import _empty_side_state, _side_patch, diff_arguments
 from sprig_agent.tools import Tools
 
 
@@ -44,6 +46,186 @@ class GitStatusTests(unittest.TestCase):
     def tools(self, root=None, **changes):
         return Tools(Config(root or self.repo, "fixture", **changes),
                      lambda text: self.approvals.append(text) or True)
+
+    def conflict(self, incoming=b"theirs\n"):
+        self.git("checkout", "-qb", "incoming")
+        for path in ("src/example.txt", "src/new [测试].txt", "other.txt"):
+            (self.repo / path).write_bytes(incoming)
+        self.git("add", ".")
+        self.git("commit", "-qm", "incoming")
+        self.git("checkout", "-qb", "local", "HEAD~1")
+        for path in ("src/example.txt", "src/new [测试].txt"):
+            (self.repo / path).write_bytes(b"ours\n")
+        self.git("rm", "-q", "other.txt")
+        self.git("add", ".")
+        self.git("commit", "-qm", "local")
+        with self.assertRaises(subprocess.CalledProcessError) as conflict:
+            self.git("merge", "--no-edit", "incoming")
+        self.assertEqual(conflict.exception.returncode, 1)
+
+    def test_conflict_sides_are_literal_scoped_and_leave_real_merge_intact(self):
+        self.conflict()
+        before = {name: (self.repo / name).read_bytes()
+                  for name in (".git/index", ".git/HEAD", ".git/MERGE_HEAD", "src/example.txt")}
+        with closing(self.tools(self.repo / "src", command_sandbox="bubblewrap")) as tools:
+            entries = tools.execute("git_status", {})["entries"]
+            self.assertEqual([(row["path"], row["conflict_sides"]) for row in entries], [
+                ("example.txt", ["base", "ours", "theirs"]), ("new [测试].txt", ["ours", "theirs"])])
+            for side in ("base", "ours", "theirs"):
+                result = tools.execute("git_diff", diff_arguments(f"--{side} example.txt"))
+                self.assertEqual(result.get("side_state"), "different", result)
+                self.assertEqual(result["side"], side)
+                self.assertIn("+<<<<<<< HEAD", result["text"])
+                self.assertIn(("-" if side == "base" else " ") + side, result["text"])
+                self.assertNotIn("other.txt", result["text"])
+                self.assertIn("--" + side, self.approvals[-1])
+            self.assertEqual(len(self.approvals), 4)
+            result = tools.execute("git_diff", diff_arguments("--ours new [测试].txt"))
+            self.assertIn("+theirs", result.get("text", ""), result)
+            self.assertIn("side=", tools.execute("git_diff", {"path": "example.txt"})["error"])
+        self.assertEqual({name: (self.repo / name).read_bytes() for name in before}, before)
+
+    def test_empty_side_requires_separate_approval_and_distinguishes_absence(self):
+        self.conflict()
+        with closing(self.tools()) as tools:
+            for path, side, expected in (("other.txt", "ours", "absent"), ("other.txt", "theirs", "identical"),
+                                         ("src/new [测试].txt", "base", "absent")):
+                self.approvals.clear()
+                result = tools.execute("git_diff", {"path": path, "side": side})
+                self.assertEqual(result.get("side_state"), expected, result)
+                self.assertEqual(result["text"], "")
+                self.assertEqual(len(self.approvals), 2)
+                self.assertIn("ls-files", self.approvals[1])
+            tools.approve = lambda proposal: "ls-files" not in proposal
+            args = {"path": "other.txt", "side": "ours"}
+            self.assertEqual(tools.execute("git_diff", args), {"approved": False})
+
+            def change_index(proposal):
+                if "ls-files" in proposal:
+                    self.git("add", "other.txt")
+                return True
+
+            tools.approve = change_index
+            self.assertIn("error", tools.execute("git_diff", args))
+
+    def test_conflict_argument_and_privacy_guards(self):
+        args = {"path": "src/example.txt", "side": "theirs"}
+        for flags in ("--base", "--ours --theirs x", "--staged --base x"):
+            with self.assertRaises(ValueError):
+                diff_arguments(flags)
+        with closing(self.tools(read_only=True)) as tools:
+            self.assertFalse(tools.execute("git_diff", args)["approved"])
+        with closing(self.tools()) as tools:
+            for options in ({"staged": True}, {"side": "--cached"}, {"side": []}, {"path": ".env"}):
+                self.assertIn("error", tools.execute("git_diff", {**args, **options}))
+            self.assertEqual(self.approvals, [])
+            self.put("src/example.txt", "ordinary edit\n")
+            self.assertIn("unmerged", tools.execute("git_diff", args)["error"])
+            self.git("restore", "src/example.txt")
+            private = "sk-" + "z" * 30
+            self.conflict((private + "\n").encode())
+            self.put("src/example.txt", "resolved\n")
+            result = tools.execute("git_diff", args)
+            self.assertIn("protected", result["error"])
+            self.assertNotIn(private, json.dumps(result))
+            self.put(".sprigignore", "src/\n")
+            self.assertIn("excluded", tools.execute("git_diff", args)["error"])
+
+    def test_conflict_side_rejects_replaced_index_during_first_approval(self):
+        self.conflict()
+        with closing(self.tools()) as tools:
+            def update_index(_):
+                self.git("add", "other.txt")
+                return True
+
+            tools.approve = update_index
+            result = tools.execute("git_diff", {"path": "src/example.txt", "side": "base"})
+            self.assertIn("error", result)
+            self.assertNotIn("text", result)
+
+    def test_empty_patch_needs_matching_blob_and_unambiguous_stage_metadata(self):
+        listing = f"100644 {'a' * 40} 2\tfile\0"
+        for output in (listing, listing[:-1], listing * 2, listing.replace("file", "other"),
+                       listing.replace("100644", "120000")):
+            with self.assertRaises(ValueError):
+                _empty_side_state(output, "file", "ours", b"unverified\n")
+
+    def test_conflict_page_is_bound_to_side_and_current_working_copy(self):
+        self.conflict()
+        args = {"path": "src/example.txt", "side": "ours"}
+        self.put(args["path"], "merged\n" * 100)
+        with closing(self.tools(max_output=512, command_output_limit=8192)) as tools:
+            first = tools.execute("git_diff", args)
+            self.assertIsNotNone(first.get("next_offset"), first)
+            self.assertLessEqual(len(json.dumps(first).encode()), 512)
+            page = dict(args, offset=first["next_offset"], snapshot=first["snapshot"])
+            self.assertIn("text", tools.execute("git_diff", diff_arguments(json.dumps(page))))
+            self.assertIn("reopen", tools.execute("git_diff", dict(page, side="theirs"))["error"])
+            self.put(args["path"], "changed\n")
+            self.assertIn("reopen", tools.execute("git_diff", page)["error"])
+            (self.repo / args["path"]).unlink()
+            self.assertIn("-ours", tools.execute("git_diff", args)["text"])
+
+    def test_conflict_record_never_accepts_another_path_or_diagnostics(self):
+        prefix = ":000000 100644 0000000 0000000 U\0file\0"
+        change = ":100644 100644 1234567 0000000 M\0file\0"
+        patch_text = "\0* Unmerged path file\ndiff --git a/file b/file\n@@ -1 +1 @@\n-a\n+b\n"
+        for output in (prefix + change.replace("file", "other") + patch_text,
+                       prefix.replace("file", "other") + change + patch_text,
+                       prefix + change + change + patch_text, prefix + change + patch_text + "warning: private\n",
+                       prefix + patch_text, prefix + change.replace("100644", "120000") + patch_text):
+            with self.assertRaises(ValueError):
+                _side_patch(output, "file")
+
+    def test_streaming_agent_reviews_sides_edits_and_checks_without_staging(self):
+        from sprig_agent.agent import Agent
+        from sprig_agent.provider import Provider
+        from tests.test_glob_protocols import answer, values
+        from tests.test_native_protocols import backend
+
+        self.conflict()
+        path = "src/example.txt"
+        original = (self.repo / path).read_bytes()
+        before = (self.repo / ".git/index").read_bytes()
+        check = (sys.executable, "-I", "-c",
+                 "from pathlib import Path; assert Path('src/example.txt').read_text() == 'ours\\ntheirs\\n'")
+        for protocol in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=protocol):
+                (self.repo / path).write_bytes(original)
+                captured = []
+                self.approvals.clear()
+
+                def compare(body):
+                    sides = next(row["conflict_sides"] for row in values(body) if row.get("path") == path
+                                 and "conflict_sides" in row)
+                    return answer(protocol, True, calls=[
+                        (side, "git_diff", {"path": path, "side": side}) for side in sides])
+
+                def edit(body):
+                    rows = list(values(body))
+                    diffs = {row["side"]: row["text"] for row in rows if row.get("side_state") == "different"}
+                    self.assertEqual(set(diffs), {"base", "ours", "theirs"})
+                    self.assertIn("-base", diffs["base"])
+                    self.assertIn("+theirs", diffs["ours"])
+                    self.assertIn("+ours", diffs["theirs"])
+                    read_id = next(row["read_id"] for row in rows if row.get("path") == path and "read_id" in row)
+                    return answer(protocol, True, calls=[("resolve", "edit_lines", {
+                        "path": path, "read_id": read_id, "edits": [{
+                            "start_line": 1, "end_line": len(original.splitlines()), "new": "ours\ntheirs\n"}]})])
+
+                replies = [answer(protocol, True, calls=[("status", "git_status", {"path": path})]), compare,
+                           answer(protocol, True, calls=[("read", "read_file", {"path": path})]), edit,
+                           answer(protocol, True, text="Working file edited. Index still unmerged.")]
+                with backend(protocol, replies, captured, stream=True) as url:
+                    with closing(self.tools(base_url=url, wire_api=protocol, stream=True, proxy="direct",
+                                            max_steps=5, checks=(check,))) as tools:
+                        agent = Agent(tools.config, Provider(tools.config), tools, lambda _: None)
+                        _, complete = agent.run("Keep both changes in src/example.txt")
+                self.assertTrue(complete)
+                self.assertEqual(agent.runtime_state.outcome, "passed")
+                self.assertEqual(len(self.approvals), 6)
+                self.assertEqual(len(captured), 5)
+                self.assertEqual((self.repo / ".git/index").read_bytes(), before)
 
     def test_shadow_index_status_does_not_load_original_config_or_modify_metadata(self):
         self.put(".gitattributes", "*.txt filter=external\n")

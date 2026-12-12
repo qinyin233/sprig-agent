@@ -128,8 +128,9 @@ TOOL_SCHEMAS = [
 ]
 GIT_STATUS_SCHEMA = schema("git_status", "Approved Git status by literal path. Index/worktree codes; ?? untracked. No authorship inference.",
                            {"path": STRING, "limit": {"type": "integer", "minimum": 1, "maximum": 512}})
-GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file Git patch. staged=true compares HEAD to index. Continue with snapshot and next_offset.",
-                         {"path": STRING, "staged": {"type": "boolean"}, "offset": {"type": "integer", "minimum": 0},
+GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: HEAD to index. For conflicts use side instead: index stage to working file. Continue with same options, snapshot and next_offset.",
+                         {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
+                          "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
 PATCH_FILES_SCHEMA = schema("patch_files", "Preflight independent existing files, then approve each diff. Each patch uses exact @@ hunks and its own read_id.",
                             {"files": {"type": "array", "minItems": 2, "maxItems": MAX_BATCH_FILES, "items": {
@@ -562,10 +563,10 @@ class Tools:
         from .git_status import git_status
         return git_status(self, path, limit)
 
-    def git_diff(self, path, staged=False, offset=0, snapshot=None):
+    def git_diff(self, path, staged=False, offset=0, snapshot=None, side=None):
         self._require_tool("git_diff")
         from .git_status import git_diff
-        return git_diff(self, path, staged, offset, snapshot)
+        return git_diff(self, path, staged, offset, snapshot, side)
 
     def git_observation_available(self):
         if self.config.read_only or not self.config.tool_enabled("run"):

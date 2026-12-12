@@ -22,6 +22,10 @@ MAX_PACKED_REFS = 4 * 1024 * 1024
 STATUS = re.compile(r"(?:[ MADTUC]{2}|\?\?)\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 PATCH_RECORD = re.compile(r":(000000|100644|100755) (000000|100644|100755) [0-9a-f]+ [0-9a-f]+ [ADM]\Z")
+UNMERGED = re.compile(r":000000 (?:000000|100644|100755) 0+ 0+ U\Z")
+SIDES = ("base", "ours", "theirs")
+DIFF_FLAGS = ("--staged", "--base", "--ours", "--theirs")
+CONFLICT_STAGES = {"DD": "1", "AU": "2", "UD": "12", "UA": "3", "DU": "13", "AA": "23", "UU": "123"}
 
 
 def diff_arguments(argument):
@@ -30,8 +34,12 @@ def diff_arguments(argument):
         if not isinstance(parsed, dict) or "path" not in parsed:
             raise ValueError("Git diff page arguments require a path")
         return parsed
-    staged = argument.startswith("--staged ")
-    return {"path": argument.removeprefix("--staged ") if staged else argument, "staged": staged}
+    flag, _, path = argument.partition(" ")
+    if flag in DIFF_FLAGS:
+        if not path.strip() or path.lstrip().partition(" ")[0] in DIFF_FLAGS:
+            raise ValueError("Use /diff [--staged|--base|--ours|--theirs] PATH")
+        return {"path": path, "staged": True} if flag == "--staged" else {"path": path, "side": flag[2:]}
+    return {"path": argument, "staged": False}
 
 
 def checkout_available(workspace):
@@ -203,7 +211,10 @@ def _rows(output, prefix, policy, secrets):
         if (policy.excluded(visible, ignore_case=True) or KEY_PATTERN.search(name)
                 or "[REDACTED]" in name or "\ufffd" in name or redact(name, secrets) != name):
             continue
-        rows.append({"path": name, "index": xy[0], "worktree": xy[1]})
+        row = {"path": name, "index": xy[0], "worktree": xy[1]}
+        if xy in CONFLICT_STAGES:
+            row["conflict_sides"] = [SIDES[int(stage) - 1] for stage in CONFLICT_STAGES[xy]]
+        rows.append(row)
     return sorted(rows, key=lambda row: row["path"])
 
 
@@ -239,7 +250,48 @@ def _working_file(tools, path, *, content=False):
         return None, None
 
 
-def _observe(tools, scope, *, staged=None):
+def _side_patch(output, expected):
+    # Git emits a U record even when the requested stage is absent or identical.
+    parts = output.split("\0", 6)
+    if not UNMERGED.fullmatch(parts[0]):
+        raise ValueError("Git conflict comparison requires an unmerged file; check git_status")
+    notice, newline, body = parts[-1].partition("\n")
+    if (len(parts) not in (4, 6) or parts[1] != expected or parts[-2] or not newline
+            or not notice.startswith("* Unmerged path ")):
+        raise ValueError("Git conflict output did not describe the requested file")
+    if len(parts) == 4 and not body:
+        return None
+    return _patch("\0".join([*parts[2:-1], body]), expected)
+
+
+def _empty_side_state(output, expected, side, raw):
+    stages = {}
+    for entry in output.removesuffix("\0").split("\0"):
+        header, _, name = entry.partition("\t")
+        fields = header.split(" ")
+        if (not output.endswith("\0") or name != expected or len(fields) != 3
+                or not COMMIT.fullmatch(fields[1]) or fields[2] not in ("1", "2", "3")
+                or fields[2] in stages):
+            raise ValueError("Git could not confirm the unmerged index stages")
+        stages[fields[2]] = fields[:2]
+    selected = stages.get(str(SIDES.index(side) + 1))
+    if selected is None:
+        return "absent"
+    mode, oid = selected
+    if mode not in ("100644", "100755"):
+        raise ValueError("Git conflict comparison requires an ordinary file")
+    # Do not call a filtered or otherwise suppressed change byte-identical.
+    digest = hashlib.new("sha1" if len(oid) == 40 else "sha256", usedforsecurity=False)
+    if raw is None:
+        raise ValueError("Git could not verify the missing working file against this stage")
+    digest.update(f"blob {len(raw)}\0".encode("ascii"))
+    digest.update(raw)
+    if digest.hexdigest() != oid:
+        raise ValueError("Git returned no patch but the conflict stage differs from the working bytes")
+    return "identical"
+
+
+def _observe(tools, scope, *, staged=None, side=None):
     from .tools import Tools
 
     config = tools.config
@@ -268,7 +320,7 @@ def _observe(tools, scope, *, staged=None):
         worktree = private / "tree" if diff else root
         prefix = tuple(config.workdir.relative_to(root).parts)
         requested = "/".join((*prefix, scope)) if diff else scope
-        state = None
+        state = raw = None
 
         def snapshot():
             try:
@@ -281,14 +333,23 @@ def _observe(tools, scope, *, staged=None):
             return _read_ref(common, _read(index.directory, "HEAD", MAX_REF)), stamp
 
         def confirm(description):
-            nonlocal state
-            proposal = ("GIT " + operation.upper() + " · fixed read-only host command with a temporary Git index\n"
+            nonlocal state, raw
+            before = (state or snapshot()) if side else None
+            label = "DIFF · verify empty conflict comparison" if state is not None else operation.upper()
+            proposal = ("GIT " + label + " · fixed read-only host command with a temporary Git index\n"
                         + "Repository: " + json.dumps(str(root)) + "\n" + description)
             if not tools.request_approval(redact(proposal, config.secrets)):
                 return False
             working.check()
             check()
-            state = snapshot()
+            current = snapshot()
+            if tools.config is not config or (side and current != before):
+                raise ValueError("Git policy, HEAD or index changed during approval")
+            if state is not None:
+                if tools._revision(_working_file(tools, scope)[0]) != original:
+                    raise ValueError("Git conflict changed during approval; request a fresh diff")
+                return True
+            state = current
             _prepare_shadow(shadow, common, index, state[0], tools._check_cancelled)
             if diff:
                 info, raw = _working_file(tools, scope, content=not staged)
@@ -304,7 +365,7 @@ def _observe(tools, scope, *, staged=None):
             return True
 
         cap = min(1_000_000, config.command_output_limit or config.max_output)
-        env = (("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", str(private / "global-config")),
+        env = (("LC_ALL", "C"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", str(private / "global-config")),
                ("GIT_ATTR_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0"),
                ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_ALLOW_PROTOCOL", ""),
                ("GIT_NO_LAZY_FETCH", "1"), ("GIT_OBJECT_DIRECTORY", str(objects)))
@@ -314,24 +375,42 @@ def _observe(tools, scope, *, staged=None):
         runner = Tools(isolated, confirm, tools.cancel_event)
         runner.instructions = tools.instructions
         stack.callback(runner.close)
-        argv = [str(executable), "--no-pager", "--literal-pathspecs", "--git-dir", str(shadow),
-                "--work-tree", str(worktree), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
-                "-c", "core.attributesFile=" + os.devnull, "-c", "core.excludesFile=" + os.devnull]
+        git = [str(executable), "--no-pager", "--literal-pathspecs", "--git-dir", str(shadow),
+               "--work-tree", str(worktree), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
+               "-c", "core.attributesFile=" + os.devnull, "-c", "core.excludesFile=" + os.devnull]
         if diff:
-            argv.extend(["-C", str(worktree), "diff", "--raw", "-z", "--patch", "--no-color", "--no-relative",
-                         "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--unified=3"])
+            argv = ["-C", str(worktree), "diff", "--raw", "-z", "--patch", "--no-color", "--no-relative",
+                    "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--unified=3"]
             if staged:
                 argv.append("--cached")
+            elif side:
+                argv.append("--" + side)
         else:
-            argv.extend(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"])
-        argv.extend(["--", requested])
-        outcome = runner.execute("run", {"argv": argv})
-        if outcome.get("approved") is False:
-            return {"approved": False}, None, prefix
-        if outcome.get("returncode") != 0 or outcome.get("timed_out") or outcome.get("output_limited") or "error" in outcome:
-            suggestion = "" if diff else ". Try a narrower path."
-            return {"approved": outcome.get("approved", False), "error": f"Git {operation} did not complete within its safety limits{suggestion}",
-                    "timed_out": bool(outcome.get("timed_out")), "output_limited": bool(outcome.get("output_limited"))}, None, prefix
+            argv = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"]
+
+        def run(args):
+            result = runner.execute("run", {"argv": [*git, *args, "--", requested]})
+            if result.get("approved") is False:
+                return {"approved": False}
+            if result.get("returncode") != 0 or result.get("timed_out") or result.get("output_limited") or "error" in result:
+                suggestion = "" if diff else ". Try a narrower path."
+                return {"approved": result.get("approved", False), "error": f"Git {operation} did not complete within its safety limits{suggestion}",
+                        "timed_out": bool(result.get("timed_out")), "output_limited": bool(result.get("output_limited"))}
+            return result
+
+        outcome = run(argv)
+        if "output" not in outcome:
+            return outcome, None, prefix
+        if side:
+            body = _side_patch(outcome["output"], requested)
+            if body is None:
+                listing = run(["-C", str(worktree), "ls-files", "--unmerged", "-z"])
+                if "output" not in listing:
+                    return listing, None, prefix
+                outcome["side_state"] = _empty_side_state(listing["output"], requested, side, raw)
+            else:
+                outcome["side_state"] = "different"
+            outcome["output"] = body or ""
         check()
         working.check()
         if state != snapshot():
@@ -372,6 +451,8 @@ def _patch(output, expected):
     if not output:
         return ""
     sections = output.split("\0", 3)
+    if UNMERGED.fullmatch(sections[0]) or sections[0].startswith("::"):
+        raise ValueError("Unmerged file: compare the working file using side=base, ours or theirs (/diff --ours PATH)")
     if len(sections) != 4 or not PATCH_RECORD.fullmatch(sections[0]) or sections[1] != expected or sections[2]:
         raise ValueError("Git diff did not describe exactly one ordinary file")
     body = sections[3]
@@ -392,7 +473,7 @@ def _patch(output, expected):
     return body
 
 
-def git_diff(tools, path, staged=False, offset=0, snapshot=None):
+def git_diff(tools, path, staged=False, offset=0, snapshot=None, side=None):
     config = tools.config
     if config.read_only or not config.tool_enabled("run"):
         return {"approved": False, "error": "Git diff requires enabled, approved command execution"}
@@ -400,18 +481,21 @@ def git_diff(tools, path, staged=False, offset=0, snapshot=None):
             or snapshot is not None and (not isinstance(snapshot, str) or not DIGEST.fullmatch(snapshot))
             or offset and snapshot is None):
         raise ValueError("Git diff continuation requires its snapshot and character offset")
+    if side is not None and (side not in SIDES or staged):
+        raise ValueError("Git diff side must be base, ours or theirs, without staged=true")
     parts = tools._parts(path)
     scope = "/".join(parts)
     if (not scope or any(ord(char) < 32 or ord(char) == 127 for char in scope)
             or tools.policy.excluded(parts, ignore_case=True) or KEY_PATTERN.search(scope)):
         raise ValueError("Git diff requires one visible workspace file")
-    outcome, head, prefix = _observe(tools, scope, staged=staged)
+    outcome, head, prefix = _observe(tools, scope, staged=staged, side=side)
     if "output" not in outcome:
         return outcome
     if tools.policy.excluded(parts, ignore_case=True):
         raise ValueError("Git diff path is now excluded")
-    body = _patch(outcome["output"], "/".join((*prefix, scope)))
-    digest = hashlib.sha256(json.dumps([head, scope, staged, body], ensure_ascii=False).encode("utf-8")).hexdigest()
+    body = outcome["output"] if side else _patch(outcome["output"], "/".join((*prefix, scope)))
+    comparison = {"side": side, "side_state": outcome["side_state"]} if side else {}
+    digest = hashlib.sha256(json.dumps([head, scope, comparison or staged, body], ensure_ascii=False).encode("utf-8")).hexdigest()
     if snapshot is not None and snapshot != digest:
         raise ValueError("Git diff changed; reopen at offset 0")
     if offset > len(body):
@@ -419,7 +503,7 @@ def git_diff(tools, path, staged=False, offset=0, snapshot=None):
 
     def page(length):
         end = offset + length
-        return {"approved": True, "path": scope, "staged": staged, "snapshot": digest, "offset": offset,
+        return {"approved": True, "path": scope, "staged": staged, **comparison, "snapshot": digest, "offset": offset,
                 "text": body[offset:end], "next_offset": end if end < len(body) else None}
 
     def size(result):

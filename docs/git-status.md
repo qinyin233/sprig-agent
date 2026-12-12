@@ -10,7 +10,32 @@
 
 未暂存比较会从安全文件句柄读取至多 512 KiB 的工作树文本，再把副本交给私有工作树中的 Git。暂存比较读取原 Git 对象和临时索引。每次只返回一个普通文本文件的完整观察中的一页。路径变化、链接、目录展开、二进制、敏感文本和超出捕获上限时拒绝返回补丁。重命名会显示为单独的新增或删除，未跟踪文件用文件工具读取。 [Git diff 格式](https://git-scm.com/docs/git-diff#_raw_output_format)
 
-有 `next_offset` 时，模型可带原 `path`、`staged`、`snapshot` 和 `offset=next_offset` 请求下一页。聊天或 TUI 可在 `/diff` 后传同样的 JSON 对象。偏移按字符计数。每页重新取得批准并检查当前补丁，内容变化时从第 0 页重新开始。
+有 `next_offset` 时，模型可带原 `path`、`staged`、`side`（如有）、`snapshot` 和 `offset=next_offset` 请求下一页。聊天或 TUI 可在 `/diff` 后传同样的 JSON 对象。偏移按字符计数。每页重新取得批准并检查当前补丁，内容或比较对象变化时从第 0 页重新开始。
+
+## 对照合并冲突
+
+如果当前工作区已经有未合并的文件，先用 `/git` 查看每个文件的 `conflict_sides`。以双方都改过的文件为例，依次查看工作文件相对三个版本的改动。
+
+```text
+/git src/example.py
+/diff --base src/example.py
+/diff --ours src/example.py
+/diff --theirs src/example.py
+```
+
+| 选项 | Git 索引阶段 | 普通合并中的比较起点 |
+| --- | --- | --- |
+| `--base` | 1 | 公共基础版本 |
+| `--ours` | 2 | 当前分支版本 |
+| `--theirs` | 3 | 被合入的版本 |
+
+补丁里的 `+` 行来自工作文件，可能包括冲突标记。变基时 `ours` 通常是正在变基到的分支，`theirs` 来自正在重放的工作。[Git diff 的阶段选项](https://git-scm.com/docs/git-diff) · [Git 对变基双方的说明](https://git-scm.com/docs/git-checkout)
+
+模型用 `git_diff(path="src/example.py", side="ours")` 请求同一比较，不能同时指定 `staged=true`。有差异时 `side_state` 是 `different`。空补丁会另请批准一次 `git ls-files --unmerged`，在同一份临时索引里区分该阶段缺失（`absent`）和工作文件内容一致（`identical`）。例如双方各自新增同名文件时，基础版本通常缺失。拒绝第二次审批或核对失败时，Sprig 不推断比较结果。
+
+本地命令的补丁不会自动发给模型。若要让模型协助处理，可输入“对比两边的改动，保留两边的校验逻辑，修改后运行测试”。模型需用 `read_file` 获取当前工作文件的 `read_id` 才能通过 `edit_lines` 提交编辑提案。编辑和命令分别审批。查看和编辑工作文件都不会自动暂存、提交或结束合并，即使测试已通过，索引仍可能显示冲突。
+
+## 观察范围
 
 Sprig 从普通仓库或注册的链接工作树读取有界的 HEAD、索引和忽略规则，把必要的索引信息放入临时私有目录。固定的宿主 Git 命令使用该目录的配置和索引，并读取原仓库对象。它不会加载原仓库的 Git 配置或继承 Git 路由、过滤器和外部 diff 设置。发现外部对象目录、无法验证的工作树注册，或观察期间 HEAD 或索引变化时，命令会拒绝返回状态。启用 bubblewrap 后，普通命令仍使用隔离，Git 状态继续走这条独立批准的入口。
 

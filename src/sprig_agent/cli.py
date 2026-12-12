@@ -497,7 +497,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                         from .git_status import diff_arguments
                         result = agent.tools.execute("git_diff", diff_arguments(task[6:]))
                     elif task == "/diff":
-                        result = ({"error": "use /diff PATH or /diff --staged PATH with command isolation"}
+                        result = ({"error": "use /diff [--staged|--base|--ours|--theirs] PATH with command isolation"}
                                   if agent.config.command_sandbox == "bubblewrap"
                                   else agent.tools.execute("run", {"argv": ["git", "diff", "--", "."]}))
                     else:

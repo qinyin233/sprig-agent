@@ -56,6 +56,8 @@ uv run --locked sprig --workdir /path/to/repo --list-worktrees
 
 在接收分支使用 `/merge-worktree PATH`，或在一次性命令中使用 `--merge-worktree PATH`。Sprig 先请你批准 `git merge-tree`，计算两个固定提交的结果。预览可写入 Git 对象。遇到冲突时报告 Git 返回的路径列表，两个分支、索引和工作文件保持原样。[Git 合并预览](https://git-scm.com/docs/git-merge-tree)
 
+仅有预览时，接收目录没有未合并的索引记录。若在独立检出目录中进行了实际合并并遇到冲突，可在那里启动 Sprig，用 [`/git` 和 `/diff --ours` 等命令](git-status.md#对照合并冲突) 对照各方版本。
+
 无冲突时，Sprig 展示待交付的树摘要和受影响路径。核对后分别批准创建双父提交和交付这个提交。创建提交需要仓库本地配置 `user.name`、`user.email`，合并使用当前分支为第一父提交。外部合并驱动和启用签名的项目交由用户在 Git 中完成。交付前拒绝时，先前已生成的提交对象会在结果中列出，接收分支留在原提交。[Git 提交对象](https://git-scm.com/docs/git-commit-tree)
 
 会话和变更备份的保存目录也不能位于其他 Git 仓库内，包括原工作区、无关检出和 bare 仓库；在创建目录前检查目标的祖先。旧保存位置如在仓库内将拒绝打开，需先明确批准迁移到仓库外。这个检查不调用 Git 或模型，也不自动迁移、删除已有对话。
