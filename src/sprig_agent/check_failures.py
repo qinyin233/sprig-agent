@@ -83,17 +83,22 @@ def _unittest(lines):
     return "unittest", failed
 
 
-def failure_list(result):
-    """Only complete, bounded reports with distinct, unmasked identifiers."""
+def complete_output(result):
+    """Bounded output from a completed, approved check."""
     code, text = result.get("returncode"), result.get("output")
-    if (result.get("approved") is not True or type(code) is not int or code not in (0, 1)
+    if (result.get("approved") is not True or type(code) is not int or not 0 <= code <= 255
             or "error" in result or not isinstance(text, str) or not 0 < len(text) <= 65536
             or any(result.get(flag, False) is not False for flag in (
                 "timed_out", "output_limited", "output_truncated", "output_context_truncated",
                 "interrupted", "skipped", "cancelled", "outcome", "context_elided"))):
         return None
-    text = text.strip()
-    if not text:
+    return text.strip() or None
+
+
+def failure_list(result):
+    """Only complete, bounded reports with distinct, unmasked identifiers."""
+    text, code = complete_output(result), result.get("returncode")
+    if not text or code not in (0, 1):
         return None
     if text.startswith("{"):
         report = _json_report(text, code)

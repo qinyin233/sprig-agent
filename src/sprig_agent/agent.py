@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 import uuid
 
 from .config import TOOL_NAMES, redact
-from .context import prepare_context, request_breakdown, request_size
+from .context import latest_failed_check, prepare_context, request_breakdown, request_size
 from .instructions import ProjectInstructions
 from .json_budget import JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
@@ -48,6 +48,7 @@ from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, rep
 from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
                           model_check_message, retry_check)
 from .check_failures import failure_delta, failure_list
+from .check_sources import locations as check_locations
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -1050,6 +1051,35 @@ class Agent:
         report["before_bytes"] += size - report["after_bytes"]
         report["after_bytes"] = size
 
+    def _show_check_locations(self, messages, report, schemas):
+        if (not self.config.checks or not isinstance(self.tools, Tools)
+                or not any(schema["function"]["name"] == "read_file" for schema in schemas)):
+            return
+        failed = latest_failed_check(self.config, messages)
+        if not failed:
+            return
+        index, command, result = failed
+        rows = check_locations(self.tools, command, result)
+        if not rows:
+            return
+        # Annotate the tool observation for this request only. Source text
+        # still requires the model to make its own normal read_file call.
+        original = messages[index]
+        for count in range(len(rows), 0, -1):
+            value = {**result, "suggested_read_file": [args for args, _ in rows[:count]],
+                     "source_scope": "Current workspace only. External tests or earlier versions may differ."}
+            content = json.dumps(value, ensure_ascii=False)
+            if len(content.encode("utf-8")) > self.config.max_output:
+                continue
+            messages[index] = {**original, "content": content}
+            size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
+            if size <= report["budget_bytes"] and (not self.compact_context or report["compaction_triggered"]
+                    or size < self.config.max_context_bytes * self.config.context_trigger_ratio):
+                report["before_bytes"] += size - report["after_bytes"]
+                report["after_bytes"] = size
+                return
+        messages[index] = original
+
     def _apply_patch_files(self, arguments):
         if not any(schema["function"]["name"] == "patch_files" for schema in self._offered_schemas):
             return {"error": "patch_files was not offered. Use separate edit_lines calls with current read_id values."}, []
@@ -1174,6 +1204,7 @@ class Agent:
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads)
         schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths)
         self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output)
+        self._show_check_locations(messages, report, schemas)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

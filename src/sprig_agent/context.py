@@ -189,6 +189,40 @@ def _fixed_check(config, function, content):
     return command
 
 
+def latest_failed_check(config, messages):
+    """Find a visible fixed check in the last application phase or model batch."""
+    results = {}
+    phase = None
+    for index in range(len(messages) - 1, max(-1, len(messages) - 65), -1):
+        message = messages[index]
+        if application_origin(message):
+            continue
+        if message["role"] == "tool":
+            results[message["tool_call_id"]] = index
+            continue
+        if message["role"] != "assistant":
+            break
+        current = application_check(message)
+        if phase and phase != current:
+            break
+        phase = current
+        for call in reversed(message.get("tool_calls", [])):
+            if not phase and call["function"]["name"] != "run_check":
+                continue
+            position = results.get(call["id"])
+            if position is None:
+                continue
+            content = messages[position]["content"]
+            command = _fixed_check(config, call["function"], content)
+            if command:
+                result = _result(content)
+                if result["returncode"] != 0:
+                    return position, command, result
+        if not phase:
+            break
+    return None
+
+
 def _edit_path(arguments, *, by_line=False):
     value = _result(arguments)
     if value is None or not isinstance(value.get("path"), str) or not value["path"]:

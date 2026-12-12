@@ -291,7 +291,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/requirements [OFFSET] lists tracked requirements. changes NAME inspects retained edits. revert NAME REVISION [ID] [--merge] proposes an inverse. work NAME TASK submits scoped work.")
                 emit("/checks [PATH] shows local project check suggestions. Choose an ID with --use-check when starting Sprig.")
                 emit("/verify or /verify NAME CHECK [CHECK ...] runs configured fixed checks with fresh approval. Use numbers in configuration order. No model request or automatic continuation.")
-                emit("/repro [OFFSET] lists fixed-check failures; show, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
+                emit("/repro [OFFSET] lists fixed-check failures. Use show, source, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
@@ -390,6 +390,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     emit(json.dumps(check_repro.catalog(agent.config, messages, request["offset"]), **JSON_OPTIONS))
                 elif request["action"] == "run":
                     verify({"reproduction": request["position"]})
+                elif request["action"] == "source":
+                    emit(check_repro.source_preview(agent.tools, messages, request["position"]))
                 elif request["action"] == "export":
                     result = check_repro.export(agent, messages, request["position"], request["path"])
                     if result.get("changed") or result.get("outcome") == "uncertain":

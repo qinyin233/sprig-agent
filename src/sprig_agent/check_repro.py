@@ -18,7 +18,7 @@ from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 OBSERVATION_KEY = "sprig_check_observation"
 CHECK_PATHS_HIDDEN = "check_paths_hidden"
 FAILURES = {"failed", "timed_out", "output_limited", "incomplete"}
-USAGE = "Use /repro [OFFSET], show MESSAGE, run MESSAGE, report MESSAGE, or export MESSAGE PATH"
+USAGE = "Use /repro [OFFSET], show MESSAGE, source MESSAGE, run MESSAGE, report MESSAGE, or export MESSAGE PATH"
 
 
 def command(argument):
@@ -29,7 +29,7 @@ def command(argument):
         return {"offset": int(parts[0])}
     if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,3}", parts[1]):
         action, position = parts[0], int(parts[1])
-        if len(parts) == 2 and action in {"show", "run", "report"}:
+        if len(parts) == 2 and action in {"show", "source", "run", "report"}:
             return {"action": action, "position": position}
         if len(parts) == 3 and action == "export" and parts[2].strip():
             return {"action": action, "position": position, "path": parts[2].strip()}
@@ -207,6 +207,12 @@ def retry_check(config, messages, position):
     return command
 
 
+def source_preview(tools, messages, position):
+    from .check_sources import display
+    row = failure(messages, position)
+    return display(tools, (tuple(row["argv"]), row["cwd"]), row["result"])
+
+
 def _summary(row, *, runtime=False):
     result = {key: row[key] for key in ("message", "phase", "outcome")}
     status = row["result"].get("returncode")
@@ -248,7 +254,7 @@ def display_catalog(page):
     if not page["failures"]:
         return "这一页没有已记录的固定检查失败。"
     labels = {"failed": "失败", "timed_out": "超时", "output_limited": "输出超限", "incomplete": "未结算"}
-    lines = ["固定检查失败 · /repro show 消息号"]
+    lines = ["固定检查失败 · /repro show 消息号 · /repro source 消息号"]
     for row in page["failures"]:
         label = labels[row["outcome"]]
         if "exit_code" in row:

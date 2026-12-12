@@ -26,7 +26,7 @@
 - [LSP 语义查询](docs/lsp.md)、[跨文件重命名](docs/lsp-rename.md)与[代码修复/重构提案](docs/lsp-code-actions.md)：明确配置本地语言服务器；查询逐次批准，选中修复后另审阅每个文件的完整差异，复用版本、批次预检和撤销；支持 CLI/TUI，恢复不启动服务器
 - 九种语言按声明名读取源码，保留真实行号与版本绑定；见[命名读取](docs/named-reads.md)
 - 同一地图按名称查询语法调用位置及所属声明；见[调用线索与边界](docs/call-sites.md)
-- 用户固定验收命令：失败反馈修复，通过后才确认验收完成
+- 用户固定验收命令支持[比较失败用例](docs/edit-checks.md#比较两次检查的失败用例)和[定位当前源码](docs/manual-verification.md#从检查失败定位当前源码)。在 chat 或 TUI 里用 `/repro` 找到消息号，再用 `/repro source 12` 本地预览。
 - `/git [路径]` 查看本地状态，`/diff [--staged] 文件路径` 查看逐文件差异。遇到合并冲突，用 `/diff --base 文件路径`、`--ours` 或 `--theirs` 对照工作文件。模型也可请求这些有界观察，每条命令需要批准。 [Git 状态、冲突与隐私边界](docs/git-status.md)
 - 可选本地会话保存与恢复
 - [请求统计保存与离线查看](docs/request-usage.md)：保存会话同时记录有界数值，恢复后区分本进程、会话与继承快照；中断请求保持未知，`--session-usage NAME` 不调用模型

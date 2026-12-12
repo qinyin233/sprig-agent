@@ -1074,6 +1074,9 @@ class SprigApp(App[int]):
                         page = check_repro.catalog(self.config, self.messages, arguments["offset"], limit=5)
                         self.emit(check_repro.display_catalog(page))
                         return 0, "固定检查复现记录已读取"
+                    elif arguments["action"] == "source":
+                        self.emit(check_repro.source_preview(self.tools, self.messages, arguments["position"]))
+                        return 0, "已预览当前工作区源码"
                     elif arguments["action"] == "export":
                         result = check_repro.export(self.agent, self.messages, arguments["position"], arguments["path"])
                         if result.get("changed") or result.get("outcome") == "uncertain":
@@ -2123,7 +2126,7 @@ class SprigApp(App[int]):
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
                         "/checks [目录] 查看项目检查建议；启动时用 --use-check ID 选择\n"
                         "/verify [需求名称 检查编号 ...] 逐次批准并运行所选固定检查\n"
-                        "/repro [偏移] 看失败消息号；show、run、report 消息号；export 消息号 路径\n"
+                        "/repro [偏移] 看失败消息号；show、source、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
                         "/requirements show 名称、evidence 名称、set 名称 正文、clear 名称\n"
                         "/map [名称或路径查询] /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact\n"
