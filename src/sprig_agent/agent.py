@@ -40,6 +40,7 @@ from .tools import (DISCOVERY_RESULT_BUDGET_ERROR, DISCOVERY_RESULT_FIELDS, FILE
                     SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools)
 from .tools import schema as tool_schema
 from .edit_batch import path_key
+from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
 from .message_origin import ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
@@ -1831,6 +1832,10 @@ class Agent:
                     self._event("tool", outcome, **activity)
                     if "error" in result:
                         self.emit(f"[tool error] {result['error']}")
+                        if name == "patch_files" and (hint := patch_format_hint(visible)):
+                            hint = redact(hint, self.config.secrets)
+                            if len(hint.encode("utf-8")) <= self.config.max_output:
+                                self.emit(hint)
                     elif result.get("approved") is False:
                         self.emit("[rejected] No action taken")
                     elif name == "update_plan":

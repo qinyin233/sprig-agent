@@ -133,7 +133,8 @@ GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: H
                          {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
                           "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
-PATCH_FILES_SCHEMA = schema("patch_files", "Preflight independent existing files, then approve each diff. Each patch uses exact @@ hunks and its own read_id.",
+PATCH_FILES_SCHEMA = schema("patch_files", "Preflight each file with its read_id and approve each diff. Each bare @@ hunk needs unique original lines "
+                            "and a change. No file headers or fences. Replacement example\n@@\n-old\n+new\nInsertion example\n@@\n existing\n+added",
                             {"files": {"type": "array", "minItems": 2, "maxItems": MAX_BATCH_FILES, "items": {
                                 "type": "object", "properties": {"path": STRING, "read_id": STRING, "patch": STRING},
                                 "required": ["path", "read_id", "patch"], "additionalProperties": False}}}, ["files"])

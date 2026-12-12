@@ -349,6 +349,16 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(row["files_read"] == 1 and not row["truncated"] for row in records))
         self.assertNotIn("private-query", json.dumps(report))
 
+    def test_patch_format_diagnostics_allow_only_known_issues(self):
+        from benchmarks.clients.tool_diagnostics import ToolDiagnostics
+        tracker = ToolDiagnostics()
+        for issue in ("empty_hunk", "missing_anchor", "missing_change", "private-body", []):
+            row = tracker.record("patch_files", {}, {"error": "private-error", "edit_failure": {
+                "reason": "patch_format", "issue": issue, "detail": "private-body"}})
+            self.assertEqual(row.get("patch_format_issue"), issue if issue in (
+                "empty_hunk", "missing_anchor", "missing_change") else None)
+            self.assertNotIn("private", json.dumps(row))
+
     def test_match_diagnostics_ignore_rotated_handles_but_notice_source_changes(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics
         tracker = ToolDiagnostics()

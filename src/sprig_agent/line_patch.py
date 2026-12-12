@@ -8,6 +8,27 @@ from .search import normalize_read_ranges
 HEADER = re.compile(r"@@ -([0-9]{1,7})(?:,([0-9]{1,7}))? \+([0-9]{1,7})(?:,([0-9]{1,7}))? @@(?: .*)?")
 NO_NEWLINE = "\\ No newline at end of file"
 
+# Public diagnostics contain only static advice and coordinates in the proposal.
+CONTEXT_ERRORS = {
+    "empty_hunk": "Empty @@ hunk requires a change. Remove the extra @@ or supply -old and +new lines.",
+    "missing_anchor": "An insertion requires unique adjacent context. Prefix the original line with one space. "
+                      "Reuse a current read_id and observed lines. For an empty file use @@ -0,0 +1 @@ and +added.",
+    "missing_change": "Context-only @@ hunk requires a +addition or -deletion. "
+                      "Remove unused context hunks or put the change inside this hunk.",
+}
+
+
+def patch_format_hint(result):
+    failure = result.get("edit_failure")
+    if not isinstance(failure, dict) or failure.get("reason") != "patch_format":
+        return
+    issue = failure.get("issue")
+    positions = (result.get("stopped_file"), failure.get("hunk"), failure.get("patch_line"))
+    if (isinstance(issue, str) and issue in CONTEXT_ERRORS
+            and all(type(n) is int and 1 <= n <= 1_000_000 for n in positions)):
+        file, hunk, line = positions
+        return f"[patch] File {file}, hunk {hunk}, patch line {line}. " + CONTEXT_ERRORS[issue]
+
 
 class PatchFailure(ValueError):
     """Bounded facts about the first rejected hunk. Never contains source text."""
@@ -93,6 +114,7 @@ def apply(text, patch, maximum, check):
     while cursor < len(lines):
         check()
         hunk = len(edits) + 1
+        header_line = cursor + 1
         marker_line = lines[cursor]
         header = HEADER.fullmatch(marker_line)
         if len(edits) == 32 or (header is None and marker_line != "@@"):
@@ -121,7 +143,11 @@ def apply(text, patch, maximum, check):
         if contextual:
             old_lines = [(body, unterminated) for kind, body, unterminated in payload if kind != "+"]
             if not old_lines or not any(kind != " " for kind, _, _ in payload):
-                raise PatchFailure("context hunk requires at least one source line and a change", hunk, "patch_format")
+                issue = "missing_anchor" if not old_lines else "missing_change"
+                if not payload:
+                    issue = "empty_hunk"
+                raise PatchFailure(CONTEXT_ERRORS[issue], hunk, "patch_format",
+                                   issue=issue, patch_line=header_line)
             start = _context_start(context_source, old_lines, check, hunk, source)
             old_count, new_count = old_size, new_size
             target = start + delta

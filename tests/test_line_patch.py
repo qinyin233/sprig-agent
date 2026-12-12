@@ -97,6 +97,19 @@ class LinePatchTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"head\nnew\nunchanged\ninserted\nlast")
         self.assertEqual(len(self.prompts), 1)
 
+    def test_context_hunk_format_identifies_the_proposal_line_without_echoing_payload(self):
+        original = self.path.read_bytes()
+        for payload, issue in (("+private_addition\n", "missing_anchor"),
+                               (" private_original\n", "missing_change"), ("", "empty_hunk")):
+            with self.subTest(issue=issue):
+                result = self.change("@@\r\n-one\r\n+first\r\n@@\r\n" + payload)
+                self.assertEqual(result["edit_failure"], {"reason": "patch_format", "hunk": 2, "source": "read_id",
+                                                         "patch_line": 4, "issue": issue})
+                self.assertNotIn("private_", json.dumps(result))
+                self.assertIn("requires", result["error"])
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse(self.prompts)
+
     def test_context_hunks_refuse_ambiguous_missing_unanchored_or_overlapping_matches(self):
         original = b"same\nsame\nsame\n  exact\nlast\n"
         self.path.write_bytes(original)

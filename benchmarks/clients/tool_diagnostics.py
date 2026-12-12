@@ -58,6 +58,10 @@ class ToolDiagnostics:
                 summary["edit_failure_reason"] = failure["reason"]
             if isinstance(failure.get("source"), str) and failure["source"] in {"sha256", "read_id"}:
                 summary["revision_source"] = failure["source"]
+            if summary.get("edit_failure_reason") == "patch_format":
+                issue = failure.get("issue")
+                if isinstance(issue, str) and issue in {"empty_hunk", "missing_anchor", "missing_change"}:
+                    summary["patch_format_issue"] = issue
         if name == "list_files" and isinstance(result.get("entries"), list):
             summary["listed_entries"] = len(result["entries"])
         if name == "project_map" and isinstance(result.get("files"), list):

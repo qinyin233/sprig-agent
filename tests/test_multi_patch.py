@@ -223,6 +223,45 @@ class MultiPatchTests(unittest.TestCase):
                     prepare(self.root)
                     self.run_protocol(protocol, stream)
 
+    def test_repair_unanchored_patch_with_the_same_grep_versions_without_extra_reads(self):
+        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                 "assert Path('dispatch.py').read_bytes() == b'COMMAND = \"old\"\\r\\nadded = 1\\r\\n'")
+        for protocol in ("chat_completions", "messages", "responses"):
+            prepare(self.root)
+            before = self.source()
+            captured, approvals, proposed, emitted = [], [], [], []
+
+            def propose(payload):
+                schema = next(row.get("function", row) for row in payload["tools"]
+                              if row.get("function", row).get("name") == "patch_files")
+                self.assertIn("@@\n existing\n+added", schema["description"])
+                result = next(row for row in values(payload) if "match_reads" in row)
+                proposed.extend(manifest({row["path"]: row["read_id"] for row in result["match_reads"]}))
+                proposed[1]["patch"] = "@@\n+added = 1\n"
+                return answer(protocol, True, calls=[("bad", "patch_files", {"files": proposed})])
+
+            def repair(payload):
+                blocked = next(row for row in values(payload) if row.get("stopped_file") == 2)
+                self.assertEqual(blocked["edit_failure"]["issue"], "missing_anchor")
+                self.assertEqual(blocked["edit_failure"]["patch_line"], 1)
+                self.assertIn("one space", blocked["detail"])
+                self.assertEqual(self.source(), before)
+                self.assertFalse(approvals)
+                self.assertTrue(any("[patch] File 2, hunk 1, patch line 1." in line for line in emitted))
+                proposed[1]["patch"] = '@@\n COMMAND = "old"\n+added = 1\n'
+                return answer(protocol, True, calls=[("correct", "patch_files", {"files": proposed})])
+
+            replies = [answer(protocol, True, calls=[("find", "grep", {"pattern": "old"})]), propose, repair]
+            with self.subTest(protocol=protocol), backend(protocol, replies, captured, stream=True) as url:
+                config = replace(self.config, wire_api=protocol, stream=True, base_url=url, proxy="direct",
+                                 max_steps=3, max_context_bytes=16384, checks=(check,))
+                with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                    history, done = Agent(config, Provider(config), tools, emitted.append).run("Update the three files")
+                self.assertTrue(done)
+                self.assertEqual(len(captured), 3)
+                self.assertEqual(len(approvals), 4)
+                self.assertEqual(tool_result(history, "correct")["changed_files"], 3)
+
     def test_one_default_grep_supports_a_final_three_file_patch_and_separate_check(self):
         check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
                  "assert all('new' in Path(p).read_text() for p in ('registry.py','dispatch.py','exports.py'))")
