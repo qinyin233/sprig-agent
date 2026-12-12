@@ -27,7 +27,7 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
                       summary_fields, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_SCHEMA, available as exploration_available, explore
-from .work_progress import WorkProgress
+from .work_progress import WorkProgress, request_guidance
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
 from .questions import QUESTION_SCHEMA
 from .skills import SKILL_SCHEMA
@@ -911,17 +911,15 @@ class Agent:
         messages[0]["content"] += (
             f"\nCurrent run: model request {step} of {self.config.max_steps}; "
             f"{self.config.max_steps - step} further model requests remain. "
-            "Use focused searches and ranged reads; avoid repeating unchanged inspections. "
-            "For implementation tasks, move from sufficient evidence to the smallest correct change "
-            "and leave time to verify it. For reviews or read-only tasks, finish findings when evidence permits. "
+            f"{request_guidance(self.config, step)}"
             "Budget pressure never authorizes writes or commands, overrides rejection, or justifies guessing. "
             "If unfinished, state what remains; do not claim completion without evidence.")
         if self.config.max_tokens is not None:
             messages[0]["content"] += (
                 f"\nPer-response output-token limit: {self.config.max_tokens}. "
                 "Keep proposals small enough to finish. Prefer edit_lines with read_id when old text is large; "
-                "read the relevant complete lines first. Split independent changes across responses rather than "
-                "repeating entire old/new files. An incomplete response never executes tool calls.")
+                "read the relevant complete lines first. Avoid repeating entire files. Split large changes "
+                "only if turns remain. An incomplete response never executes tool calls.")
         fresh_references = reference_context is None
         fit_references = self.config.reference_budget_fallback and bool(self.references.files)
         if fresh_references:
@@ -1029,20 +1027,34 @@ class Agent:
                 seen.add(key)
                 yield {"path": source, "read_id": identity}
 
-    def _show_edit_reads(self, messages, report, schemas, *, recovering_output=False):
-        if ((not recovering_output and self.work_progress.inspection_rounds < 3)
-                or not isinstance(self.tools, Tools) or self.config.read_only
-                or not any(schema["function"]["name"] == "edit_lines" for schema in schemas)):
+    def _show_edit_reads(self, messages, report, schemas, *, recovering_output=False, step=None):
+        if not isinstance(self.tools, Tools) or self.config.read_only:
             return
-        rows = list(islice((row for row in self._visible_edit_reads(messages) if len(row["path"].encode("utf-8")) <= 256), 3))
+        names = {schema["function"]["name"] for schema in schemas}
+        closing = bool(self.config.checks and step and 0 <= self.config.max_steps - step <= 1)
+        show_ids = "edit_lines" in names and (closing or recovering_output or self.work_progress.inspection_rounds >= 3)
+        show_python = {"run", "read_file"} <= names
+        if not (show_ids or show_python):
+            return
+        visible = self._visible_edit_reads(messages, include_edit_results=closing)
+        rows = list(islice((row for row in visible if len(row["path"].encode("utf-8")) <= 256), 3))
         if not rows:
             return
+        if show_ids:
+            self._append_advice(messages, report, schemas,
+                "\nSource already visible in this request (path and read_id data): "
+                + json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+                + ". Reuse current IDs only for requested edits supported by observed lines. "
+                  "Reread unseen lines or changed files. Edits still require version checks and approval.")
+        if show_python and any(row["path"].startswith("src/") and row["path"].endswith(".py") for row in rows):
+            self._append_advice(messages, report, schemas,
+                "\nPython files observed under src/. If probing local code from the workspace root with python -c, "
+                "use import sys; sys.path.insert(0, 'src') before local imports and verify module.__file__. "
+                "For pytest rooted here consider -o pythonpath=src. Commands require approval.")
+
+    def _append_advice(self, messages, report, schemas, advice):
         original = messages[0]
-        messages[0] = {**original, "content": original["content"] + (
-            "\nSource already visible in this request (path and read_id data): "
-            + json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-            + ". For an implementation task, reuse these read IDs for edits supported by the observed lines. "
-              "Reread unseen lines or changed files. Edits still require version checks and approval.")}
+        messages[0] = {**original, "content": original["content"] + advice}
         size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
         if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
                 and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
@@ -1203,7 +1215,7 @@ class Agent:
                                     "Use /context to inspect the current request.", code="request_budget")
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads)
         schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths)
-        self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output)
+        self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step)
         self._show_check_locations(messages, report, schemas)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:

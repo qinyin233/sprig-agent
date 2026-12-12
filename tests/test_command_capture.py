@@ -140,6 +140,50 @@ class CommandCaptureTests(unittest.TestCase):
         self.assertNotIn("diagnostic", tools.execute("run", args))
         self.assertEqual(len(self.prompts), 3)
 
+    def test_python_probe_import_hint_never_rewrites_or_retries_the_command(self):
+        source = self.root / "service" / "src"
+        source.mkdir(parents=True)
+        (source / "sprig_local_example.py").write_text("value = 71\n", encoding="utf-8")
+        probe = "import sprig_local_example as local; print(local.value)"
+        config = replace(self.config, max_output=1024)
+        result = self.run_command(probe, config, cwd="service")
+        self.assertEqual(result["returncode"], 1)
+        self.assertIn("ModuleNotFoundError", result["output"])
+        self.assertEqual(result["diagnostic"]["kind"], "python_source_import")
+        self.assertEqual(result["diagnostic"]["module"], "sprig_local_example")
+        self.assertIn("sys.path.insert(0, 'src')", result["diagnostic"]["hint"])
+        self.assertEqual(len(self.prompts), 1)
+        self.assertNotIn("sys.path", self.prompts[0])
+        retry = self.run_command("import sys; sys.path.insert(0, 'src'); " + probe, config, cwd="service")
+        self.assertEqual(retry["returncode"], 0)
+        self.assertEqual(retry["output"].strip(), "71")
+        self.assertNotIn("diagnostic", retry)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertNotIn("diagnostic", self.run_command(probe, config))
+        disabled = replace(config, disabled_tools=("read_file",))
+        self.assertNotIn("diagnostic", self.run_command(probe, disabled, cwd="service"))
+        (self.root / ".sprigignore").write_text("service/src/\n", encoding="utf-8")
+        self.assertNotIn("diagnostic", self.run_command(probe, config, cwd="service"))
+
+    def test_python_import_hint_requires_matching_command_complete_output_and_space(self):
+        source = self.root / "src"
+        source.mkdir()
+        (source / "local.py").write_text("", encoding="utf-8")
+        tools = self.tools()
+        argv = ["python", "-c", "import local"]
+        failure = dict(approved=True, returncode=1, output="ModuleNotFoundError: No module named 'local'")
+        for command, extra in [
+            (["other", *argv[1:]], {}), (["python", "other.py", *argv[1:]], {}),
+            (["python", "-c", "import sys; sys.path.insert(0, 'src'); import local"], {}),
+            (argv, {"output_truncated": True}), (argv, {"approved": False}),
+            (argv, {"returncode": 0}), (argv, {"output": "x" * 300 + "\n" + failure["output"]}),
+        ]:
+            result = {**failure, **extra}
+            tools._python_import_hint(command, (), result)
+            self.assertNotIn("diagnostic", result)
+        tools._python_import_hint(argv, (), failure)
+        self.assertEqual(failure["diagnostic"]["kind"], "python_source_import")
+
     def test_verbose_failed_and_successful_commands_finish_and_keep_final_diagnostic(self):
         for exit_code in (0, 1):
             self.output.clear()

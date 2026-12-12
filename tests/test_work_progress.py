@@ -173,6 +173,73 @@ class WorkProgressTests(unittest.TestCase):
                 self.assertNotIn(MARKER, json.dumps(history))
                 self.assertNotIn(READ_HINT, json.dumps(history))
 
+    def test_last_turn_can_repair_an_edit_using_its_revalidated_id_on_all_protocols(self):
+        package = self.root / "src" / "example.py"
+        package.parent.mkdir()
+        path = "src/example.py"
+        for protocol in ("chat_completions", "messages", "responses"):
+            package.write_text("before\n", encoding="utf-8")
+            captured, approvals, ids = [], [], []
+
+            def propose(payload):
+                prompt = (payload["system"][0]["text"] if protocol == "messages" else
+                          payload["input" if protocol == "responses" else "messages"][0]["content"])
+                self.assertIn("sys.path.insert(0, 'src')", prompt)
+                self.assertIn("Last response." if ids else "One follow-up remains.", prompt)
+                row, = json.JSONDecoder().raw_decode(prompt.split(READ_HINT, 1)[1])[0]
+                self.assertEqual(row["path"], path)
+                self.assertNotIn(row["read_id"], ids)
+                ids.append(row["read_id"])
+                new = "almost\n" if len(ids) == 1 else "after\n"
+                return wire(protocol, call(f"edit{len(ids)}", "edit_lines", {**row,
+                    "edits": [{"start_line": 1, "end_line": 1, "new": new}]}))
+
+            replies = [wire(protocol, call("read", "read_file", {"path": path})), propose, propose]
+            with self.subTest(protocol=protocol), backend(protocol, replies, captured, stream=protocol != "chat_completions") as url:
+                check = (sys.executable, "-I", "-B", "-c",
+                         "from pathlib import Path;assert Path('src/example.py').read_text()=='after\\n'")
+                config = replace(self.config, wire_api=protocol, base_url=url, stream=True,
+                                 max_steps=3, checks=(check,), check_after_edit=True)
+                tools = self.tools(config, lambda text: approvals.append(text) or True)
+                agent = Agent(config, Provider(config), tools, lambda _: None)
+                history, complete = agent.run("Make the file pass the fixed check")
+                self.assertTrue(complete)
+                self.assertIn("two requests left", json.dumps(captured[0]))
+                self.assertNotIn("sys.path.insert", json.dumps(captured[0]))
+                self.assertEqual(len(ids), 2)
+                self.assertEqual(len(approvals), 4)
+                self.assertEqual(len(captured), 3)
+                self.assertEqual(package.read_text(encoding="utf-8"), "after\n")
+                self.assertNotIn("sys.path.insert", json.dumps(history))
+                self.assertNotIn(READ_HINT, json.dumps(history))
+
+    def test_python_advice_requires_visible_source_run_and_room(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "example.py").write_text("pass\n", encoding="utf-8")
+        args = {"path": "src/example.py"}
+        tools = self.tools()
+        agent = Agent(self.config, ScriptedProvider([]), tools, lambda _: None)
+        source = tools.execute("read_file", args)
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "Inspect"},
+                   call("read", "read_file", args), {"role": "tool", "tool_call_id": "read", "content": json.dumps(source)}]
+
+        def projection(rows, disabled="", tight=False):
+            schemas = [schema for schema in agent.schemas if schema["function"]["name"] != disabled]
+            messages, report = prepare_context(agent.config, rows, schemas)
+            if tight:
+                report["budget_bytes"] = report["after_bytes"]
+            agent._show_edit_reads(messages, report, schemas, step=2)
+            self.assertEqual(report["after_bytes"], request_size(agent.config, messages, schemas))
+            return messages[0]["content"]
+
+        self.assertIn("sys.path.insert", projection(history))
+        self.assertEqual(projection(history, tight=True), "system")
+        for name in ("run", "read_file"):
+            self.assertEqual(projection(history, disabled=name), "system")
+        self.assertEqual(projection([*history, {"role": "user", "content": "New task"}]), "system")
+        tools.read_versions.clear()
+        self.assertEqual(projection(history), "system")
+
     def test_read_hint_respects_projection_version_and_request_budget(self):
         tools = self.tools()
         agent = Agent(self.config, ScriptedProvider([]), tools, lambda _: None)

@@ -7,6 +7,26 @@ APPROVAL_ACTIONS = FILE_CHANGES | {"run", "run_check", "mcp", "web_fetch", "job"
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
 
 
+def request_guidance(config, step):
+    remaining = config.max_steps - step
+    if config.checks and not config.read_only:
+        if remaining == 0:
+            return ("Last response. You cannot review new tool results this run. For requested implementation, "
+                    "propose only evidence-backed repairs now. A successful edit batch can go to separate "
+                    "approval for final checks. For reviews, report findings. ")
+        if config.check_after_edit:
+            if remaining == 1:
+                return ("One follow-up remains. For requested implementation, propose supported edits together now "
+                        "so you can use the last response to repair failures from approved checks. "
+                        "For reviews, report supported findings. ")
+            return ("Batch independent searches and ranged reads. For requested implementation, aim to edit "
+                    "with two requests left to review approved check results and repair failures. "
+                    "For reviews, report findings when supported. ")
+    return ("Use focused searches and ranged reads; avoid repeating unchanged inspections. "
+            "For implementation tasks, move from sufficient evidence to the smallest correct change "
+            "and leave time to verify it. For reviews or read-only tasks, finish findings when evidence permits. ")
+
+
 class WorkProgress:
     def __init__(self):
         self.inspection_calls = 0

@@ -64,3 +64,5 @@ uv 工作区成员可以使用根目录的 `uv.lock`。建议通过根清单的 
 ## pytest 导入诊断
 
 `python -m pytest` 在收集时报告缺少模块，且 Sprig 能确认该模块位于命令目录的可见 `src/` 下时，运行结果会附上 `pytest_source_import` 诊断。如果 pytest 的 `rootdir` 就是命令目录，可在下一次提议里加入 `-o pythonpath=src`。原始退出码和错误输出会保留，复跑仍需新批准。 [真实任务复现](live-evaluation-click-20261212.md)
+
+对从项目根目录执行的 `python -c` 本地探测，可在导入项目包前写入 `import sys; sys.path.insert(0, 'src')`，再查看模块的 `__file__` 确认加载位置。若内联命令因缺少可见的本地模块退出，Sprig 会在输出空间允许时提供 `python_source_import` 提示。诊断遵守文件读取权限和忽略规则，不改写命令或自动重试。[最后一轮导入失败的实测](live-evaluation-click-source-20261212.md)
