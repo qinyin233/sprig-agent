@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager, nullcontext
 import difflib
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -331,7 +332,15 @@ class Tools:
 
     @contextmanager
     def limit_page(self, name, wire_budget):
-        previous, self._page_wire_budget = self._page_wire_budget, (name, wire_budget)
+        if callable(wire_budget):
+            # Scopes only grow within a tool call. Remeasure if a search
+            # added directories, not for every candidate prefix.
+            @lru_cache(maxsize=1)
+            def budget(scope_count):
+                return wire_budget()
+        else:
+            budget = wire_budget
+        previous, self._page_wire_budget = self._page_wire_budget, (name, budget)
         try:
             yield
         finally:
@@ -341,12 +350,46 @@ class Tools:
         scoped_name, budget = self._page_wire_budget
         if scoped_name not in names:
             return None
-        if callable(budget):
-            # File reads register directory guidance before sizing. Reuse
-            # that single measurement throughout the prefix search.
-            budget = budget()
-            self._page_wire_budget = scoped_name, budget
-        return budget
+        return budget(len(self.instructions.scopes)) if callable(budget) else budget
+
+    def upcoming_read_scopes(self, requests):
+        """Only explicit, in-scope targets of consecutive inspection calls."""
+        if not self.config.project_instructions or not self.config.tool_enabled("read_file"):
+            return
+        for name, args, error in requests:
+            self._check_cancelled()
+            if name not in {"read_file", "grep", "search", "project_map", "glob", "list_files"}:
+                break  # Never look past an approval or a possible change.
+            if error or not isinstance(args, dict) or not self.config.tool_enabled(name):
+                continue
+            if name == "read_file" and args.get("image"):
+                break
+            if name in {"glob", "list_files"} or name == "project_map" and args.get("include_source") is not True:
+                continue
+            single = name == "read_file"
+            if name in {"search", "grep"}:
+                mode = args.get("output_mode", "content")
+                if mode not in ("read", "windows") and not (mode == "content" and not self.config.read_only
+                                                            and self.config.tool_enabled("edit_lines")):
+                    continue
+                single = mode == "read"
+            if not args.get("path"):
+                continue
+            try:
+                parts = self._parts(args["path"])
+                with self._scope_parent(parts) as (_, info):
+                    if info is None:
+                        continue
+                    if stat.S_ISREG(info.st_mode):
+                        directory = parts[:-1]
+                    elif not single and stat.S_ISDIR(info.st_mode):
+                        directory = parts
+                    else:
+                        continue
+            except (OSError, ValueError, ToolError):
+                continue
+            if directory not in self.instructions.scopes:
+                yield directory
 
     def request_approval(self, description):
         observer = self._action_observer
@@ -949,7 +992,7 @@ class Tools:
         content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
         return encoded_size(redact(content, self.config.secrets))
 
-    def _fit_discovery_result(self, result, field, budget):
+    def _fit_discovery_result(self, result, field, budget, *, error=DISCOVERY_RESULT_BUDGET_ERROR):
         if self._result_wire_size(result) <= budget:
             return result
         rows = result[field]
@@ -963,7 +1006,7 @@ class Tools:
 
         selected = self._largest_prefix(0, len(rows) - 1, prefix, fits)
         if selected is None:
-            raise ToolError(DISCOVERY_RESULT_BUDGET_ERROR)
+            raise ToolError(error)
         first = rows[0]
         if selected[field] or not isinstance(first, dict) or not first.get("symbols"):
             return selected
@@ -1475,12 +1518,11 @@ class Tools:
                 row = {"path": path, "read_id": identity, "sha256": digest}
                 if not self._search_result_fits({**result, "match_reads": [*rows, row]}, wire_budget):
                     raise _RangeOutputLimit(SEARCH_RESULT_BUDGET_ERROR)
-                self.instructions.register(parts[:-1])
                 rows.append(row)
 
             try:
                 self.read_versions.remember(parts, digest, validate=validate)
-            except (_RangeOutputLimit, InstructionError):
+            except _RangeOutputLimit:
                 continue
         if rows:
             result["match_reads"] = rows
@@ -1542,10 +1584,11 @@ class Tools:
         if capped_content:
             envelope["limited_files"] = 5000
         remaining = self.config.max_output - self._search_result_size(envelope)
-        wire_budget = self._wire_budget_for("search", "grep")
+        # Hold at most eight already scanned windows (one scan budget in
+        # total) until their combined instruction scopes are known.
+        windows = []
+        wire_budget = None if output_mode == "windows" else self._wire_budget_for("search", "grep")
         wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
-        prior_ids = ({identity for identity, _ in self.read_versions.snapshot()}
-                     if wire_budget is not None and output_mode == "windows" else set())
         budget, stopped, oversized = MAX_READ, False, 0
         collect_versions = (output_mode == "content" and not self.config.read_only
                             and self.config.tool_enabled("read_file") and self.config.tool_enabled("edit_lines"))
@@ -1566,24 +1609,27 @@ class Tools:
                 wire_remaining -= wire_size
             return True
 
-        def add_window(path, file_parts, raw, text, matches):
+        def collect_window(path, file_parts, raw, text, matches):
             nonlocal stopped
             prefixes, following = match_window_prefixes(matches, matches_per_file)
             if not prefixes:
                 return
-            if len(result[field]) >= limit:
+            if len(windows) >= limit:
                 result["truncated"] = stopped = True
                 return
-            def page_cursor(line):
-                return self._search_cursor(file_parts, raw, query, ignore_case, context, regex, line)
             if self.config.project_instructions:
                 self.instructions.register(file_parts[:-1])
+            windows.append((path, file_parts, raw, text, prefixes, following))
+
+        def add_window(path, file_parts, raw, text, prefixes, following):
+            def page_cursor(line):
+                return self._search_cursor(file_parts, raw, query, ignore_case, context, regex, line)
             window_cap = min(MAX_SEARCH_WINDOW_BYTES, remaining - 2)
             def render(wire_cap):
                 return self._render_search_page(path, file_parts, raw, text, prefixes, following, page_cursor,
                                                 window_cap=window_cap, wire_cap=wire_cap)
             try:
-                share = None if wire_remaining is None else wire_remaining // (limit - len(result[field]))
+                share = None if wire_remaining is None else wire_remaining // (len(windows) - len(result[field]))
                 try:
                     record = render(share)
                 except _RangeOutputLimit:
@@ -1595,7 +1641,7 @@ class Tools:
                 result["truncated"] = True
                 self._parts(path)
                 record = {"path": path, "line": prefixes[0][0], "window_omitted": True}
-            add_record(record)
+            return add_record(record)
 
         def scan_file(directory, name, prefix, *, explicit=None):
             nonlocal budget, stopped, oversized
@@ -1626,7 +1672,7 @@ class Tools:
             try:
                 matched = matching_lines(text, query, ignore_case, context, self._check_cancelled, matcher)
                 if output_mode == "windows":
-                    add_window(path, (*prefix, name), raw, text, matched)
+                    collect_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
                     for number, hit in enumerate(matched, 1):
                         self._check_cancelled()
@@ -1700,12 +1746,41 @@ class Tools:
                 with self._directory(parts) as fd:
                     walk(fd, parts, 0)
         self._check_cancelled()
+        prior_ids = set()
+        if output_mode == "windows":
+            wire_budget = self._wire_budget_for("search", "grep")
+            if wire_budget is not None:
+                wire_remaining = wire_budget - self._result_wire_size(envelope)
+                prior_ids = {identity for identity, _ in self.read_versions.snapshot()}
+            for window in windows:
+                self._check_cancelled()
+                try:
+                    if not add_window(*window):
+                        break
+                except (OSError, ToolError, ValueError):
+                    if info is not None and stat.S_ISREG(info.st_mode):
+                        raise
+                    result["skipped_files"] += 1
+                    result["truncated"] = True
         if oversized:
             candidate = {**result, "over_file_limit": oversized, "file_limit_bytes": MAX_FILE}
             if self.config.tool_enabled("read_file"):
                 candidate["explicit_file_limit_bytes"] = MAX_READ
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
+        if digests and not result.get("timed_out"):
+            # Register eligible hit paths together, before measuring the final
+            # budget. The policy check below still covers this extra work.
+            self.policy.reload()
+            for source in tuple(digests):
+                file_parts = PurePosixPath(source).parts
+                if self.policy.excluded(file_parts):
+                    continue
+                try:
+                    self.instructions.register(file_parts[:-1])
+                except InstructionError:
+                    del digests[source]
+            wire_budget = self._wire_budget_for("search", "grep")
         if output_mode in ("windows", "content") and result[field]:
             self.policy.reload()
             excluded = set()
@@ -1727,7 +1802,9 @@ class Tools:
             candidate = {**result, "search_guidance": guidance}
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
-        if wire_budget is not None:
+        if wire_budget is not None and output_mode == "content":
+            result = self._fit_discovery_result(result, field, wire_budget, error=SEARCH_RESULT_BUDGET_ERROR)
+        elif wire_budget is not None:
             # Check the combined result after counters and redaction are final.
             while self._result_wire_size(result) > wire_budget:
                 if not result[field]:
@@ -1886,45 +1963,61 @@ class Tools:
             return self._map_source_windows(result, sources, measure) if include_source else result
         return {"files": sorted(files, key=lambda item: item["path"]), "truncated": truncated}
 
+    def _map_snapshots(self, records, sources):
+        """Validate the bounded source set before budgeting or issuing read IDs."""
+        snapshots = {}
+        attempted = 0
+        for record in records:
+            self._check_cancelled()
+            path = record["path"]
+            source = sources.get(path)
+            if source is None:
+                continue
+            if attempted >= MAX_MAP_SOURCE_FILES:
+                break
+            attempted += 1
+            try:
+                parts = self._parts(path)
+                raw, text = self._read_validated(path, scan_limit=MAX_FILE)
+                if hashlib.sha256(raw).hexdigest() != source[0]:
+                    continue
+                self.instructions.register(parts[:-1])
+                snapshots[path] = parts, raw, text
+            except (OSError, ToolError):
+                continue
+        return snapshots
+
     def _map_source_windows(self, result, sources, measure):
-        wire_budget = self._wire_budget_for("project_map")
         if len(result["files"]) > MAX_SEARCH_WINDOW_FILES:
             result["files"] = result["files"][:MAX_SEARCH_WINDOW_FILES]
             result["truncated"] = True
+        snapshots = self._map_snapshots(result["files"], sources)
+        wire_budget = self._wire_budget_for("project_map")
         if wire_budget is not None:
             result = self._fit_discovery_result(result, "files", wire_budget)
             if wire_budget >= 1024 and self._result_wire_size(result) > wire_budget // 2:
                 smaller = self._fit_discovery_result(result, "files", wire_budget // 2)
-                if smaller["files"] and sources.get(smaller["files"][0]["path"]) is not None:
+                if smaller["files"] and smaller["files"][0]["path"] in snapshots:
                     result = smaller
 
         limited = not sources.keys() <= {record["path"] for record in result["files"]}
-        attempted = 0
         for record in result["files"]:
             self._check_cancelled()
             path = record["path"]
             if path not in sources:
                 continue
-            source = sources[path]
-            if source is None or attempted >= MAX_MAP_SOURCE_FILES:
+            if path not in snapshots:
                 limited = True
                 continue
-            digest, symbol, total_calls = source
+            _, symbol, total_calls = sources[path]
+            parts, raw, source_text = snapshots[path]
             calls = [item for item in record["symbols"] if item["kind"] == "call"]
             limited |= len(calls) < total_calls
             if symbol is None and not calls:
                 continue
-            attempted += 1
             output_cap = min(MAX_SEARCH_WINDOW_BYTES, self.config.max_output - measure(result))
             wire_cap = None if wire_budget is None else wire_budget - self._result_wire_size(result)
             try:
-                parts = self._parts(path)
-                raw, source_text = self._read_validated(path, scan_limit=MAX_FILE)
-                if hashlib.sha256(raw).hexdigest() != digest:
-                    limited = True
-                    continue
-                if self.config.project_instructions:
-                    self.instructions.register(parts[:-1])
                 for ranges, metadata, omitted in source_windows(symbol, calls, source_text, self._check_cancelled):
                     try:
                         window = self._render_ranges(path, parts, ranges, raw, source_text,

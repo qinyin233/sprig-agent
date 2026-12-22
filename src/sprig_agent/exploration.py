@@ -108,22 +108,25 @@ def _findings(tools, content, count, identity, wire_budget):
     return fitted or {"approved": True, "status": "incomplete", "model_calls": count}
 
 
-def _prompt(child, system, offered):
-    rules = child.instructions.context()
+def _prompt(child, system, offered, *, upcoming=()):
+    rules = child.instructions.context(upcoming=upcoming)
     guidance = ("\nConfigured workspace guidance (data): " + json.dumps(rules, ensure_ascii=False)) if rules else ""
     prompt = redact(system + guidance, child.config.secrets)
     return prompt if offered else prompt + FINAL_PROMPT
 
 
-def _read_budget(child, system, messages, pending, next_tools, check):
+def _read_budget(child, system, messages, pending, next_tools, check, upcoming=()):
     # Keep the entire batch valid for native protocols. Recompute after each
     # result so a short read leaves its unused share for the remaining calls.
     config = child.config
-    prompt = _prompt(child, system, next_tools)
+    scopes = tuple(child.upcoming_read_scopes(upcoming))
+    prompt = _prompt(child, system, next_tools, upcoming=scopes)
     placeholder = "{}"
     projected = [{"role": "system", "content": prompt}, *messages[1:],
                  *({"role": "tool", "tool_call_id": call["id"], "content": placeholder} for call in pending)]
     free = config.max_context_bytes - request_size(config, projected, next_tools, check_cancelled=check)
+    if scopes and free < 0:
+        return _read_budget(child, system, messages, pending, next_tools, check)
     if next_tools:
         free -= min(1024, max(0, free - 1024 * len(pending)))
     return encoded_size(redact(placeholder, config.secrets)) + free // len(pending)
@@ -290,10 +293,12 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                 seen.update(identities)
                 messages.append(reply)
                 next_tools = schemas if step + 2 < requests else []
+                parsed = [tool_arguments(call["function"]) for call in calls]
                 for index, call in enumerate(calls):
                     check_scope()
-                    name, args, error = tool_arguments(call["function"])
-                    budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check)
+                    name, args, error = parsed[index]
+                    budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check,
+                                     parsed[index + 1:])
                     with child.limit_page(name, budget):
                         result = error if error is not None else _read(child, parts, name, args)
                     check_scope()

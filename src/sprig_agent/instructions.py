@@ -49,7 +49,24 @@ class ProjectInstructions:
         self.check_cancelled()
         return records
 
-    def context(self):
+    def context(self, *, upcoming=()):
+        # Budget-only lookahead. Do not register or mark any future scopes
+        # served. The later tool can fail, be cancelled or find no source.
+        if self.discover and upcoming:
+            scopes = self.scopes.copy()
+            for directory in upcoming:
+                if len(directory) >= MAX_RULE_SCOPES:
+                    continue
+                scopes.update(directory[:end] for end in range(1, len(directory) + 1))
+                if len(scopes) > MAX_RULE_SCOPES:
+                    break
+            if len(self.scopes) < len(scopes) <= MAX_RULE_SCOPES:
+                try:
+                    return self._load(scopes)
+                except InstructionError:
+                    # An unvisited directory must not block the current read.
+                    # Still enforce every actual scope through the normal load.
+                    pass
         return self._load(self.scopes) if self.enabled else []
 
     @staticmethod

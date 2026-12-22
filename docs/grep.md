@@ -40,6 +40,8 @@
 
 `windows` 默认从每个命中文件返回首个匹配及其上下文。`matches_per_file` 可设为 1 至 8，在同一次检索中查看一个文件里的多个定义或调用点。相邻及重叠的源码窗口会合并。`path` 和 `glob` 可缩小范围，`limit` 控制文件数量，最多八个。
 
+检索不同目录时，Sprig 先确认命中文件适用的 [AGENTS.md 规则](project-instructions.md#同时读取多个目录)，再按实际命中的文件数分配剩余请求空间。命中窗口使用同一次扫描得到的源码，预算不足时优先减少每个文件返回的匹配数。用该文件的 `next_cursor` 可以切换到单文件 `read` 模式继续。
+
 ```json
 {"pattern":"^class NoSuchOption\\(|^\\s+def resolve_command\\(","path":"src/click","glob":"*.py","output_mode":"windows","context":3,"matches_per_file":3}
 ```
