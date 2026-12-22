@@ -333,7 +333,9 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 代码地图采用相同遍历与读取预算。Python 使用 AST，其他支持的语言使用本地 Tree-sitter 语法包，提取类、函数、方法和类型等声明；Go 方法带接收者名称，Rust 方法带 `impl` 类型名称。`.h` 按 C++ 语法处理，`.C` 表示 C++，`.c` 表示 C；JavaScript 支持 `.js/.mjs/.cjs/.jsx`，TypeScript 支持 `.ts/.mts/.cts/.tsx`。行号从 1 开始，与按行读取的 CR/LF 行号一致。
 
-`path` 可以指向具体文件，例如 `project_map(path="src/service.py", query="Service.get")`，只读取并映射这个文件，不扫描相邻文件；省略 `path` 时仍映射工作区。文件模式同样支持 `include_calls`，复用隐私检查、解析缓存和输出限制，返回前再次检查该路径的排除规则。普通地图的完整 JSON 外壳、分隔符和凭据遮盖后的大小也计入输出预算。地图不提供 `read_id`，编辑前仍须读取源码并逐次批准。实现及验证范围见[单文件地图](docs/file-scoped-map.md)。
+`path` 可以指向具体文件，例如 `project_map(path="src/service.py", query="Service.get")` 只映射这个文件。省略 `path` 时映射工作区。[单文件地图](docs/file-scoped-map.md)同样复用隐私检查、解析缓存和输出限制，返回前再次检查该路径的排除规则。完整 JSON 外壳、分隔符和凭据遮盖后的大小也计入输出预算。
+
+准备改接口时，可用 `project_map(query="load", include_calls=true, include_source=true)` 一次查看[声明和调用处的实参](docs/call-sites.md#一起读取声明和调用源码)。每个成功读取的文件带编号源码和自己的 `read_id`。只查位置时省略 `include_source`。同名调用可能指向不同实现，编辑前应核对绑定和省略的范围。写入仍须逐个文件批准。
 
 大文件的声明列表可能超过地图输出预算。此时可用 `project_map(query="Service.get")` 或指定文件名，按大小写不敏感的字面字符串筛选路径和已提取的声明名；最多 256 个 UTF-8 字节，不解释正则表达式。精确名称匹配优先于前缀和子串，同分时优先路径和行号；匹配路径会保留该文件的声明。`symbols_filtered` 表示筛选结果，`symbols_truncated` 表示匹配声明仍有省略，`matched_files` 只统计已遍历范围内匹配的文件。此模式继续扫描受限范围，以免输出先满就漏掉后部的精确匹配；保留的候选元数据和凭据遮盖后的结果大小都计入预算。解析失败或遍历、读取、输出超限会标记 `truncated`，空结果不能证明整个仓库没有该声明。
 

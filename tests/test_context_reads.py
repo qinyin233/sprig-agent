@@ -515,21 +515,29 @@ class ReadRetentionTests(unittest.TestCase):
         arguments = {"query": "target", "include_calls": True, "include_source": True}
         with closing(Tools(self.config, Mock())) as tools:
             result = tools.execute("project_map", arguments)
-        record = result["files"][0]
+        records = result["files"]
+        self.assertEqual([row["path"] for row in records], [source.name, "caller.py"])
         history = self.history()[:2] + [call("map", "project_map", arguments),
                   {"role": "tool", "tool_call_id": "map", "content": json.dumps(result)}]
         history.extend({"role": "assistant", "content": "Inspected."} for _ in range(7))
         observed = list(recent_visible_reads(history, lambda: None))
-        self.assertEqual(observed, [(source.name, record["sha256"], record["read_id"])])
+        self.assertEqual(observed, [(row["path"], row["sha256"], row["read_id"]) for row in records])
 
         compacted, report = self.compact(history)
         snapshot = json.loads(compacted[3]["content"])["files"]
-        self.assertEqual(len(snapshot), 1)
-        self.assertEqual(snapshot[0]["content"], record["content"])
-        self.assertNotIn("read_id", snapshot[0])
+        self.assertEqual([row["content"] for row in snapshot], [row["content"] for row in records])
+        self.assertFalse(any("read_id" in row for row in snapshot))
         self.assertEqual(report["retained_reads"][0]["tool_call_id"], "map")
-        self.assertEqual(list(recent_visible_reads(compacted, lambda: None, retained={"map"})),
-                         [(source.name, record["sha256"], None)])
+        retained = list(recent_visible_reads(compacted, lambda: None, retained={"map"}))
+        self.assertEqual(retained, [(row["path"], row["sha256"], None) for row in records])
+        with closing(Tools(self.config, self.fail)) as tools:
+            refreshed = tools.revalidate_resume_reads(retained)
+            self.assertEqual({path for path, _ in refreshed}, {"source.py", "caller.py"})
+            for row in records:
+                self.assertNotEqual(refreshed[row["path"], row["sha256"]][0], row["read_id"])
+        (self.root / "caller.py").write_bytes(b"target(changed=True)")
+        with closing(Tools(self.config, self.fail)) as tools:
+            self.assertEqual(list(tools.revalidate_resume_reads(retained)), [(source.name, records[0]["sha256"])])
 
         for wrong in ({**arguments, "include_source": False}, {**arguments, "path": "other"}):
             history[2] = call("map", "project_map", wrong)

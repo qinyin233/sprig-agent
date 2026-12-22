@@ -41,6 +41,8 @@ def python_calls(tree, check_cancelled):
                 target = bounded_name(list(reversed(parts)))
                 record = {"name": parts[0], "line": node.lineno, "column": node.col_offset + 1,
                           "kind": "call", "enclosing": enclosing}
+                if node.end_lineno and node.end_lineno > node.lineno:
+                    record["end_line"] = node.end_lineno
                 if target != record["name"]:
                     record["target"] = target
                 if not complete:
@@ -116,6 +118,9 @@ def tree_calls(root, raw, declarations, check_cancelled):
                 record = {"name": parts[-1].removeprefix("r#"), "line": node.start_point.row + 1,
                           "column": node.start_point.column + 1, "kind": "call", "enclosing": "",
                           "_byte": node.start_byte}
+                end = node.end_point.row + bool(node.end_point.column)
+                if end > record["line"]:
+                    record["end_line"] = end
                 if target_name != record["name"]:
                     record["target"] = target_name
                 if not complete:

@@ -2,7 +2,12 @@
 
 from dataclasses import dataclass
 import heapq
+import io
 import json
+
+from .search import MAX_READ_RANGES, normalize_read_ranges
+
+MAX_MAP_SOURCE_LINES = 32
 
 
 def encoded_size(value):
@@ -17,6 +22,56 @@ def match_score(value, query, separator="."):
     if folded.startswith(query) or leaf.startswith(query):
         return 2
     return int(query in folded)
+
+
+def source_windows(symbol, calls, text, check_cancelled):
+    """Prefer the declaration, then whole visible call spans from this revision."""
+    declaration, metadata, limited = [], {}, False
+    if symbol:
+        start, stop = symbol["start_line"], symbol["end_line"]
+        end = min(stop, start + MAX_MAP_SOURCE_LINES - 1)
+        declaration = [[start, end]]
+        limited = end != stop
+        metadata.update(symbol=symbol["name"], symbol_start_line=start, symbol_end_line=stop,
+                        symbol_complete=not limited)
+    ranges = declaration
+    for call in calls:
+        check_cancelled()
+        start = call["line"]
+        end = call.get("end_line", start)
+        if any(a <= start and end <= b for a, b in ranges):
+            continue
+        if len(ranges) == MAX_READ_RANGES or end - start >= MAX_MAP_SOURCE_LINES:
+            limited = True
+            continue
+        merged = normalize_read_ranges([*ranges, [start, end]])
+        if sum(b - a + 1 for a, b in merged) <= MAX_MAP_SOURCE_LINES:
+            ranges = merged
+        else:
+            limited = True
+    if not ranges:
+        return
+    yield ranges, metadata, limited
+
+    # Only measure lines on overflow. Drop large callers before small ones,
+    # leaving the original declaration available even for overlapping spans.
+    if ranges == declaration or (len(ranges) == 1 and not declaration):
+        return
+    costs = {i: 0 for a, b in ranges for i in range(a, b + 1)}
+    for number, line in enumerate(io.StringIO(text, newline=""), 1):
+        if number % 256 == 0:
+            check_cancelled()
+        if number in costs:
+            costs[number] = encoded_size(line)
+        if number == ranges[-1][1]:
+            break
+    callers = [pair for pair in ranges if not symbol or not pair[0] <= symbol["start_line"] <= pair[1]]
+    for pair in sorted(callers, key=lambda p: sum(costs[i] for i in range(p[0], p[1] + 1)), reverse=True):
+        ranges = [span for span in ranges if span != pair]
+        if ranges:
+            yield ranges, metadata, True
+    if declaration and ranges != declaration:
+        yield declaration, metadata, True
 
 
 @dataclass

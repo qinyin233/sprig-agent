@@ -25,7 +25,7 @@ from .index import SymbolIndex, language_for
 from .instructions import InstructionError, ProjectInstructions
 from .planning import TaskPlan, validate_plan
 from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, valid_read_id
-from .map_selection import MapSelection, encoded_size, match_score
+from .map_selection import MapSelection, encoded_size, match_score, source_windows
 from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
 from .command_logs import BackgroundLog, CommandLogs, LogCapture
@@ -52,7 +52,6 @@ MAX_FILE = 512 * 1024
 MAX_READ = 8 * 1024 * 1024
 MAX_EDITS = 32
 MAX_SEARCH_WINDOW_BYTES = 4096
-MAX_MAP_SOURCE_LINES = 32
 MAX_MAP_SOURCE_FILES = 4
 MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
@@ -1754,22 +1753,29 @@ class Tools:
                             record["symbols_unavailable"] = True
                         else:
                             record["symbols"] = symbols
-                            if include_source:
-                                matches = [item for item in symbols if match_score(
-                                    item["name"].replace("::", ".").replace("r#", ""), query) == 3]
-                                if matches:
-                                    sources[record["path"]] = ((hashlib.sha256(raw).hexdigest(), matches[0])
-                                                               if len(matches) == 1 else None)
+                            calls = []
                             if include_calls:
-                                sites = self.index.call_sites(text, language, self._check_cancelled)
+                                try:
+                                    sites = self.index.call_sites(text, language, self._check_cancelled)
+                                except IndexUnavailable:
+                                    sites = None
                                 if sites is None:
                                     record["symbols_unavailable"] = True
                                     truncated = True
                                 else:
-                                    record["symbols"] = sorted([*symbols, *(item for item in sites["calls"]
-                                        if item["name"].casefold() == query)],
+                                    calls = [item for item in sites["calls"] if item["name"].casefold() == query]
+                                    if not include_source:
+                                        for call in calls:
+                                            call.pop("end_line", None)
+                                    record["symbols"] = sorted([*symbols, *calls],
                                         key=lambda item: (item["line"], item.get("column", 0)))
                                     truncated |= sites["unresolved"]
+                            if include_source:
+                                matches = [item for item in symbols if match_score(
+                                    item["name"].replace("::", ".").replace("r#", ""), query) == 3]
+                                if matches or calls:
+                                    sources[record["path"]] = None if len(matches) > 1 else (
+                                        hashlib.sha256(raw).hexdigest(), matches[0] if matches else None, len(calls))
                     except IndexUnavailable:
                         truncated = True
                         record["symbols_unavailable"] = True
@@ -1857,12 +1863,14 @@ class Tools:
             if source is None or attempted >= MAX_MAP_SOURCE_FILES:
                 limited = True
                 continue
+            digest, symbol, total_calls = source
+            calls = [item for item in record["symbols"] if item["kind"] == "call"]
+            limited |= len(calls) < total_calls
+            if symbol is None and not calls:
+                continue
             attempted += 1
             output_cap = min(MAX_SEARCH_WINDOW_BYTES, self.config.max_output - measure(result))
             wire_cap = None if wire_budget is None else wire_budget - self._result_wire_size(result)
-            digest, symbol = source
-            start, stop = symbol["start_line"], symbol["end_line"]
-            end = min(stop, start + MAX_MAP_SOURCE_LINES - 1)
             try:
                 parts = self._parts(path)
                 raw, source_text = self._read_validated(path, scan_limit=MAX_FILE)
@@ -1871,12 +1879,16 @@ class Tools:
                     continue
                 if self.config.project_instructions:
                     self.instructions.register(parts[:-1])
-                window = self._render_ranges(path, parts, [[start, end]], raw, source_text,
-                                             output_cap=output_cap, wire_cap=wire_cap, symbol=symbol["name"],
-                                             symbol_start_line=start, symbol_end_line=stop, symbol_complete=end == stop)
-                if "read_id" in window:
-                    record.update(window)
-                    limited |= end != stop
+                for ranges, metadata, omitted in source_windows(symbol, calls, source_text, self._check_cancelled):
+                    try:
+                        window = self._render_ranges(path, parts, ranges, raw, source_text,
+                                                     output_cap=output_cap, wire_cap=wire_cap, **metadata)
+                    except _RangeOutputLimit:
+                        continue
+                    if "read_id" in window:
+                        record.update(window)
+                        limited |= omitted
+                        break
                 else:
                     limited = True
             except (OSError, ToolError):
