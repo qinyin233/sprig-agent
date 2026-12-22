@@ -19,6 +19,8 @@ DOCUMENTS = (
 IDS = tuple([f"pickle:p{protocol}:doc{index}" for protocol in range(6) for index in range(3)] + [
     "upstream:regression", "copy:copy", "copy:deepcopy", "pool:return", "pool:raise", "json:inheritance",
     "json:valid:0", "json:valid:1", "json:valid:2", "pickle:request-exception", "json:invalid"])
+SPAN_IDS = tuple(f"pickle:p{protocol}:span" for protocol in range(6)) + ("copy:span", "deepcopy:span")
+BACKEND_IDS = {"stdlib": IDS, "simplejson": IDS + SPAN_IDS}
 FAILED_BEFORE = tuple(sorted(name for name in IDS if name.startswith(("pickle:p", "upstream:", "copy:", "pool:"))))
 
 
@@ -56,6 +58,21 @@ def equivalent(before, after):
     for field in ("msg", "doc", "pos", "lineno", "colno", "args"):
         assert getattr(before, field) == getattr(after, field)
     assert str(before) == str(after) and repr(before) == repr(after)
+
+
+def check_span(transfer):
+    # simplejson accepts a fourth positional argument. Merely rebuilding
+    # (msg, doc, pos) drops the end location and changes the rendered error.
+    document = 'null ["汉字",\n 2]'
+    args = ("Extra data", document, 5, len(document))
+    expected = requests.compat.JSONDecodeError(*args)
+    original = requests.exceptions.JSONDecodeError(*args)
+    restored = transfer(original)
+    equivalent(original, restored)
+    for value in (original, restored):
+        assert str(value) == str(expected)
+        for field in ("msg", "doc", "pos", "lineno", "colno", "end", "endlineno", "endcolno"):
+            assert getattr(value, field) == getattr(expected, field)
 
 
 def pool_work(kind):
@@ -132,7 +149,14 @@ def verify_worker(backend):
         else:
             raise AssertionError("expected JSON exception")
     checks.append(("json:invalid", invalid_json))
-    assert tuple(name for name, _ in checks) == IDS and len(IDS) == 29
+    if backend == "simplejson":
+        for protocol in range(6):
+            def check(protocol=protocol):
+                check_span(lambda value: pickle.loads(pickle.dumps(value, protocol=protocol)))
+            checks.append((f"pickle:p{protocol}:span", check))
+        checks.extend([("copy:span", lambda: check_span(copy.copy)),
+                       ("deepcopy:span", lambda: check_span(copy.deepcopy))])
+    assert tuple(name for name, _ in checks) == BACKEND_IDS[backend]
     failed = []
     with redirect_stdout(Discard()), redirect_stderr(Discard()):
         for name, callback in checks:
@@ -165,13 +189,14 @@ def validate_worker(result, backend):
 
 
 def validate_backend(data, backend):
+    ids = BACKEND_IDS[backend]
     if (not isinstance(data, dict) or set(data) != {"schema", "backend", "collected", "checks_passed", "failed", "skipped", "passed"}
             or data["schema"] != 1 or type(data["schema"]) is not int or data["backend"] != backend
-            or type(data["collected"]) is not int or data["collected"] != 29
-            or type(data["checks_passed"]) is not int or not 0 <= data["checks_passed"] <= 29
+            or type(data["collected"]) is not int or data["collected"] != len(ids)
+            or type(data["checks_passed"]) is not int or not 0 <= data["checks_passed"] <= len(ids)
             or type(data["skipped"]) is not int or data["skipped"] != 0 or type(data["passed"]) is not bool
-            or not isinstance(data["failed"], list) or any(not isinstance(name, str) or name not in IDS for name in data["failed"])
-            or data["failed"] != sorted(set(data["failed"])) or data["checks_passed"] + len(data["failed"]) != 29
+            or not isinstance(data["failed"], list) or any(not isinstance(name, str) or name not in ids for name in data["failed"])
+            or data["failed"] != sorted(set(data["failed"])) or data["checks_passed"] + len(data["failed"]) != len(ids)
             or data["passed"] != (not data["failed"])):
         raise ValueError("invalid acceptance worker result")
 

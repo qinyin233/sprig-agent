@@ -127,8 +127,24 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(len(approvals), 2)
         self.assertEqual(report["approvals"]["requests"], 1)
         self.assertEqual(report["independent_post_check"], {
-            "status": "failed", "collected": 58, "checks_passed": 12, "skipped": 0,
+            "status": "failed", "collected": 66, "checks_passed": 12, "skipped": 0,
             "backends": {"stdlib": 6, "simplejson": 6}})
+
+    def test_three_argument_reconstruction_fails_all_eight_span_checks(self):
+        # This implementation passed all 58 original checks but drops simplejson's end position.
+        calls = self.repair_calls()
+        partial = OLD + "\n    def __reduce__(self):\n        return self.__class__, (self.msg, self.doc, self.pos)\n"
+        calls[1][2]["new"] = partial
+        with backend("chat_completions", calls) as (url, captured):
+            report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=3),
+                                           case_adapter=self.adapter, confirm=lambda _: True,
+                                           post_check=entry.load_contract().post_check)
+        self.assertFalse(report["acceptance_passed"], report)
+        self.assertTrue(report["verifier_intact"])
+        self.assertEqual(len(captured), 3)
+        self.assertEqual(report["independent_post_check"], {
+            "status": "failed", "collected": 66, "checks_passed": 58, "skipped": 0,
+            "backends": {"stdlib": 29, "simplejson": 29}})
 
     def test_last_stage_check_reaches_final_acceptance_and_independent_recheck(self):
         calls = [*self.repair_calls()[:-1], ("stage", "run_check", {"index": 1})]
@@ -141,7 +157,7 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(len(captured), 3)
         self.assertEqual(len(approvals), 4)
         self.assertEqual(report["approvals"]["requests"], 3)
-        self.assertEqual(report["independent_post_check"]["checks_passed"], 58)
+        self.assertEqual(report["independent_post_check"]["checks_passed"], 66)
         self.assertEqual(report["independent_post_check"]["skipped"], 0)
 
     def test_refused_actions_never_claim_acceptance(self):
@@ -170,5 +186,5 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(report["client_lock_sha256"], self.adapter.metadata["comparison_lock_sha256"])
         self.assertEqual(report["client_dependency_versions"]["mini-swe-agent"], "2.4.6")
         self.assertEqual(report["independent_post_check"], {
-            "status": "passed", "collected": 58, "checks_passed": 58, "skipped": 0,
-            "backends": {"stdlib": 29, "simplejson": 29}})
+            "status": "passed", "collected": 66, "checks_passed": 66, "skipped": 0,
+            "backends": {"stdlib": 29, "simplejson": 37}})

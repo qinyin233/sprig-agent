@@ -111,10 +111,10 @@ class RequestsTask:
             oracle["runner/" + path.relative_to(REPO / "src").as_posix()] = path.read_bytes()
         self.oracle = MappingProxyType(oracle)
         self.case = {"id": "requests-json-error-pickling", "language": "python", "category": "repository-bug", "task": TASK}
-        self.metadata = {"protocol": 1, "repository": "psf/requests", "issue": 6628, "reference_pr": 6629,
+        self.metadata = {"protocol": 2, "repository": "psf/requests", "issue": 6628, "reference_pr": 6629,
             "base_commit": PINS["base"][0], "base_sha256": PINS["base"][2],
             "acceptance_commit": PINS["reference"][0], "acceptance_snapshot_sha256": PINS["reference"][2],
-            "snapshot_files": len(self.files), "expected_checks": 58, "backend_checks": 29,
+            "snapshot_files": len(self.files), "expected_checks": 66, "backend_checks": {"stdlib": 29, "simplejson": 37},
             "backends": ["stdlib", "simplejson"], "task_sha256": hashlib.sha256(TASK.encode()).hexdigest(),
             "adapter_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "comparison_lock_sha256": hashlib.sha256(Path(__file__).with_name("uv.lock").read_bytes()).hexdigest()}

@@ -143,9 +143,27 @@ class RequestsBenchmarkTests(unittest.TestCase):
 
     def good_worker(self, backend="stdlib", passed=True):
         failed = [] if passed else sorted(oracle.IDS[:1])
-        data = {"schema": 1, "backend": backend, "collected": 29, "checks_passed": 29 - len(failed),
+        count = {"stdlib": 29, "simplejson": 37}[backend]
+        data = {"schema": 1, "backend": backend, "collected": count, "checks_passed": count - len(failed),
                 "failed": failed, "skipped": 0, "passed": passed}
         return {"returncode": 0 if passed else 1, "output": json.dumps(data)}
+
+    def test_span_checks_are_mandatory_only_for_simplejson(self):
+        adapter = entry.task_module.RequestsTask(self.fixture)
+        self.assertEqual(adapter.metadata["protocol"], 2)
+        self.assertEqual(adapter.metadata["expected_checks"], 66)
+        self.assertEqual(adapter.metadata["backend_checks"], {"stdlib": 29, "simplejson": 37})
+        legacy = json.loads(self.good_worker()["output"])
+        with self.assertRaises(ValueError):
+            oracle.validate_backend({**legacy, "backend": "simplejson"}, "simplejson")
+        for backend in ("stdlib", "simplejson"):
+            row = json.loads(self.good_worker(backend, False)["output"])
+            row["failed"] = ["pickle:p5:span"]
+            if backend == "stdlib":
+                with self.assertRaises(ValueError):
+                    oracle.validate_backend(row, backend)
+            else:
+                oracle.validate_backend(row, backend)
 
     def test_worker_success_requires_exact_typed_complete_results(self):
         self.assertTrue(oracle.validate_worker(self.good_worker(), "stdlib")["passed"])
@@ -164,14 +182,14 @@ class RequestsBenchmarkTests(unittest.TestCase):
                 oracle.validate_worker(value, "stdlib")
 
     def test_post_check_publishes_only_consistent_verified_counts(self):
-        for passed, count in ((True, 58), (False, 56)):
-            body = {"schema": 1, "valid": True, "passed": passed, "collected": 58, "checks_passed": count,
+        for passed, count in ((True, 66), (False, 64)):
+            body = {"schema": 1, "valid": True, "passed": passed, "collected": 66, "checks_passed": count,
                     "skipped": 0, "backends": [json.loads(self.good_worker(name, passed)["output"])
                                               for name in ("stdlib", "simplejson")]}
             result = {"approved": True, "returncode": 0 if passed else 1, "output": json.dumps(body)}
             self.assertEqual(oracle.post_check(result),
-                             {"status": "passed" if passed else "failed", "collected": 58, "checks_passed": count,
-                              "skipped": 0, "backends": {"stdlib": count // 2, "simplejson": count // 2}})
+                             {"status": "passed" if passed else "failed", "collected": 66, "checks_passed": count,
+                              "skipped": 0, "backends": {"stdlib": 29 if passed else 28, "simplejson": 37 if passed else 36}})
             rejected = oracle.post_check({**result, "approved": False})
             self.assertEqual(rejected, {"status": "rejected"})
             failures = [{"timed_out": True}, {"output_truncated": True}, {"returncode": not passed},
@@ -185,9 +203,9 @@ class RequestsBenchmarkTests(unittest.TestCase):
 
     def test_calibration_rejects_a_different_baseline_failure_pattern(self):
         adapter = entry.task_module.RequestsTask(self.fixture)
-        baseline = {"schema": 1, "valid": True, "passed": False, "collected": 58, "checks_passed": 56,
+        baseline = {"schema": 1, "valid": True, "passed": False, "collected": 66, "checks_passed": 64,
                     "skipped": 0, "backends": [json.loads(self.good_worker(name, False)["output"]) for name in ("stdlib", "simplejson")]}
-        reference = {"schema": 1, "valid": True, "passed": True, "collected": 58, "checks_passed": 58,
+        reference = {"schema": 1, "valid": True, "passed": True, "collected": 66, "checks_passed": 66,
                      "skipped": 0, "backends": [json.loads(self.good_worker(name)["output"]) for name in ("stdlib", "simplejson")]}
         with patch.object(entry, "Tools") as tools:
             tools.return_value.run.side_effect = [dict(returncode=1, output=json.dumps(baseline)), dict(returncode=0, output=json.dumps(reference))]

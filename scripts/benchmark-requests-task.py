@@ -69,12 +69,18 @@ def self_test(adapter, fixture):
                 raise ValueError("oracle calibration did not complete")
             data = json.loads(outcome.get("output", ""), object_pairs_hook=contract.unique_object)
             passed = phase == "reference"
-            failed = [] if passed else list(contract.FAILED_BEFORE)
-            expected = {"schema": 1, "valid": True, "passed": passed, "collected": 58,
-                "checks_passed": 58 if passed else 12, "skipped": 0,
-                "backends": [{"schema": 1, "backend": name, "collected": 29, "checks_passed": 29 - len(failed),
-                              "failed": failed, "skipped": 0, "passed": passed} for name in ("stdlib", "simplejson")]}
-            if not intact() or data != expected or outcome.get("returncode") != (0 if passed else 1):
+            expected_failures = {"stdlib": list(contract.FAILED_BEFORE),
+                                 "simplejson": sorted(contract.FAILED_BEFORE + contract.SPAN_IDS)}
+            counts = adapter.metadata["backend_checks"]
+            total = adapter.metadata["expected_checks"]
+            expected = {"schema": 1, "valid": True, "passed": passed, "collected": total,
+                "checks_passed": total if passed else 12, "skipped": 0,
+                "backends": [{"schema": 1, "backend": name, "collected": counts[name],
+                              "checks_passed": counts[name] if passed else 6,
+                              "failed": [] if passed else expected_failures[name], "skipped": 0, "passed": passed}
+                             for name in ("stdlib", "simplejson")]}
+            if (not intact() or data != expected
+                    or contract.post_check(outcome)["status"] != ("passed" if passed else "failed")):
                 raise ValueError("oracle calibration differs from the fixed contract")
             rows.append({"phase": phase, **data})
     return {"scope": "fixed offline external acceptance calibration; not a model score", "success": True,

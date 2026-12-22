@@ -18,7 +18,9 @@
 
 任务文字只描述症状和预期行为，不包含文件位置、继承顺序分析或修复代码。参考源码只用于校准；候选输入保持修复前版本。外部验收保留上游新增回归函数及许可证，再加入针对 pickle 协议 0–5、不同文档、复制、异常继承、正常 JSON、无效 JSON 和真正 `spawn` 进程池的检查。进程池同时覆盖返回异常、抛出异常，以及出错后再次执行有效任务。
 
-标准库 json 和 simplejson 各执行 29 项固定检查，合计 58 项、零跳过。这不是 Requests 全部上游测试。初始源码固定通过 12/58，参考修复通过 58/58；自检同时要求失败标识完全符合预期，缺库、错误导入或任意失败不能冒充正确基线。报告严格检查 JSON 字段、类型、完整数量和退出码，单独零退出不表示通过。
+验收协议 v2 保留原来 58 项检查，另为 simplejson 的错误结束位置增加 8 项。标准库 json 执行 29 项，simplejson 执行 37 项，共 66 项，要求零跳过。初始源码固定通过 12/66，参考修复通过 66/66。自检核对每个后端的失败标识、JSON 字段类型、检查数量和退出码。标准库后端不能上报只属于 simplejson 的测试标识。这套验收只覆盖指定行为。
+
+报告中的 `repository_task.protocol` 区分版本。v1 的 `backend_checks` 为整数 29，v2 使用按后端命名的对象。要复现历史基准，可使用 [v1 源码](https://github.com/qinyin233/sprig-agent/tree/dcfa58f0b131cf97d55a8225cd1513c0e1853467)。[2026-12-22 的实测和回放](live-evaluation-requests-20261222.md)解释了为什么同一份改动能通过原来的 58 项，仍会损失异常信息。
 
 两端使用相同项目和候选快照，各自保留原生工具、循环与模板。Sprig 支持三协议 JSON/SSE；当前固定 mini SDK 只接受 Chat Completions，其他协议在初始化 SDK 前拒绝。该任务公开且历史悠久，存在训练数据污染可能；任务数量和校准结果都不能用来宣称接近顶尖 agent。
 
@@ -46,7 +48,7 @@ uv run --project benchmarks/repositories/requests --locked python -I -B scripts/
 
 凭据使用 `SPRIG_API_KEY` / `OPENAI_API_KEY`；Agnes HTTPS 原点也接受 `AGNES_API_KEY`。不要在命令参数、文件或报告中写入密钥。两条真实入口要求交互式终端，不提供自动批准参数。Windows mini 需要 Git Bash，POSIX 需要 Bash；POSIX 使用相同命令及相应外部路径。
 
-给两个 `--run` 命令都加上 `--independent-post-check`，可在客户端结束后为一次性候选单独请求固定验收。即使客户端用尽轮次或因提供商错误提前退出，仍可取得 58 项检查的通过数和两个后端各自的结果。拒绝、取消或不完整输出保留相应状态。后置检查单列在报告的 `independent_post_check` 中，原运行的完成状态和审批计数照常记录。
+给两个 `--run` 命令都加上 `--independent-post-check`，可在客户端结束后为一次性候选单独请求固定验收。即使客户端用尽轮次或因提供商错误提前退出，仍可取得 66 项检查的通过数和两个后端各自的结果。拒绝、取消或不完整输出保留相应状态。后置检查单列在报告的 `independent_post_check` 中，原运行的完成状态和审批计数照常记录。
 
 可以显式指定 `--wire-api`、`--stream`、`--max-steps`、`--max-tokens`、`--max-context-bytes`、`--request-timeout`、`--request-interval` 以及生成参数。`--no-thinking` 只表示不加入 Sprig 预设；服务是否关闭推理取决于明确的提供商参数。详见[模型生成设置](model-generation.md)。比较需要对齐实际参数和环境，mini 不支持的运行控制会被拒绝。
 
@@ -80,4 +82,4 @@ uv run --project benchmarks/repositories/requests --locked python -I -B -m unitt
 uv run --project benchmarks/repositories/requests --locked python -I -B -m unittest discover -s benchmarks/clients/tests -q
 ```
 
-CI 工作流已加入这些离线步骤，供恢复后的三平台 runner 验证；本批使用 `[skip ci]`，11 月 1 日前不触发 Actions。届时仍需先核实账户限制与此前所需门禁，本地 Windows/WSL 以及平台跳过均不代替远程原生 CI。后续还需条件一致的多次真实模型运行、更多独立任务和自然长会话，当前没有整体性能结论。
+GitHub Actions 的三平台工作流包含上述离线步骤。小更新使用 `[skip ci]` 时只记录实际运行的本地检查。整体表现仍需在更多独立任务和自然长会话上重复测量。

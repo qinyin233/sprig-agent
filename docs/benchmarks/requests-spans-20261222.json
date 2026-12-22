@@ -1,0 +1,309 @@
+{
+  "scope": "Two independent Windows runs with different fixed acceptance checks. No agent ranking or measured effect of retry advice.",
+  "runtime_commit": "dcfa58f0b131cf97d55a8225cd1513c0e1853467",
+  "common": {
+    "python": "3.12.12",
+    "base_url": "https://api.llm.ustc.edu.cn/v1",
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "wire_api": "chat_completions",
+    "max_steps": 16,
+    "max_context_bytes": 131072,
+    "stream": true,
+    "request_usage": true,
+    "preserve_reasoning": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "request_timeout_seconds": 120,
+    "command_timeout_seconds": 60,
+    "request_deadline_seconds": 300,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "driver_sha256": "52795699d2d1b475d292c631336274ff409f1485d3eb412ab771373efd994b44",
+    "comparison_environment_versions": {
+      "sprig-agent": "0.1.0",
+      "simplejson": "3.20.2",
+      "requests": "2.34.2",
+      "mini-swe-agent": "2.4.6",
+      "litellm": "1.103.2",
+      "openai": "2.54.0",
+      "pytest": "8.4.2"
+    }
+  },
+  "runs": [
+    {
+      "source_tree_before_report": "0c26bf78931513fbcc2e90e90f5162ed2ef1dfcb",
+      "case": "requests-json-error-pickling",
+      "model": "deepseek-flash-2",
+      "recorded_at_utc": "2026-12-22T08:27:20.548465+00:00",
+      "baseline_status": "failed",
+      "verifier_intact": true,
+      "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+      "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "verifier_sha256": "506784f2e40888a348fa772220c131ac1d76d62531720a4488f59b4510a07c5e",
+      "approvals": {
+        "requests": 4,
+        "accepted": 4,
+        "rejected": 0,
+        "wait_ms": 101137.368
+      },
+      "elapsed_ms": 145964.761,
+      "active_ms": 44827.393,
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 58,
+        "checks_passed": 58,
+        "skipped": 0,
+        "backends": {
+          "stdlib": 29,
+          "simplejson": 29
+        }
+      },
+      "acceptance_passed": true,
+      "protocol": 1,
+      "tokens": {
+        "reported_sum": 25263,
+        "known_requests": 4,
+        "unknown_requests": 0,
+        "complete_sum": 25263
+      },
+      "http": {
+        "success": 4,
+        "error": 0,
+        "cancelled": 0
+      },
+      "http_bytes": 87643,
+      "call_types": [
+        "run",
+        "grep",
+        "list_files",
+        "read_file",
+        "glob",
+        "edit_file",
+        "run",
+        "run"
+      ],
+      "report_sha256": "6574161d6dcb48d78ff28adcfe74fc70e2ea5f88938a9cf39cd55f896fbfc155",
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "repository_task": {
+        "protocol": 1,
+        "repository": "psf/requests",
+        "issue": 6628,
+        "reference_pr": 6629,
+        "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+        "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+        "acceptance_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+        "acceptance_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+        "snapshot_files": 40,
+        "expected_checks": 58,
+        "backend_checks": 29,
+        "backends": [
+          "stdlib",
+          "simplejson"
+        ],
+        "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+        "adapter_sha256": "ba373c4eb218046176ee9c01bd611471d502f704875fc0818845bd3c2a89dcb9",
+        "comparison_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93"
+      },
+      "response_bytes": 115766,
+      "edit_attempts": [
+        {
+          "tool": "edit_file",
+          "active_ms": 429.089,
+          "result_bytes": 433,
+          "diagnostics": {
+            "error": false,
+            "approved": true
+          }
+        }
+      ],
+      "candidate_snapshot": {
+        "base_files": 40,
+        "changed_base_paths": [
+          "src/requests/exceptions.py"
+        ],
+        "candidate_sha256": "f87be9a119d79d04b533f70b7148e364bf2d66fc94a5fbc3a2a671f39853e3a8",
+        "file_sha256": "54526fb86e24fddc411666c20628f544bfb5321252964489cac46bacca049df8"
+      },
+      "independent_check_separately_approved": true
+    },
+    {
+      "source_tree_before_report": "9f2e05d7aeae566fcf8828caa2325b496c6d6197",
+      "case": "requests-json-error-pickling",
+      "model": "deepseek-flash-2",
+      "recorded_at_utc": "2026-12-22T08:42:34.879202+00:00",
+      "baseline_status": "failed",
+      "verifier_intact": true,
+      "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+      "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "verifier_sha256": "27a1177865fb431153fcc7be3ace1736f9f8d631306dd12e2c5d49a59a751790",
+      "approvals": {
+        "requests": 13,
+        "accepted": 13,
+        "rejected": 0,
+        "wait_ms": 234084.109
+      },
+      "elapsed_ms": 556122.093,
+      "active_ms": 322037.983,
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 66,
+        "checks_passed": 66,
+        "skipped": 0,
+        "backends": {
+          "stdlib": 29,
+          "simplejson": 37
+        }
+      },
+      "acceptance_passed": true,
+      "protocol": 2,
+      "tokens": {
+        "reported_sum": 258942,
+        "known_requests": 15,
+        "unknown_requests": 0,
+        "complete_sum": 258942
+      },
+      "http": {
+        "success": 15,
+        "error": 0,
+        "cancelled": 0
+      },
+      "http_bytes": 933872,
+      "call_types": [
+        "run",
+        "list_files",
+        "glob",
+        "read_file",
+        "glob",
+        "read_file",
+        "grep",
+        "grep",
+        "run",
+        "run",
+        "read_file",
+        "read_file",
+        "run",
+        "run",
+        "grep",
+        "run",
+        "run",
+        "read_file",
+        "run",
+        "run",
+        "run",
+        "read_file",
+        "edit_lines",
+        "edit_lines",
+        "edit_file",
+        "run",
+        "run"
+      ],
+      "report_sha256": "2c944bfa27d715959adbe6d07d27daa62c4b12b88dd40842aacd74571dfbc4a9",
+      "uv_lock_sha256": "bca1d95eb67947202b0d42eebc02e25cb6d5443252c207a1ce20790d520115ca",
+      "repository_task": {
+        "protocol": 2,
+        "repository": "psf/requests",
+        "issue": 6628,
+        "reference_pr": 6629,
+        "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+        "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+        "acceptance_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+        "acceptance_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+        "snapshot_files": 40,
+        "expected_checks": 66,
+        "backend_checks": {
+          "stdlib": 29,
+          "simplejson": 37
+        },
+        "backends": [
+          "stdlib",
+          "simplejson"
+        ],
+        "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+        "adapter_sha256": "5f78529fa473095e7ef35c5b4badc758abfbb8fa0950934dc7e30adcc8050e62",
+        "comparison_lock_sha256": "8f206642f138e4a53e1a5e21fdc76755cd1f9f070c20d0736cd09603df03f4f8"
+      },
+      "response_bytes": 959127,
+      "edit_attempts": [
+        {
+          "tool": "edit_lines",
+          "active_ms": 0.128,
+          "result_bytes": 76,
+          "diagnostics": {
+            "error": true
+          }
+        },
+        {
+          "tool": "edit_lines",
+          "active_ms": 0.264,
+          "result_bytes": 162,
+          "diagnostics": {
+            "error": true,
+            "edit_failure_reason": "unknown_read_id",
+            "revision_source": "read_id"
+          }
+        },
+        {
+          "tool": "edit_file",
+          "active_ms": 390.731,
+          "result_bytes": 434,
+          "diagnostics": {
+            "error": false,
+            "approved": true
+          }
+        }
+      ],
+      "candidate_snapshot": {
+        "base_files": 40,
+        "changed_base_paths": [
+          "src/requests/exceptions.py"
+        ],
+        "candidate_sha256": "767711a54d15ae7cc4bd1de2bd229dc50d50bedde690912445e12c32008dfba7",
+        "file_sha256": "eea6258935347fe7c98d4133832b5da06f180d1933c6aaf280f314d521d62da9"
+      },
+      "independent_check_separately_approved": true
+    }
+  ],
+  "v1_candidate_replay": {
+    "candidate_sha256": "f87be9a119d79d04b533f70b7148e364bf2d66fc94a5fbc3a2a671f39853e3a8",
+    "verifier_sha256": "27a1177865fb431153fcc7be3ace1736f9f8d631306dd12e2c5d49a59a751790",
+    "outcome": {
+      "backends": [
+        {
+          "backend": "stdlib",
+          "checks_passed": 29,
+          "collected": 29,
+          "failed": [],
+          "passed": true,
+          "schema": 1,
+          "skipped": 0
+        },
+        {
+          "backend": "simplejson",
+          "checks_passed": 29,
+          "collected": 37,
+          "failed": [
+            "copy:span",
+            "deepcopy:span",
+            "pickle:p0:span",
+            "pickle:p1:span",
+            "pickle:p2:span",
+            "pickle:p3:span",
+            "pickle:p4:span",
+            "pickle:p5:span"
+          ],
+          "passed": false,
+          "schema": 1,
+          "skipped": 0
+        }
+      ],
+      "checks_passed": 58,
+      "collected": 66,
+      "passed": false,
+      "schema": 1,
+      "skipped": 0,
+      "valid": true
+    }
+  }
+}
