@@ -570,11 +570,17 @@ class Tools:
         from .git_status import git_diff
         return git_diff(self, path, staged, offset, snapshot, side)
 
-    def git_observation_available(self):
-        if self.config.read_only or not self.config.tool_enabled("run"):
-            return False
-        from .git_status import checkout_available
-        return checkout_available(self.config.workdir)
+    def git_checkout_marker(self) -> bool | None:
+        if (self.config.read_only or not self.config.tool_enabled("run")
+                or not any(self.config.tool_enabled(name) for name in ("git_status", "git_diff"))):
+            return None
+        from .git_status import checkout_marker
+        self._check_cancelled()
+        try:
+            with self._command_directory(()) as (workspace, _):
+                return checkout_marker(workspace)
+        except (OSError, ToolError, ValueError):
+            return None
 
     def edit_batch(self, requests, guard=None, *, model_action=True):
         return preflight(self, requests, guard, model_action=model_action)

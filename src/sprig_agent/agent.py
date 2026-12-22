@@ -133,9 +133,6 @@ class Agent:
         self.schemas = [copy.deepcopy(schema) for schema in TOOL_SCHEMAS
                         if config.tool_enabled(schema["function"]["name"])
                         and (not config.read_only or schema["function"]["name"] not in {"edit_file", "edit_lines", "file_action", "run"})]
-        if isinstance(tools, Tools) and tools.git_observation_available():
-            self.schemas.extend(copy.deepcopy(schema) for schema in (GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA)
-                                if config.tool_enabled(schema["function"]["name"]))
         background_jobs = isinstance(tools, Tools) and tools.jobs.enabled()
         terminal_jobs = background_jobs and tools.jobs.terminal_enabled()
         for schema in self.schemas:
@@ -505,7 +502,7 @@ class Agent:
             projected, report = prepare_context(self.config, request, self.schemas, self.compact_context,
                                                 check_cancelled=self._check_cancelled)
             if report["within_budget"]:
-                self._request_schemas(projected, report)
+                self._finalize_request(projected, report)
             return report
 
         before = task_budget()["after_bytes"]
@@ -588,7 +585,7 @@ class Agent:
         request = self._request_messages(selected, 1, force_compaction=force)
         projected, report = prepare_context(self.config, request, self.schemas, self.compact_context or force,
                                             force=force, check_cancelled=self._check_cancelled)
-        schemas = self._request_schemas(projected, report) if report["within_budget"] else self.schemas
+        schemas = self._finalize_request(projected, report) if report["within_budget"] else self.schemas
         report.update(compaction_enabled=self.compact_context, forced_compaction_preview=force,
                       remaining_bytes=report["budget_bytes"] - report["after_bytes"],
                       bytes_by_component=request_breakdown(self.config, projected, schemas,
@@ -596,8 +593,10 @@ class Agent:
         if self.config.reference_budget_fallback and self._prepared_reference_observations:
             report["file_references"] = self._prepared_reference_observations
         if not report["within_budget"] and not self.compact_context and not force:
-            _, compacted = prepare_context(self.config, request, self.schemas, compact=True, force=True,
-                                           check_cancelled=self._check_cancelled)
+            preview, compacted = prepare_context(self.config, request, self.schemas, compact=True, force=True,
+                                                 check_cancelled=self._check_cancelled)
+            if compacted["within_budget"]:
+                self._finalize_request(preview, compacted)
             report["with_compaction"] = {"after_bytes": compacted["after_bytes"], "within_budget": compacted["within_budget"]}
         if self.summary is not None:
             report["summary_checkpoint"] = {"source_end": self.summary["end"], "source_sha256": self.summary["sha256"],
@@ -832,6 +831,9 @@ class Agent:
             return explore(self, arguments)
         if name == "run_check" and not any(row["function"]["name"] == name for row in self._offered_schemas):
             return {"error": "no configured check was offered in this request"}
+        if name in {"git_status", "git_diff"} and not any(
+                row["function"]["name"] == name for row in self._offered_schemas):
+            return {"error": f"{name} was not offered in this request"}
         if name == "read_history":
             try:
                 if not isinstance(arguments, dict):
@@ -984,7 +986,24 @@ class Agent:
             messages[index] = reference_message(selected)
         return selected, dropped
 
-    def _request_schemas(self, messages, report, *, resumed_paths=()):
+    def _finalize_request(self, messages, report, *, resume_reads=False, step=None, recovering_output=False):
+        """Fit optional tools and advice to the projected request, never to saved history."""
+        prompt_end = len(messages[0]["content"])
+        resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads) if step is not None else ()
+        marker = self.tools.git_checkout_marker() if isinstance(self.tools, Tools) else None
+        schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths, git=marker is True)
+        if step is not None:
+            self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step)
+            self._show_check_locations(messages, report, schemas)
+        if marker is False:
+            # Give source observations priority for space, keeping any resumed
+            # read IDs in their original machine-readable final line.
+            self._append_advice(messages, report, schemas,
+                "\nNo .git marker here or above. Skip Git history/status probes unless requested or in a known nested repo.",
+                position=prompt_end)
+        return schemas
+
+    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False):
         if not isinstance(self.tools, Tools):
             return self.schemas
         optional = []
@@ -1002,6 +1021,9 @@ class Agent:
             optional.append(tool_schema("run_check",
                 "Request a configured check by 1-based index. Requires fresh approval; final acceptance runs independently.",
                 {"index": {"type": "integer", "minimum": 1, "maximum": len(self.config.checks)}}, ["index"]))
+        if git:
+            optional.extend(schema for schema in (GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA)
+                            if self.config.tool_enabled(schema["function"]["name"]))
         schemas = self.schemas
         for schema in optional:
             candidate = [*schemas, copy.deepcopy(schema)]
@@ -1056,9 +1078,12 @@ class Agent:
                 "use import sys; sys.path.insert(0, 'src') before local imports and verify module.__file__. "
                 "For pytest rooted here consider -o pythonpath=src. Commands require approval.")
 
-    def _append_advice(self, messages, report, schemas, advice):
+    def _append_advice(self, messages, report, schemas, advice, *, position=None):
         original = messages[0]
-        messages[0] = {**original, "content": original["content"] + advice}
+        content = original["content"]
+        if position is None:
+            position = len(content)
+        messages[0] = {**original, "content": content[:position] + advice + content[position:]}
         size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
         if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
                 and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
@@ -1154,6 +1179,7 @@ class Agent:
         pending_byte_call = pending_calls[0]["id"] if byte_page else None
         projected, report = prepare_context(self.config, request, self.schemas, self.compact_context,
                                             check_cancelled=self._check_cancelled, pending_byte_call=pending_byte_call)
+        # The next request can drop optional Git context to fit the actual page.
         self._request_schemas(projected, report)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
@@ -1249,10 +1275,8 @@ class Agent:
             if report["after_bytes"] > report["budget_bytes"]:
                 raise ProviderError("recovered request is no longer smaller than the rejected request. "
                                     "Use /context to inspect the current request.", code="request_budget")
-        resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads)
-        schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths)
-        self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step)
-        self._show_check_locations(messages, report, schemas)
+        schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
+                                         recovering_output=recovering_output)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

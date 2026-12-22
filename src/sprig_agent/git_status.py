@@ -42,16 +42,20 @@ def diff_arguments(argument):
     return {"path": argument, "staged": False}
 
 
-def checkout_available(workspace):
-    for root in (workspace, *workspace.parents):
+def checkout_marker(workspace) -> bool | None:
+    """Classify only .git markers. Inaccessible or unusual entries are inconclusive."""
+    for root in (workspace.path, *workspace.path.parents):
         try:
-            info = (root / ".git").lstat()
+            info = workspace.stat(".git") if root == workspace.path else (root / ".git").lstat()
         except FileNotFoundError:
             continue
         except OSError:
-            return False
-        return not getattr(info, "st_file_attributes", 0) & 0x400 and (
-            stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+            return None
+        if getattr(info, "st_file_attributes", 0) & 0x400:
+            return None
+        if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+            return True
+        return None
     return False
 
 

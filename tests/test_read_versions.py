@@ -302,7 +302,10 @@ class ReadVersionTests(unittest.TestCase):
         provider.complete.return_value = {"role": "assistant", "content": "Done"}
         with closing(Tools(config, self.approve)) as tools:
             control = Agent(config, provider, tools, lambda _: None)
-            control.run(messages=copy.deepcopy(history))
+            # Calibrate the exact one-ID ceiling without optional Git advice.
+            # The real request below must drop that advice before dropping IDs.
+            with patch.object(tools, "git_checkout_marker", return_value=None):
+                control.run(messages=copy.deepcopy(history))
         projected, _ = provider.complete.call_args.args
         prefix, _, notice = projected[0]["content"].rpartition("\n")
         rows = json.loads(notice)
@@ -314,6 +317,7 @@ class ReadVersionTests(unittest.TestCase):
             def respond(payload, schemas):
                 prompt = payload[0]["content"]
                 self.assertIn("Revalidated source", prompt)
+                self.assertNotIn("No .git marker", prompt)
                 offered = json.loads(prompt.rsplit("\n", 1)[-1])
                 self.assertEqual([item["path"] for item in offered], ["recent.txt"])
                 active = tools.read_versions.snapshot()
