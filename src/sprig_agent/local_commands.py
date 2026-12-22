@@ -15,7 +15,7 @@ COMMANDS = {
     "files": "选择快照或实时引用文件", "add": "附加文件快照", "ref": "添加实时文件引用",
     "refs": "查看或清空实时引用", "unref": "移除实时引用", "map": "项目地图",
     "continue": "继续对话", "new": "新建对话", "cancel": "取消任务", "exit": "退出",
-    "git": "查看 Git 状态", "diff": "查看 Git diff", "compact": "压缩旧工具记录",
+    "git": "查看 Git 状态", "diff": "查看 Git diff", "compact": "预览压缩，edits 允许超限时省略近期已完成的编辑正文",
     "changes": "修改记录；review 审阅差异，show ID 按快照分页", "undo": "撤销文件编辑", "redo": "重做文件编辑",
     "undo-batch": "逐文件批准撤销当前批次；冲突、拒绝或取消立即停止", "redo-batch": "逐文件批准重做当前批次",
     "undo-to": "按完整历史 ID 撤销至该记录之前", "redo-to": "按完整历史 ID 重做到该记录",

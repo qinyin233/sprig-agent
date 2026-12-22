@@ -8,7 +8,6 @@ import uuid
 
 from .agent import Agent
 from .config import GENERATION_FIELDS, MODEL_CONFIG_FIELDS, redact, validate_model_change
-from .context import prepare_context
 from .json_budget import encoded_size
 from .provider import Provider
 from .session import MAX_SESSION, SessionStore, validate_history
@@ -128,6 +127,7 @@ class ModelSwitch:
         self.agent.restore_references(original.reference_state())
         self.agent.fork_usage(original)
         self.agent.compact_context = original.compact_context
+        self.agent.compact_recent_edits = original.compact_recent_edits
 
     def description(self, directory):
         source, target = self.original.config, self.config
@@ -162,8 +162,8 @@ class ModelSwitch:
         self.original._check_cancelled()
         history = self.history or [{"role": "system", "content": self.agent._prompt()}]
         self.agent._refresh_instructions(history)
-        _, budget = prepare_context(self.config, self.agent._request_messages(history, 1), self.agent.schemas,
-                                    self.agent.compact_context, check_cancelled=self.original._check_cancelled)
+        _, budget = self.agent.project_context(self.agent._request_messages(history, 1),
+                                               check_cancelled=self.original._check_cancelled)
         if not budget["within_budget"]:
             raise ValueError("retained conversation exceeds the selected model context budget; original model and draft retained")
         self.agent.references.observed = self.agent._prepared_reference_observations

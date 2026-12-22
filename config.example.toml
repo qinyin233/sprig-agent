@@ -143,6 +143,7 @@ compact = false # explicitly opt in; full saved history is preserved
 trigger_ratio = 0.8 # begin elision at 80% of max_bytes; 0 keeps old always-on behavior
 keep_recent_messages = 6 # 6..1000; failures, refusals and user requirements also survive
 keep_read_bytes = 8192 # 0..262144; historical complete reads, only within max_bytes; 0 disables
+compact_recent_edits = false # Only with compact=true, omit approved edit bodies if the request still exceeds max_bytes.
 
 [storage]
 # command_log_dir = "~/.sprig/command-logs" # opt-in dedicated private directory outside every repository; see docs/command-logs.md

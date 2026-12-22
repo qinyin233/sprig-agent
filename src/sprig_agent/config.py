@@ -138,6 +138,7 @@ class Config:
     inherit_env: bool = False
     max_context_bytes: int = 131072
     compact_context: bool = False
+    compact_recent_edits: bool = field(default=False, kw_only=True)
     request_usage: bool = False
     project_instructions: bool = True
     max_tokens: int | None = None
@@ -281,6 +282,8 @@ class Config:
             raise ValueError("max-context-bytes must be between 4096 and 2097152")
         if not isinstance(self.compact_context, bool):
             raise ValueError("compact-context must be a boolean")
+        if type(self.compact_recent_edits) is not bool:
+            raise ValueError("compact-recent-edits must be a boolean")
         if (type(self.context_trigger_ratio) not in (int, float) or not math.isfinite(self.context_trigger_ratio)
                 or not 0 <= self.context_trigger_ratio <= 1):
             raise ValueError("context-trigger-ratio must be between 0 and 1")

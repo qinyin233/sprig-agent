@@ -2,6 +2,7 @@
 import json
 from collections import deque
 from .config import redact
+from .context_edits import edit_path, fit_edit_bodies
 from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
@@ -223,55 +224,6 @@ def latest_failed_check(config, messages):
     return None
 
 
-def _edit_path(arguments, *, by_line=False):
-    value = _result(arguments)
-    if value is None or not isinstance(value.get("path"), str) or not value["path"]:
-        return None
-    if by_line:
-        if not valid_read_id(value.get("read_id")):
-            return None
-        if set(value) == {"path", "read_id", "patch"}:
-            from .line_patch import HEADER
-            patch = value["patch"]
-            if (not isinstance(patch, str) or not patch or len(patch) > 512 * 1024
-                    or not HEADER.fullmatch(patch.partition('\n')[0].removesuffix('\r'))):
-                return None
-            try:
-                if len(patch.encode('utf-8')) > 512 * 1024:
-                    return None
-            except UnicodeError:
-                return None
-        elif set(value) == {"path", "read_id", "edits"}:
-            from .line_edits import validate_edits
-            try:
-                validate_edits(value["edits"], 512 * 1024, lambda: None)
-            except (ValueError, TypeError):
-                return None
-        else:
-            return None
-    elif set(value) == {"path", "old", "new"}:
-        if not all(isinstance(value[key], str) for key in ("old", "new")):
-            return None
-    elif set(value) == {"path", "edits"}:
-        edits = value["edits"]
-        if (not isinstance(edits, list) or not 1 <= len(edits) <= 32
-                or any(not isinstance(edit, dict) or set(edit) != {"old", "new"}
-                       or not all(isinstance(edit[key], str) for key in ("old", "new")) for edit in edits)):
-            return None
-    elif set(value) == {"path", "sha256", "line_edits"}:
-        from .line_edits import validate_edits
-        digest = value["sha256"]
-        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-            return None
-        try:
-            validate_edits(value["line_edits"], 512 * 1024, lambda: None)
-        except (ValueError, TypeError):
-            return None
-    else:
-        return None
-    return value["path"]
-
-
 def _read_digest(result, path):
     """Recognize a reliable historical version, not current edit authority."""
     if not _successful(result) or result.get("path") != path or not isinstance(result.get("content"), str):
@@ -491,8 +443,10 @@ def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size
 
 
 def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
-                    pending_byte_call=None):
+                    pending_byte_call=None, compact_recent_edits=None):
     """Keep the saved transcript intact; never discard user instructions or refusals."""
+    if compact_recent_edits is None:
+        compact_recent_edits = config.compact_recent_edits
     selected = redact(messages, config.secrets)
     before = size = request_size(config, selected, tools, check_cancelled=check_cancelled)
     changes, retained_reads, folded = [], [], []
@@ -612,7 +566,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             name = function.get("name")
             if name not in {"edit_file", "edit_lines", "patch_files"}:
                 continue
-            if (not _successful(result) or result.get("approved") is not True
+            if (not _successful(result) or result.get("partial") or result.get("approved") is not True
                     or result.get("changed") is not True):
                 continue
             if name == "patch_files":
@@ -630,7 +584,8 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                         "note": "Approved patch set completed. Original patch text is in saved history. Reread sources to edit."})
                     replace_string(function, "arguments", marker, index, identity, ["arguments"])
                 continue
-            path = _edit_path(function.get("arguments"), by_line=name == "edit_lines")
+            path = edit_path(_result(function.get("arguments")), by_line=name == "edit_lines",
+                             check_cancelled=check_cancelled)
             if path is None or result.get("path") != path:
                 continue
             marker = json.dumps({"path": path, "context_elided": True,
@@ -869,13 +824,26 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                     changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
                                     "operation": "fold_byte_pages", "before_bytes": group["before_bytes"],
                                     "after_bytes": group["after_bytes"]} for group in byte_folds)
-        if size > config.max_context_bytes and config.checks:
-            selected, size, clipped = _fit_fixed_check_outputs(config, selected, tools, size, ambiguous,
-                                                               wire_size, check_cancelled)
-            changes.extend(clipped)
+        if size > config.max_context_bytes:
+            # Prefer a complete check diagnostic to already applied edit text.
+            # Commit the overflow projection only if it actually fits.
+            candidate, reduced, extra = selected, size, []
+            if compact_recent_edits is True:
+                candidate, extra = fit_edit_bodies(config, selected, calls, ambiguous, size - config.max_context_bytes,
+                                                   wire_size, check_cancelled)
+                if extra:
+                    reduced = request_size(config, candidate, tools, check_cancelled=check_cancelled)
+            if reduced > config.max_context_bytes and config.checks:
+                candidate, reduced, clipped = _fit_fixed_check_outputs(
+                    config, candidate, tools, reduced, ambiguous, wire_size, check_cancelled)
+                extra.extend(clipped)
+            if reduced <= config.max_context_bytes:
+                selected, size = candidate, reduced
+                changes.extend(extra)
     return selected, {"before_bytes": before, "after_bytes": size, "budget_bytes": config.max_context_bytes,
                       "within_budget": size <= config.max_context_bytes, "changes": changes,
                       "compaction_triggered": triggered, "trigger_ratio": config.context_trigger_ratio,
                       "keep_recent_messages": config.context_keep_recent_messages,
+                      "compact_recent_edits": compact_recent_edits,
                       "keep_read_bytes": config.context_keep_read_bytes, "retained_read_bytes": retained_bytes,
                       "retained_reads": retained_reads, "folded_inspections": folded}

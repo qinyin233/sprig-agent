@@ -249,11 +249,14 @@ uv run --locked sprig --config-schema
 [context]
 max_bytes = 131072
 compact = true
+compact_recent_edits = false
 trigger_ratio = 0.8
 keep_recent_messages = 10
 ```
 
 `max_bytes` 是完整序列化请求的字节上限，不是模型 token 窗口。启用 `compact` 后，到达 `max_bytes * trigger_ratio` 才尝试省略旧成功工具输出和已批准完成的编辑文本；比例为 0–1，默认 0.8，先保留预算内的完整观察；显式设为 0 保留旧的每轮尝试省略行为。关闭 compact 时不会自动开启。`keep_recent_messages` 为 6–1000，默认 6，只能增加保护窗口。拒绝、用户要求、未完成调用与最新计划保留；最新失败和普通失败命令的详细输出保留。固定检查已有更新的可靠观察时，旧检查可省略 argv 和正文，但保留失败/批准状态及新观察引用；旧读取正文省略时也省略其附属版本/行位置元数据，见[固定检查上下文](check-history-context.md)。完整保存历史不改写，压缩后仍超限时不发请求。当前没有模型摘要请求或自动付费重试。
+
+当 `compact = true` 时，可另开 `compact_recent_edits = true`。只有普通压缩后仍超过字节上限，才允许省略近期已批准完成的编辑正文。默认关闭，支持 profile、显式项目配置及 CLI 的 `--compact-recent-edits` 和 `--no-compact-recent-edits`。交互中可用 `/compact edits` 预览并确认，随后用 `/continue` 继续。具体规则和三协议回放见[编辑后恢复](adaptive-context.md#大段编辑后恢复)。
 
 同层 `[context].max_bytes/compact` 覆盖旧 `[agent].max_context_bytes/compact_context`；旧写法继续支持，未知或无效低层设置也会报错。用户、profile、显式受限项目层均可设置，CLI 的 `--max-context-bytes`、`--compact-context`、`--context-trigger-ratio`、`--context-keep-recent-messages` 优先。`--show-config` 和 TUI `/config` 展示实际值与来源。`/context` 按当前设置显示请求预算与字节分布。`/compact` 预览强制压缩，确认后按配置阈值启用。 [预算预览](adaptive-context.md)
 

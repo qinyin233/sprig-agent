@@ -22,7 +22,7 @@ def _unique_object(pairs):
     return value
 
 
-def _object(value, maximum):
+def historical_object(value, maximum):
     if not isinstance(value, str) or len(value) > maximum:
         return None
     try:
@@ -48,7 +48,7 @@ def fold_byte_pages(messages, continued_ids, wire_size, check_cancelled=None, *,
             items = assistant["native_state"].get("output", [])
             if len(items) != 1 or items[0].get("type") not in {"tool_use", "function_call"}:
                 return None
-        return _object(result.get("content"), MAX_RESULT_CHARS)
+        return historical_object(result.get("content"), MAX_RESULT_CHARS)
 
     output, folded = [], []
     index = 0
@@ -103,8 +103,8 @@ def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, ch
                     or identity in ambiguous or name not in BODY_FIELDS or result_message.get("role") != "tool"
                     or result_message.get("tool_call_id") != identity):
                 return None
-            arguments = _object(function.get("arguments"), MAX_ARGUMENT_CHARS)
-            result = _object(result_message.get("content"), MAX_RESULT_CHARS)
+            arguments = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
+            result = historical_object(result_message.get("content"), MAX_RESULT_CHARS)
             if (arguments is None or result is None
                     or any(key in result for key in ("error", "refusal", "approved", "returncode", "outcome", "read_id", "sha256"))
                     or any(result.get(key, False) is not False for key in (

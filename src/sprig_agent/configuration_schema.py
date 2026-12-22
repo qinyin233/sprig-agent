@@ -74,6 +74,8 @@ def configuration_schema():
         "storage": obj({"session_dir": text, "change_history_dir": text, "command_log_dir": text, "auto_save_session": boolean,
                         "session_max_age_days": integer(1, 36500), "session_max_count": integer(1, 256)}),
         "context": obj({"max_bytes": integer(4096, 2097152), "compact": boolean,
+                        "compact_recent_edits": {**boolean, "default": False,
+                                                 "description": "With compaction enabled, omit completed edit bodies even in recent messages only to fit an oversized request. Keep full saved history."},
                         "trigger_ratio": number(0, 1), "keep_recent_messages": integer(6, 1000),
                         "keep_read_bytes": integer(0, 262144),
                         "reference_budget_fallback": {**boolean, "default": False,

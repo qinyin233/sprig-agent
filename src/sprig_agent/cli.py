@@ -297,7 +297,11 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
-                emit("Enter a task to continue the same conversation. /continue explicitly continues retained history without adding a duplicate request; /status shows local context; /plan shows model-reported progress, never approval or acceptance; /context previews the request budget; /usage shows local numeric request measurements and unknown token counts; /compact confirms request-only elision; /changes lists exact edit backups; /undo and /redo require diff approval; /undo-batch and /redo-batch recover retained independent batches with fresh approval per file; /discard-history confirms removal of backups; /diff and /git show Git changes with approval; /exit closes chat.")
+                emit("Enter a task to continue. /continue resumes the retained history. /status shows local context. "
+                     "/plan shows model-reported progress. /context previews the request budget. /usage shows measurements. "
+                     "/compact previews request-only compaction. /compact edits also handles oversized completed edits. "
+                     "/changes lists edit backups. /undo and /redo require diff approval. /undo-batch and /redo-batch "
+                     "ask for each file. /discard-history confirms backup removal. /diff and /git require approval. /exit closes chat.")
             elif task == "/probe-model":
                 emit(json.dumps(probe_model(agent.config, approve), ensure_ascii=False))
             elif task == "/models reload":
@@ -457,11 +461,18 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("Task plan (model-reported; not approval or acceptance): " + json.dumps(agent.plan_snapshot(), ensure_ascii=False))
             elif task == "/usage":
                 emit(json.dumps(agent.usage_report(), ensure_ascii=False, indent=2))
-            elif task == "/compact":
-                preview = agent.context_preview(messages, force=True)
+            elif task in {"/compact", "/compact edits"}:
+                recent = task == "/compact edits" or agent.config.compact_recent_edits
+                preview = agent.context_preview(messages, force=True, recent_edits=recent)
                 emit(json.dumps(preview, ensure_ascii=False, indent=2))
-                if approve(f"Enable configured request-only compaction? Complete historical reads may survive within the byte caps; closed old inspections may be folded if still oversized. User instructions, failures, refusals and the last {agent.config.context_keep_recent_messages} messages are preserved; saved history is unchanged.") is True:
+                policy = ("On overflow, even recent approved, completed edits may have their bodies omitted. "
+                          "Their results remain. " if recent else
+                          f"The last {agent.config.context_keep_recent_messages} messages stay protected. ")
+                if approve("Enable request-only compaction? Old reads, successful tool output and completed edits "
+                           "may be shortened. " + policy + "Keep instructions, refusals and full saved history.") is True:
                     agent.compact_context = True
+                    agent.compact_recent_edits = recent
+                    emit("Compaction enabled. Use /continue when ready to resume.")
             elif task.startswith("/changes "):
                 from .change_review import command as review_command
                 try:
@@ -568,6 +579,8 @@ def main(argv=None):
     parser.add_argument("--inherit-env", action=argparse.BooleanOptionalAction, default=None, help="let approved commands inherit additional environment variables")
     parser.add_argument("--max-context-bytes", type=int, help="maximum serialized model request size; not a token/cost estimate")
     parser.add_argument("--compact-context", action=argparse.BooleanOptionalAction, default=None, help="compact old output/edit text; fold closed inspections if still oversized; keep full saved history")
+    parser.add_argument("--compact-recent-edits", action=argparse.BooleanOptionalAction, default=None,
+                        help="with --compact-context, allow omitting completed edit bodies in recent history only on overflow")
     parser.add_argument("--context-trigger-ratio", type=float, help="compact at this fraction of the request byte cap (default 0.8; 0 is eager), only when compaction is enabled")
     parser.add_argument("--context-keep-recent-messages", type=int, help="protect 6..1000 recent messages from compaction")
     parser.add_argument("--context-keep-read-bytes", type=int, help="retain up to 0..262144 encoded bytes of historical complete reads within the request cap; 0 disables retention")

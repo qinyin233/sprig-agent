@@ -6,7 +6,6 @@ import uuid
 from .agent import Agent
 from .command_logs import CommandLogs
 from .config import redact, terminal_text
-from .context import prepare_context
 from .json_budget import encoded_size
 from .session import MAX_SESSION, SessionStore, validate_history
 from .summary import fingerprint
@@ -101,6 +100,7 @@ class ConversationFork:
         self.agent.restore_references(original.reference_state())
         self.agent.fork_usage(original)
         self.agent.compact_context = original.compact_context
+        self.agent.compact_recent_edits = original.compact_recent_edits
         self.logs = CommandLogs(original.config, original.tools._check_cancelled)
 
     def _fresh(self):
@@ -145,8 +145,8 @@ class ConversationFork:
 
     def _prepare_request(self):
         self.agent._refresh_instructions(self.history)
-        _, budget = prepare_context(self.agent.config, self.agent._request_messages(self.history, 1), self.agent.schemas,
-                                    self.agent.compact_context, check_cancelled=self.original._check_cancelled)
+        _, budget = self.agent.project_context(self.agent._request_messages(self.history, 1),
+                                               check_cancelled=self.original._check_cancelled)
         if not budget["within_budget"]:
             raise ValueError("branch exceeds the request budget; choose an earlier turn or explicitly enable compaction")
         self.agent.references.observed = self.agent._prepared_reference_observations

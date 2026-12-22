@@ -448,6 +448,11 @@
         "compact": {
           "type": "boolean"
         },
+        "compact_recent_edits": {
+          "type": "boolean",
+          "default": false,
+          "description": "With compaction enabled, omit completed edit bodies even in recent messages only to fit an oversized request. Keep full saved history."
+        },
         "trigger_ratio": {
           "type": "number",
           "minimum": 0,
@@ -1759,6 +1764,11 @@
               },
               "compact": {
                 "type": "boolean"
+              },
+              "compact_recent_edits": {
+                "type": "boolean",
+                "default": false,
+                "description": "With compaction enabled, omit completed edit bodies even in recent messages only to fit an oversized request. Keep full saved history."
               },
               "trigger_ratio": {
                 "type": "number",

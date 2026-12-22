@@ -2129,7 +2129,7 @@ class SprigApp(App[int]):
                         "/repro [偏移] 看失败消息号；show、source、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
                         "/requirements show 名称、evidence 名称、set 名称 正文、clear 名称\n"
-                        "/map [名称或路径查询] /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact\n"
+                        "/map [名称或路径查询] /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact [edits]\n"
                         "/summary（本地预览） /summary create [END]（逐次确认额外请求） /summary clear\n"
                         "/logs（当前会话日志） /log ID [OFFSET]（本地回查） /logs clear（逐次确认清理）\n"
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
@@ -2439,7 +2439,9 @@ class SprigApp(App[int]):
         if self.busy:
             self.append("\n该本地操作需要等待当前任务结束；可用 /cancel，或发送普通消息调整任务。\n")
             return
-        if argument and command not in {"/map", "/git", "/diff", "/save", "/restore", "/delete", "/add", "/prune", "/worktree", "/remove-worktree", "/integrate-worktree", "/merge-worktree", "/ref", "/unref", "/refs", "/undo-to", "/redo-to"}:
+        if command == "/compact" and argument == "edits":
+            actions[command] = "compact-edits"
+        elif argument and command not in {"/map", "/git", "/diff", "/save", "/restore", "/delete", "/add", "/prune", "/worktree", "/remove-worktree", "/integrate-worktree", "/merge-worktree", "/ref", "/unref", "/refs", "/undo-to", "/redo-to"}:
             self.append("\n该命令不接受参数；输入 /help。\n")
             return
         if command in {"/save", "/restore", "/delete"} and argument:
@@ -2543,15 +2545,21 @@ class SprigApp(App[int]):
                 self.append("\n[上下文预算；本地预览]\n" + json.dumps(self.agent.context_preview(self.messages), ensure_ascii=False, indent=2) + "\n")
             elif identity == "usage":
                 self.append("\n[请求统计；本进程与会话分列，启用保存后持久化；缺失用量为未知，继承快照不算新增消费]\n" + json.dumps(self.agent.usage_report(), ensure_ascii=False, indent=2) + "\n")
-            elif identity == "compact":
-                preview = self.agent.context_preview(self.messages, force=True)
+            elif identity in {"compact", "compact-edits"}:
+                recent = identity == "compact-edits" or self.config.compact_recent_edits
+                preview = self.agent.context_preview(self.messages, force=True, recent_edits=recent)
 
                 def compact(approved):
                     if approved is True:
                         self.agent.compact_context = True
-                        self.event("已启用请求上下文压缩；保存的完整对话保留")
+                        self.agent.compact_recent_edits = recent
+                        self.event("已启用请求上下文压缩。完整对话保留，可用 /continue 继续。")
 
-                self.push_screen(ApprovalScreen(f"按配置阈值压缩旧成功工具输出及已批准完成的旧编辑正文；限额内可保留少量完整源码快照，仍超限时折叠已完成的旧只读调用。用户要求、失败、拒绝和最近 {self.config.context_keep_recent_messages} 条消息保留。完整会话文件保留；下方为强制触发预览。\n"
+                policy = ("仍超限时可省略近期已批准完成的编辑正文，保留编辑结果。" if recent else
+                          f"保留最近 {self.config.context_keep_recent_messages} 条消息。")
+                self.push_screen(ApprovalScreen("按配置阈值压缩旧成功工具输出及已批准完成的旧编辑正文。"
+                                               "仍超限时可折叠已完成的旧只读调用。" + policy +
+                                               "用户要求、拒绝记录和完整会话文件保留。下方为强制触发预览。\n"
                                                + json.dumps(preview, ensure_ascii=False, indent=2)), compact)
             elif identity == "delete":
                 name = self.query_one("#session-name", Input).value.strip()
