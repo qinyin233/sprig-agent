@@ -1031,7 +1031,8 @@ class Tools:
         except (OSError, ValueError, ToolError):
             return False
 
-    def revalidate_resume_reads(self, observations):
+    def verified_read_sources(self, observations):
+        """Match the newest visible version per target without issuing any handles."""
         config, owner, revision = self.config, self._conversation_version, self.jobs.revision
         if (config.read_only or not config.tool_enabled("read_file") or not config.tool_enabled("edit_lines")
                 or self.jobs.unsettled()):
@@ -1058,8 +1059,11 @@ class Tools:
         if (self.config is not config or self._conversation_version != owner
                 or self.jobs.revision != revision or self.jobs.unsettled()):
             return {}
+        return verified
+
+    def revalidate_resume_reads(self, observations):
         return {source: (self.read_versions.remember(parts, source[1]), parts)
-                for source, parts in verified.items()}
+                for source, parts in self.verified_read_sources(observations).items()}
 
     @staticmethod
     def _byte_version(parts, digest):

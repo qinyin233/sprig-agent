@@ -6,7 +6,7 @@ import re
 import uuid
 
 from .edit_batch import MAX_BATCH_FILES
-from .message_origin import user_request
+from .message_origin import application_origin, user_request
 from .search import match_read_rows, source_window_mode, source_window_rows
 
 MAX_READ_VERSIONS = 128
@@ -104,6 +104,59 @@ def _visible_edit_results(function, message):
         if (isinstance(source, str) and source and valid_read_id(identity)
                 and (digest is None or isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest))):
             yield source, digest, identity
+
+
+def latest_revision_failure(messages):
+    """Locate a rejected proposal in the last complete tool batch, before any write."""
+    end = len(messages)
+    while end and application_origin(messages[end - 1]):
+        end -= 1
+    start = end
+    while start and messages[start - 1].get("role") == "tool":
+        start -= 1
+    if not start or start == end or messages[start - 1].get("role") != "assistant":
+        return
+    calls = messages[start - 1].get("tool_calls", ())
+    if len(calls) != end - start or len(calls) > MAX_BATCH_FILES:
+        return
+    eligible = {"edit_lines", "patch_files"} if len(calls) == 1 else {"edit_lines", "edit_file"}
+    failed = None
+    for index, call in enumerate(calls, start):
+        if call["function"]["name"] not in eligible or messages[index].get("tool_call_id") != call["id"]:
+            return
+        result = _object(messages[index].get("content"), MAX_RESUME_RESULT_CHARS)
+        if (result.get("changed") is not False or not result.get("error")
+                or any(key in result for key in ("approved", "outcome", "partial", "context_elided",
+                                                 "interrupted", "cancelled"))):
+            return
+        if len(calls) > 1:
+            # Only one failed preflight surrounded by skipped sibling edits is safe.
+            if result.get("batch_writes_completed") != 0:
+                return
+            if result.get("skipped") is True:
+                continue
+            if result.get("batch_preflight") != "failed" or failed is not None:
+                return
+        failed = index, call["function"], result
+    if failed is None:
+        return
+    index, function, result = failed
+    failure = result.get("edit_failure")
+    if (function["name"] == "edit_file" or result.get("skipped")
+            or not isinstance(failure, dict) or failure.get("source") != "read_id"
+            or failure.get("reason") not in ("missing_revision", "invalid_revision", "unknown_read_id",
+                                             "stale_revision")):
+        return
+    args = _object(function.get("arguments"), MAX_RESUME_RESULT_CHARS)
+    if function["name"] == "patch_files":
+        files, stopped = args.get("files"), result.get("stopped_file")
+        if (result.get("changed_files") != 0 or not isinstance(files, list)
+                or type(stopped) is not int or not 1 <= stopped <= len(files) <= MAX_BATCH_FILES):
+            return
+        args = files[stopped - 1]
+    path = args.get("path") if isinstance(args, dict) else None
+    if isinstance(path, str) and 0 < len(path) <= 4096:
+        return index, path, result
 
 
 def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit_results=False):

@@ -1,0 +1,235 @@
+"""A failed proposal can get a verified handle, never a replay or permission."""
+
+from contextlib import closing
+from dataclasses import replace
+from itertools import product
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from sprig_agent.agent import Agent
+from sprig_agent.config import Config
+from sprig_agent.context import prepare_context, request_size
+from sprig_agent.provider import Provider
+from sprig_agent.tools import Tools
+from tests.test_glob_protocols import answer, values
+from tests.test_native_protocols import backend
+from tests.test_read_versions import model_call
+
+
+EDIT = {"path": "target.txt", "edits": [{"start_line": 1, "end_line": 1, "lines": ["new"]}]}
+
+
+class RevisionRetryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.path = self.root / "target.txt"
+        self.path.write_bytes(b"old\r\n")
+        self.config = Config(self.root, "fixture", api_key="fixture-private-retry-marker")
+        self.approve = Mock(return_value=True)
+        self.tools = Tools(self.config, self.approve)
+        self.addCleanup(self.tools.close)
+
+    def test_one_proposal_after_command_expiry_across_wire_formats(self):
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(b"old\r\n")
+                captured, approvals = [], []
+
+                def expired(payload):
+                    old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
+                    return answer(protocol, stream, calls=[("expired", "edit_lines", {**EDIT, "read_id": old})])
+
+                def retry(payload):
+                    failure = next(row for row in values(payload) if "edit_failure" in row)
+                    self.assertEqual(failure["edit_failure"]["reason"], "unknown_read_id")
+                    old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
+                    fresh = failure["revalidated_read"]
+                    self.assertEqual(fresh["path"], self.path.name)
+                    self.assertNotEqual(fresh["read_id"], old)
+                    self.assertIsNone(tools.read_versions.resolve(old, (self.path.name,)))
+                    self.assertEqual(len(approvals), 1)
+                    self.assertEqual(self.path.read_bytes(), b"old\r\n")
+                    return answer(protocol, stream, calls=[("retry", "edit_lines", {**EDIT, **fresh})])
+
+                responses = [
+                    answer(protocol, stream, calls=[("source", "read_file", {"path": self.path.name})]),
+                    answer(protocol, stream, calls=[("command", "run", {"argv": [sys.executable, "-I", "-B", "-c", "pass"]})]),
+                    expired, retry, answer(protocol, stream, text="Done"),
+                ]
+                with backend(protocol, responses, captured, stream=stream) as url:
+                    config = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct")
+                    with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Update target")
+                self.assertTrue(complete)
+                self.assertEqual(len(captured), 5)
+                self.assertEqual(len(approvals), 2)
+                self.assertEqual(self.path.read_bytes(), b"new\r\n")
+                self.assertNotIn("revalidated_read", json.dumps(history))
+                self.assertNotIn("revalidated_read", json.dumps(captured[-1]["body"]))
+                self.assertIn("unknown_read_id", json.dumps(history))
+
+    def history(self, extra=None):
+        read = {"path": self.path.name}
+        observed = self.tools.read_file(**read)
+        self.tools.read_versions.clear()
+        proposal = {**EDIT, "path": self.path.name, **(extra or {})}
+        rejected = self.tools.execute("edit_lines", proposal)
+        return [{"role": "system", "content": "system"}, {"role": "user", "content": "task"},
+                model_call("read", "read_file", read),
+                {"role": "tool", "tool_call_id": "read", "content": json.dumps(observed)},
+                model_call("edit", "edit_lines", proposal),
+                {"role": "tool", "tool_call_id": "edit", "content": json.dumps(rejected)}]
+
+    def project(self, history, *, tools=None, spare=None):
+        tools = tools or self.tools
+        config = tools.config
+        agent = Agent(config, Mock(), tools, lambda _: None)
+        messages, report = prepare_context(config, history, agent.schemas)
+        if spare is not None:
+            report["budget_bytes"] = report["after_bytes"] + spare
+        agent._show_edit_reads(messages, report, agent.schemas)
+        self.assertEqual(request_size(config, messages, agent.schemas), report["after_bytes"])
+        self.assertLessEqual(report["after_bytes"], report["budget_bytes"])
+        return next(json.loads(row["content"]) for row in messages if row.get("tool_call_id") == "edit")
+
+    def test_patch_preflight_rechecks_only_failed_target_from_visible_search(self):
+        (self.root / "other.txt").write_bytes(b"old\n")
+        result = self.tools.grep("old")
+        ids = {row["path"]: row["read_id"] for row in result["match_reads"]}
+        files = [{"path": name, "read_id": ids["other.txt"], "patch": "@@\n-old\n+new\n"}
+                 for name in ("other.txt", "target.txt")]
+        rejected = self.tools.execute("patch_files", {"files": files})
+        self.assertEqual(rejected["stopped_file"], 2)
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"},
+                   model_call("find", "grep", {"pattern": "old"}),
+                   {"role": "tool", "tool_call_id": "find", "content": json.dumps(result)},
+                   model_call("edit", "patch_files", {"files": files}),
+                   {"role": "tool", "tool_call_id": "edit", "content": json.dumps(rejected)}]
+        with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as read:
+            projected = self.project(history)
+            self.assertEqual(projected["revalidated_read"], {"path": "target.txt", "read_id": ids["target.txt"]})
+            self.assertEqual([call.args[0] for call in read.call_args_list], ["target.txt"])
+        self.assertEqual(projected["stopped_file"], 2)
+        self.approve.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"old\r\n")
+
+    def test_retry_requires_a_wholly_unapplied_batch(self):
+        history = self.history()
+        other = {"path": "other.txt", "old": "before", "new": "after"}
+        call = model_call("other", "edit_file", other)["tool_calls"][0]
+        history[4]["tool_calls"].insert(0, call)
+        receipt = {"approved": True, "changed": True, "path": "other.txt"}
+        history.insert(5, {"role": "tool", "tool_call_id": "other", "content": json.dumps(receipt)})
+        with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as read:
+            self.assertNotIn("revalidated_read", self.project(history))
+            read.assert_not_called()
+
+        (self.root / "other.txt").write_text("before", encoding="utf-8")
+        self.tools.instructions.mark_served(self.tools.instructions.context())
+        with self.tools.edit_batch([("edit_file", other, None), ("edit_lines", EDIT, None)]) as blocked:
+            self.assertTrue(blocked[0]["skipped"])
+            self.assertEqual(blocked[1]["batch_preflight"], "failed")
+            for row, result in zip(history[5:], blocked):
+                row["content"] = json.dumps(result)
+        self.assertEqual(self.project(history)["revalidated_read"]["path"], "target.txt")
+        self.approve.assert_not_called()
+
+    def test_never_falls_back_to_earlier_digest_or_hidden_source(self):
+        history = self.history()
+        self.path.write_bytes(b"intermediate\n")
+        alias = "./" + self.path.name
+        newer = self.tools.read_file(alias)
+        self.path.write_bytes(b"old\r\n")
+        self.tools.read_versions.clear()
+        history[4:4] = [model_call("newer", "read_file", {"path": alias}),
+                        {"role": "tool", "tool_call_id": "newer", "content": json.dumps(newer)}]
+        self.assertNotIn("revalidated_read", self.project(history))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        with closing(Tools(replace(self.config, api_key="old"), self.approve)) as tools:
+            self.assertNotIn("revalidated_read", self.project(history[:4] + history[6:], tools=tools))
+            self.assertEqual(tools.read_versions.snapshot(), ())
+
+    def test_cancellation_and_unsettled_jobs_during_recheck_issue_nothing(self):
+        history = self.history()
+        with patch.object(self.tools, "_read_validated", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.project(history)
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        with patch.object(self.tools, "jobs", revision=self.tools.jobs.revision) as jobs:
+            jobs.unsettled.side_effect = [False, True]
+            self.assertNotIn("revalidated_read", self.project(history))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+
+    def test_stale_version_or_refusal_does_not_offer_a_retry(self):
+        history = self.history()
+        fresh = self.tools.read_file(self.path.name)
+        proposal = {**EDIT, "read_id": fresh["read_id"]}
+        history[3]["content"] = json.dumps(fresh)
+        history[4] = model_call("edit", "edit_lines", proposal)
+        self.approve.return_value = False
+        for raw in (b"old\r\n", b"external\n"):
+            self.path.write_bytes(raw)
+            history[5]["content"] = json.dumps(self.tools.execute("edit_lines", proposal))
+            with patch.object(self.tools, "verified_read_sources") as verify:
+                self.assertNotIn("revalidated_read", self.project(history))
+                verify.assert_not_called()
+        self.approve.assert_called_once()
+
+    def test_missing_and_malformed_ids_require_new_approval_and_version_checks(self):
+        for args in ({}, {"read_id": "incorrect"}):
+            self.path.write_bytes(b"old\r\n")
+            history = self.history(args)
+            fresh = self.project(history)["revalidated_read"]
+            self.approve.assert_not_called()
+            self.approve.return_value = False
+            self.assertFalse(self.tools.edit_lines(**EDIT, read_id=fresh["read_id"])["approved"])
+            self.approve.assert_called_once()
+            self.assertEqual(self.path.read_bytes(), b"old\r\n")
+            self.path.write_bytes(b"another author\n")
+            stale = self.tools.edit_lines(**EDIT, read_id=fresh["read_id"])
+            self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+            self.approve.assert_called_once()
+            self.approve.reset_mock()
+
+    def test_no_handle_when_file_or_privacy_changed_or_background_unsettled(self):
+        history = self.history()
+        self.path.write_bytes(b"different\n")
+        self.assertNotIn("revalidated_read", self.project(history))
+        self.path.write_bytes(b"old\r\n")
+        with patch.object(self.tools.jobs, "unsettled", return_value=True):
+            self.assertNotIn("revalidated_read", self.project(history))
+        (self.root / ".sprigignore").write_text("target.txt\n", encoding="utf-8")
+        self.assertNotIn("revalidated_read", self.project(history))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
+    def test_no_hidden_handles_when_request_or_result_budget_is_tight(self):
+        history = self.history()
+        self.assertNotIn("revalidated_read", self.project(history, spare=1))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.path = self.path.rename(self.root / ("long-name-" * 5 + ".txt"))
+        history = self.history()
+        with closing(Tools(replace(self.config, max_output=256), self.approve)) as tools:
+            self.assertNotIn("revalidated_read", self.project(history, tools=tools))
+            self.assertEqual(tools.read_versions.snapshot(), ())
+
+    def test_no_read_across_steering_elision_incomplete_batches_or_disabled_tools(self):
+        history = self.history()
+        guidance = {"role": "user", "content": "Stop editing"}
+        elided = {**history[3], "content": json.dumps({**json.loads(history[3]["content"]), "context_elided": True})}
+        with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as read:
+            for candidate in ([*history, guidance], [*history[:4], guidance, *history[4:]],
+                              [*history[:3], elided, *history[4:]], [*history, history[-1]]):
+                self.assertNotIn("revalidated_read", self.project(candidate))
+            read.assert_not_called()
+        for settings in ({"read_only": True}, {"disabled_tools": ("read_file",)}, {"disabled_tools": ("edit_file",)}):
+            with closing(Tools(replace(self.config, **settings), self.approve)) as tools:
+                with patch.object(tools, "_read_validated", wraps=tools._read_validated) as read:
+                    self.assertNotIn("revalidated_read", self.project(history, tools=tools))
+                    read.assert_not_called()

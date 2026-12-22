@@ -16,7 +16,7 @@ from .json_budget import JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
-from .revisions import ReadVersions, recent_visible_reads
+from .revisions import ReadVersions, latest_revision_failure, recent_visible_reads
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
 from .runtime import RuntimeEvent, tool_outcome
@@ -1032,6 +1032,9 @@ class Agent:
         if not isinstance(self.tools, Tools) or self.config.read_only:
             return
         names = {schema["function"]["name"] for schema in schemas}
+        if {"read_file", "edit_lines"} <= names and (failed := latest_revision_failure(messages)):
+            self._show_revision_retry(messages, report, schemas, *failed)
+            return  # A cached ID may refer to the very version that just failed.
         closing = bool(self.config.checks and step and 0 <= self.config.max_steps - step <= 1)
         show_ids = "edit_lines" in names and (closing or recovering_output or self.work_progress.inspection_rounds >= 3)
         show_python = {"run", "read_file"} <= names
@@ -1064,6 +1067,47 @@ class Agent:
         report["before_bytes"] += size - report["after_bytes"]
         report["after_bytes"] = size
 
+    def _show_revision_retry(self, messages, report, schemas, index, path, result):
+        if result["edit_failure"]["reason"] == "stale_revision":
+            return
+        observations = recent_visible_reads(messages[:index], self._check_cancelled, include_edit_results=True)
+        key = path_key(PurePosixPath(path).parts)
+        source = next((row for row in observations if path_key(PurePosixPath(row[0]).parts) == key), None)
+        if not source or source[1] is None or PurePosixPath(source[0]) != PurePosixPath(path):
+            return
+        parts = self.tools.verified_read_sources([source]).get((source[0], source[1]))
+        if parts is None:
+            return
+
+        def offer(identity):
+            retry = {"path": path, "read_id": identity}
+            value = {**result, "revalidated_read": retry,
+                     "error": "Rejected. Propose a new edit only for observed lines. Fresh approval required."}
+            value.pop("detail", None)  # The original diagnostic may direct a redundant reread.
+            if (redact(value, self.config.secrets) != value
+                    or not self._fit_tool_observation(messages, report, schemas, index, value)):
+                raise ToolError("No room for a revalidated read")
+
+        try:
+            self.tools.read_versions.remember(parts, source[1], validate=offer)
+        except ToolError:
+            pass  # No new handle or eviction if the next request cannot show it.
+
+    def _fit_tool_observation(self, messages, report, schemas, index, value):
+        content = json.dumps(value, ensure_ascii=False)
+        if len(content.encode("utf-8")) > self.config.max_output:
+            return False
+        original = messages[index]
+        messages[index] = {**original, "content": content}
+        size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
+        if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
+                and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
+            messages[index] = original
+            return False
+        report["before_bytes"] += size - report["after_bytes"]
+        report["after_bytes"] = size
+        return True
+
     def _show_check_locations(self, messages, report, schemas):
         if (not self.config.checks or not isinstance(self.tools, Tools)
                 or not any(schema["function"]["name"] == "read_file" for schema in schemas)):
@@ -1077,21 +1121,11 @@ class Agent:
             return
         # Annotate the tool observation for this request only. Source text
         # still requires the model to make its own normal read_file call.
-        original = messages[index]
         for count in range(len(rows), 0, -1):
             value = {**result, "suggested_read_file": [args for args, _ in rows[:count]],
                      "source_scope": "Current workspace only. External tests or earlier versions may differ."}
-            content = json.dumps(value, ensure_ascii=False)
-            if len(content.encode("utf-8")) > self.config.max_output:
-                continue
-            messages[index] = {**original, "content": content}
-            size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
-            if size <= report["budget_bytes"] and (not self.compact_context or report["compaction_triggered"]
-                    or size < self.config.max_context_bytes * self.config.context_trigger_ratio):
-                report["before_bytes"] += size - report["after_bytes"]
-                report["after_bytes"] = size
+            if self._fit_tool_observation(messages, report, schemas, index, value):
                 return
-        messages[index] = original
 
     def _apply_patch_files(self, arguments):
         if not any(schema["function"]["name"] == "patch_files" for schema in self._offered_schemas):
