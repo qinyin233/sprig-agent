@@ -1,5 +1,7 @@
 # 固定 Click 仓库任务
 
+2026 年 12 月 22 日，Sprig `5724d3d` 配合 USTC `deepseek-flash-2` 在 8 次请求内从 635/642 提高到 642/642，公开异常契约和独立复验通过。Windows 和 WSL 均用同一候选回放了 21 个测试文件。Windows 上另查了异常构造器的兼容性。[8 轮实测和扩展检查](live-evaluation-click-eight-20261222.md)
+
 2026 年 12 月 12 日，Sprig `c01532c` 配合 USTC `deepseek-flash-2` 在 16 次模型请求内完成任务。最终及独立后置验收均为 642/642，零跳过，公开异常契约通过。同一版本的三组 8 轮对照均停在原始基线。[模型、客户端和轮次对照](live-evaluation-click-controls-20261212.md)
 
 此入口让 Sprig 和 mini-SWE-agent 2.4.6 从同一 Click 源码快照、任务文字和外部验收开始，各自保留正常行动循环。任务来自 [Click #3107](https://github.com/pallets/click/issues/3107)，行为与验收参考 [#3228](https://github.com/pallets/click/pull/3228)：增加拼错子命令的建议，统一命令和选项错误格式，并导出独立的 `NoSuchCommand` 异常。它为实际模型对照提供入口，当前校准和脚本回复测试都不是模型成绩。
