@@ -336,10 +336,18 @@ def _overlaps(span, windows):
                for window in windows)
 
 
+def _plain_file_read(arguments):
+    return (set(arguments) <= {"path", "offset", "line_numbers", "image", "clip_eof"}
+            and type(arguments.get("offset", 1)) is int and arguments.get("offset", 1) == 1
+            and all(arguments.get(key, False) is False for key in ("line_numbers", "image", "clip_eof")))
+
+
 def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call, check_cancelled):
     """Find pages the model explicitly advanced past in the current turn."""
     last_user = next((index for index in range(len(messages) - 1, -1, -1) if user_request(messages[index])), -1)
-    pages, continued = {}, set()
+    # Find actual continuation requests first. A large ordinary read in the
+    # protected tail should never need decoding just to discover its type.
+    reads, latest = [], {}
     for identity, (index, content) in results.items():
         if check_cancelled:
             check_cancelled()
@@ -349,14 +357,31 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
             continue
         arguments = _result(function.get("arguments")) or {}
         path, cursor = arguments.get("path"), arguments.get("cursor")
-        if not isinstance(path, str) or not isinstance(cursor, str):
+        if not isinstance(path, str):
             continue
+        if isinstance(cursor, str):
+            if cursor != "start":
+                latest[path] = call_index
+        elif not _plain_file_read(arguments):
+            continue
+        reads.append((identity, index, call_index, content, path, cursor))
+
+    pages, continued = {}, set()
+    for identity, index, call_index, content, path, cursor in reads:
+        if check_cancelled:
+            check_cancelled()
         previous = pages.get((path, cursor))
         if previous is not None and previous[0] >= call_index:
             previous = None  # Calls in a single model response have not seen their siblings' results.
+        if previous is None and index >= latest.get(path, -1):
+            continue
         if identity == pending_byte_call:
             if previous is not None:
                 continued.add(previous[0])  # Only used to size the possible successful next page.
+            continue
+        # Only the automatic byte fallback can link a plain read to a later
+        # cursor. Confirm the actual fields and version after this cheap filter.
+        if cursor is None and (not isinstance(content, str) or '"next_cursor"' not in content or '"byte_offset"' not in content):
             continue
         page = _result(content)
         if (not _successful(page) or page.get("path") != path or "read_id" in page
@@ -366,6 +391,8 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
             ("byte_offset", "end_byte_offset", "total_bytes", "sha256", "next_cursor"))
         if (any(type(position) is not int for position in (start, end, total)) or not 0 <= start < end <= total
                 or not isinstance(digest, str) or len(digest) != 64):
+            continue
+        if cursor is None and start != 0:
             continue
         if previous is not None and (start, total, digest) == previous[1:]:
             continued.add(previous[0])

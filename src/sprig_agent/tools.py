@@ -144,7 +144,7 @@ class ToolError(Exception):
 
 
 class _RangeOutputLimit(ToolError):
-    """The complete numbered payload exceeds the configured output cap."""
+    """The requested source result does not fit its output or wire budget."""
 
 
 class _WorkspacePathMissing(FileNotFoundError):
@@ -339,7 +339,14 @@ class Tools:
 
     def _wire_budget_for(self, *names):
         scoped_name, budget = self._page_wire_budget
-        return budget if scoped_name in names else None
+        if scoped_name not in names:
+            return None
+        if callable(budget):
+            # File reads register directory guidance before sizing. Reuse
+            # that single measurement throughout the prefix search.
+            budget = budget()
+            self._page_wire_budget = scoped_name, budget
+        return budget
 
     def request_approval(self, description):
         observer = self._action_observer
@@ -853,7 +860,35 @@ class Tools:
         if ranged or numbered:
             return self._read_result(parts, self._read_page(path, offset, limit or 2000, line_numbers=numbered))
         with self._open_read(path) as handle:
+            opened = os.fstat(handle.fileno())
             raw = handle.read(self.config.max_output + 1)
+            try:
+                return self._read_prefix(path, parts, raw)
+            except _RangeOutputLimit:
+                # A plain prefix too big for the next request can still yield
+                # a useful page. Finish validating the *same* open file first.
+                raw, text = self._validated_contents(handle, opened, MAX_READ, raw)
+        if any(secret in text for secret in self.config.secrets):
+            raise ToolError("file contains configured credentials or protected values; paging refused")
+        self._parts(path)
+        # Only reserve space for continuation/patch_files when the original
+        # result already exceeded the budget. Prefer even one whole line to
+        # a byte page if giving back the reserve makes that possible.
+        budget = self._wire_budget_for("read_file")
+        reduced = budget - min(1024, max(0, budget - 1024))
+        page = self._line_page(path, raw, text, 1, 2000)
+        if not page["line_truncated"]:
+            page["range_complete"] = not page["truncated"]
+            for allowance in dict.fromkeys((reduced, budget)):
+                with self.limit_page("read_file", allowance):
+                    try:
+                        return self._read_result(parts, page)
+                    except _RangeOutputLimit:
+                        continue
+        with self.limit_page("read_file", reduced):
+            return self._byte_page(path, parts, raw, 0)
+
+    def _read_prefix(self, path, parts, raw):
         truncated = len(raw) > self.config.max_output
         if truncated:
             # A byte cap may bisect a UTF-8 character. Ignore only that trailing fragment.
@@ -880,7 +915,7 @@ class Tools:
             if self._file_result_fits(value):
                 return value
             if "end_line" not in value or value["line_truncated"]:
-                raise ToolError(FILE_PAGE_BUDGET_ERROR)
+                raise _RangeOutputLimit(FILE_PAGE_BUDGET_ERROR)
             lines = list(io.StringIO(value["content"], newline=""))
 
             def page(count):
@@ -956,7 +991,7 @@ class Tools:
     def _fit_file_prefix(self, maximum, render):
         best = self._largest_prefix(1, maximum, render, self._file_result_fits)
         if best is None:
-            raise ToolError(FILE_PAGE_BUDGET_ERROR)
+            raise _RangeOutputLimit(FILE_PAGE_BUDGET_ERROR)
         return best
 
     def _read_validated(self, path, *, scan_limit=MAX_READ):
@@ -964,23 +999,25 @@ class Tools:
         # clean line must not bypass the credential/binary policy elsewhere.
         if type(scan_limit) is not int or not 0 < scan_limit <= MAX_READ:
             raise ToolError("invalid source scan limit")
-        raw = bytearray()
+        with self._open_read(path) as handle:
+            return self._validated_contents(handle, os.fstat(handle.fileno()), scan_limit)
+
+    def _validated_contents(self, handle, opened, scan_limit, prefix=b""):
         error = ("ranged read exceeds the 8 MiB scan limit" if scan_limit == MAX_READ else
                  "read exceeds the 512 KiB scan limit; use ordinary ranged reads or byte pages")
-        with self._open_read(path) as handle:
-            opened = os.fstat(handle.fileno())
-            if opened.st_size > scan_limit:
+        if opened.st_size > scan_limit:
+            raise ToolError(error)
+        raw = bytearray(prefix)
+        while True:
+            self._check_cancelled()
+            chunk = handle.read(min(65536, scan_limit - len(raw) + 1))
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if len(raw) > scan_limit:
                 raise ToolError(error)
-            while True:
-                self._check_cancelled()
-                chunk = handle.read(min(65536, scan_limit - len(raw) + 1))
-                if not chunk:
-                    break
-                raw.extend(chunk)
-                if len(raw) > scan_limit:
-                    raise ToolError(error)
-            if len(raw) != opened.st_size or self._revision(os.fstat(handle.fileno())) != self._revision(opened):
-                raise ToolError("file changed while reading; retry the read")
+        if len(raw) != opened.st_size or self._revision(os.fstat(handle.fileno())) != self._revision(opened):
+            raise ToolError("file changed while reading; retry the read")
         self._check_cancelled()
         text = self._decode(raw)
         return raw, text
@@ -1103,6 +1140,9 @@ class Tools:
         # across separately redacted pages. Never expose such pages or hashes.
         if any(secret in text for secret in self.config.secrets):
             raise ToolError("file contains configured credentials or protected values; byte paging refused")
+        return self._byte_page(path, parts, raw, offset, expected)
+
+    def _byte_page(self, path, parts, raw, offset, expected=None):
         digest = hashlib.sha256(raw).hexdigest()
         # Cursors are read-only content references, separate from edit read_ids.
         # Revalidate bytes and privacy even after a new run or restored session.

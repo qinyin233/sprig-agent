@@ -3,6 +3,7 @@
 import copy
 from dataclasses import replace
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from itertools import chain, islice
 import json
 import os
@@ -26,7 +27,7 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
                       binding_digest, closed_end, fingerprint, history_page, project as project_summary,
                       summary_fields, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
-from .exploration import EXPLORE_SCHEMA, available as exploration_available, explore
+from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
 from .work_progress import WorkProgress, request_guidance
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
 from .questions import QUESTION_SCHEMA
@@ -833,7 +834,7 @@ class Agent:
 
     def _execute_model_tool(self, name, arguments, *, page_wire_budget=None):
         if name == "explore":
-            return explore(self, arguments)
+            return explore(self, arguments, wire_budget=page_wire_budget)
         if name == "run_check" and not any(row["function"]["name"] == name for row in self._offered_schemas):
             return {"error": "no configured check was offered in this request"}
         if name in {"git_status", "git_diff"} and not any(
@@ -1216,6 +1217,9 @@ class Agent:
         history = [*messages, *({"role": "tool", "tool_call_id": call["id"],
                                 "content": placeholders.get(call["function"]["name"], "{}")}
                                for call in pending_calls)]
+        name = pending_calls[0]["function"]["name"]
+        if name == "read_file":
+            self._refresh_instructions(history)  # Preview only. Never mark these rules served here.
         request = self._request_messages(history, step, reference_context=self._prepared_reference_context)
         pending_byte_call = pending_calls[0]["id"] if byte_page else None
         projected, report = self.project_context(request, pending_byte_call=pending_byte_call)
@@ -1223,7 +1227,6 @@ class Agent:
         self._request_schemas(projected, report)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
-        name = pending_calls[0]["function"]["name"]
         if (byte_page or name in DISCOVERY_RESULT_FIELDS) and step < self.config.max_steps:
             # Reserve space for a subsequent cursor request or targeted read.
             available -= min(1024, max(0, available - 1024 * page_count))
@@ -1882,6 +1885,8 @@ class Agent:
                     "search": SEARCH_RESULT_BUDGET_ERROR, "grep": SEARCH_RESULT_BUDGET_ERROR,
                     **dict.fromkeys(DISCOVERY_RESULT_FIELDS, DISCOVERY_RESULT_BUDGET_ERROR),
                 }
+                if exploration_available(self.config):
+                    budget_errors["explore"] = EXPLORE_BUDGET_ERROR
                 page_errors.update((name, error) for name, error in budget_errors.items() if self.config.tool_enabled(name))
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)
             with batch as blocked:
@@ -1904,10 +1909,13 @@ class Agent:
                             result = blocked[index]
                         elif error is not None:
                             result = error
-                        elif name in page_errors and not (name == "read_file" and arguments.get("image") is True):
-                            budget = self._page_wire_budget(messages, calls[index:], min(step + 1, self.config.max_steps),
-                                                            page_errors, byte_page=name == "read_file" and "cursor" in arguments)
-                            result = self._execute_model_tool(name, arguments, page_wire_budget=budget)
+                        elif (name in page_errors and isinstance(arguments, dict)
+                              and not (name == "read_file" and arguments.get("image") is True)):
+                            measure = partial(
+                                self._page_wire_budget, messages, calls[index:], min(step + 1, self.config.max_steps), page_errors,
+                                byte_page=name == "read_file" and "cursor" in arguments)
+                            result = self._execute_model_tool(name, arguments,
+                                                              page_wire_budget=measure if name == "read_file" else measure())
                         elif name == "patch_files":
                             result, patch_guidance = self._apply_patch_files(arguments)
                         elif name == "run" and isinstance(self.tools, Tools):

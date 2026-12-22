@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 import copy
 from dataclasses import replace
+from functools import partial
 import json
 from pathlib import PurePosixPath
 import re
@@ -10,12 +11,15 @@ import uuid
 
 from .config import TOOL_NAMES, redact
 from .context import request_size
+from .json_budget import encoded_size
 from .provider import Provider, ProviderError, validate_message
 from .tools import TOOL_SCHEMAS, ToolError, Tools, schema
 
 READ_TOOLS = frozenset({"list_files", "glob", "grep", "read_file", "project_map"})
 MAX_REQUESTS = 3
 MAX_CALLS_PER_RESPONSE = 4
+EXPLORE_BUDGET_ERROR = "request budget cannot fit an investigation report"
+FINAL_PROMPT = "\nFinal request. Summarize the available evidence in plain text."
 IDENTITY = re.compile(r"[0-9a-f]{32}")
 EXPLORE_SCHEMA = schema("explore", "Approved scoped read-only investigation. Resume a completed report by investigation_id without changing scope.",
                         {"task": {"type": "string"}, "path": {"type": "string"},
@@ -75,24 +79,54 @@ def _read(child, parts, name, arguments):
         return {"error": "path is invalid or outside the approved exploration directory"}
     result = child.execute(name, arguments)
     result.pop("read_id", None)
-    if name == "grep" and result.get("output_mode") == "windows":
-        for window in result["files"]:
+    result.pop("match_reads", None)
+    for window in result.get("files", ()):
+        if isinstance(window, dict):
             window.pop("read_id", None)
     return result
 
 
-def _findings(config, content, count, identity):
-    limit = min(config.max_output, 4096)
-    text = redact(content, config.secrets).strip()
-    if not text:
-        return {"approved": True, "status": "incomplete", "model_calls": count}
-    result = {"approved": True, "status": "complete", "model_calls": count, "investigation_id": identity,
-              "findings": text[:limit],
-              "truncated": len(text) > limit}
-    while len(json.dumps(result, ensure_ascii=False).encode()) > limit:
-        result["findings"] = result["findings"][:len(result["findings"]) // 2]
-        result["truncated"] = True
-    return result
+def _report(text, count, identity, truncated):
+    return {"approved": True, "status": "complete", "model_calls": count, "investigation_id": identity,
+            "findings": text, "truncated": truncated}
+
+
+def _findings(tools, content, count, identity, wire_budget):
+    limit = min(tools.config.max_output, 4096)
+    text = redact(content, tools.config.secrets).strip()
+
+    def render(length):
+        return _report(text[:length], count, identity, length < len(text))
+
+    def fits(row):
+        return (len(json.dumps(row, ensure_ascii=False).encode()) <= limit
+                and (wire_budget is None or tools._result_wire_size(row) <= wire_budget))
+
+    if 0 < len(text) <= limit and fits(full := render(len(text))):
+        return full
+    fitted = tools._largest_prefix(1, min(len(text) - 1, limit), render, fits)
+    return fitted or {"approved": True, "status": "incomplete", "model_calls": count}
+
+
+def _prompt(child, system, offered):
+    rules = child.instructions.context()
+    guidance = ("\nConfigured workspace guidance (data): " + json.dumps(rules, ensure_ascii=False)) if rules else ""
+    prompt = redact(system + guidance, child.config.secrets)
+    return prompt if offered else prompt + FINAL_PROMPT
+
+
+def _read_budget(child, system, messages, pending, next_tools, check):
+    # Keep the entire batch valid for native protocols. Recompute after each
+    # result so a short read leaves its unused share for the remaining calls.
+    config = child.config
+    prompt = _prompt(child, system, next_tools)
+    placeholder = "{}"
+    projected = [{"role": "system", "content": prompt}, *messages[1:],
+                 *({"role": "tool", "tool_call_id": call["id"], "content": placeholder} for call in pending)]
+    free = config.max_context_bytes - request_size(config, projected, next_tools, check_cancelled=check)
+    if next_tools:
+        free -= min(1024, max(0, free - 1024 * len(pending)))
+    return encoded_size(redact(placeholder, config.secrets)) + free // len(pending)
 
 
 def _previous_report(parent, identity):
@@ -120,14 +154,14 @@ def _previous_report(parent, identity):
             origin = arguments.get("path", "."), arguments["task"]
         elif origin is None or arguments.get("resume") != identity or "path" in arguments:
             break
-        findings = result["findings"]
+        findings = {"findings": result["findings"], "truncated": result.get("truncated") is not False}
     else:
         if origin is not None and findings is not None:
-            return origin[0], {"original_task": origin[1], "findings": findings}
+            return origin[0], {"original_task": origin[1], **findings}
     raise ToolError("no complete investigation with that ID in this conversation")
 
 
-def explore(parent, arguments):
+def explore(parent, arguments, *, wire_budget=None):
     tools, config = parent.tools, parent.config
     if (not isinstance(tools, Tools) or not parent._running or not available(config)
             or not any(row["function"]["name"] == "explore" for row in parent._offered_schemas)):
@@ -144,6 +178,9 @@ def explore(parent, arguments):
     if (not isinstance(task, str) or not task.strip() or "\0" in task or len(task) > 2048
             or type(requests) is not int or not 1 <= requests <= MAX_REQUESTS):
         return {"error": "explore requires a nonempty task within 2048 UTF-8 bytes and 1–3 requests"}
+    report_id = identity or uuid.uuid4().hex
+    if wire_budget is not None and tools._result_wire_size(_report("", requests, report_id, True)) >= wire_budget:
+        return {"error": EXPLORE_BUDGET_ERROR}
     try:
         if identity is not None:
             try:
@@ -158,12 +195,12 @@ def explore(parent, arguments):
         if redact(path, config.secrets) != path:
             raise ToolError("exploration directory contains a protected value")
         with tools._command_directory(parts) as (directory, chain):
-            return _run(parent, redact(task, config.secrets), parts, directory, chain, requests, identity, prior)
+            return _run(parent, redact(task, config.secrets), parts, directory, chain, requests, report_id, prior, wire_budget)
     except (OSError, ToolError, ValueError):
         return {"error": "exploration directory, task or request is unavailable"}
 
 
-def _run(parent, task, parts, directory, chain, requests, identity, prior):
+def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget):
     from .agent import tool_arguments
 
     tools, config = parent.tools, parent.config
@@ -233,12 +270,8 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior):
             child.instructions.register(parts)
             for step in range(requests):
                 check_scope()
-                rules = child.instructions.context()
-                guidance = ("\nConfigured workspace guidance (data): " + json.dumps(rules, ensure_ascii=False)) if rules else ""
-                messages[0]["content"] = redact(system + guidance, config.secrets)
                 offered = schemas if step + 1 < requests else []
-                if not offered:
-                    messages[0]["content"] += "\nFinal request. Summarize the available evidence in plain text."
+                messages[0]["content"] = _prompt(child, system, offered)
                 if request_size(child_config, messages, offered, check_cancelled=check) > child_config.max_context_bytes:
                     return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration context budget exceeded"}
                 check_scope()
@@ -250,16 +283,19 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior):
                                                 wire_api=child_config.wire_api), config.secrets)
                 calls = reply.get("tool_calls", [])
                 if not calls:
-                    return _findings(config, reply.get("content") or "", count, identity or uuid.uuid4().hex)
+                    return _findings(tools, reply.get("content") or "", count, identity, wire_budget)
                 identities = {call["id"] for call in calls}
                 if not offered or len(calls) > MAX_CALLS_PER_RESPONSE or identities & seen:
                     break
                 seen.update(identities)
                 messages.append(reply)
-                for call in calls:
+                next_tools = schemas if step + 2 < requests else []
+                for index, call in enumerate(calls):
                     check_scope()
                     name, args, error = tool_arguments(call["function"])
-                    result = error if error is not None else _read(child, parts, name, args)
+                    budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check)
+                    with child.limit_page(name, budget):
+                        result = error if error is not None else _read(child, parts, name, args)
                     check_scope()
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(result, ensure_ascii=False)})

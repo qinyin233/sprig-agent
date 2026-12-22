@@ -29,6 +29,108 @@ def chat_reply(*, text=None, calls=()):
 
 
 class ExplorationTests(unittest.TestCase):
+    def test_no_space_for_parent_report_does_not_request_approval_or_spend_child_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(Path(directory), "fixture", max_steps=2, explore_enabled=True)
+            approve = Mock(side_effect=AssertionError("unusable investigation requested approval"))
+            provider = Mock()
+            provider.complete.side_effect = [chat_reply(calls=[("ask", "explore", {"task": "Inspect"})]),
+                                              chat_reply(text="No report")]
+            with closing(Tools(config, approve)) as tools:
+                agent = Agent(config, provider, tools, lambda _: None)
+                with patch.object(agent, "_page_wire_budget", return_value=100):
+                    history, done = agent.run("Inspect")
+            self.assertTrue(done)
+            self.assertIn("cannot fit an investigation report", report(history)["error"])
+            self.assertEqual(provider.complete.call_count, 2)
+            approve.assert_not_called()
+
+    def test_four_large_reads_and_escaped_findings_fit_separate_child_and_parent_budgets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "src" / "lib"
+            folder.mkdir(parents=True)
+            (folder / "AGENTS.md").write_bytes(b"NESTED_RULE " + b"a" * 3200)
+            paths = [f"src/lib/{name}.py" for name in "abcd"]
+            for path in paths:
+                (root / path).write_bytes(("LOCAL_CHILD_VALUE = 1\r\n" + '# 中文 "x\\y"\r\n' * 1200).encode())
+            long_report = "Found four definitions. " + '记录\t"\\' * 1600
+            for protocol in ("chat_completions", "messages", "responses"):
+                for stream in (False, True):
+                    with self.subTest(protocol=protocol, stream=stream):
+                        captured, approvals = [], []
+                        responses = [
+                            answer(protocol, stream, calls=[("inspect", "explore", {
+                                "path": "src", "task": "Find values", "requests": 2})]),
+                            answer(protocol, stream, calls=[("read" + str(i), "read_file", {"path": path})
+                                                            for i, path in enumerate(paths)]),
+                            answer(protocol, stream, text=long_report), answer(protocol, stream, text="Done"),
+                        ]
+                        with backend(protocol, responses, captured, stream=stream) as url:
+                            config = Config(root, "fixture", base_url=url, wire_api=protocol, stream=stream, proxy="direct",
+                                            max_steps=2, max_context_bytes=16384, explore_enabled=True)
+                            with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
+                                agent = Agent(config, Provider(config), tools, lambda _: None)
+                                history, done = agent.run("PARENT_ONLY " + "x" * 6000)
+                                self.assertEqual(tools.read_versions.snapshot(), ())
+                        self.assertTrue(done)
+                        self.assertEqual(len(approvals), 1)
+                        self.assertEqual(len(captured), 4)
+                        self.assertTrue(all(item["bytes"] <= 16384 for item in captured))
+                        self.assertEqual(agent.usage_ledger.report()["attempts"], 4)
+                        final = captured[2]["body"]
+                        self.assertNotIn("PARENT_ONLY", json.dumps(final))
+                        self.assertNotIn("read_id", json.dumps(final))
+                        self.assertIn("NESTED_RULE", json.dumps(final))
+                        self.assertFalse(final.get("tools"))
+                        pages = [row for row in values(final) if "end_line" in row]
+                        self.assertEqual([row["path"] for row in pages], paths)
+                        self.assertTrue(all(row["content"].startswith("LOCAL_CHILD_VALUE = 1\r\n")
+                                            and row["truncated"] and not row["line_truncated"] for row in pages))
+                        result = report(history)
+                        self.assertEqual(result["status"], "complete")
+                        self.assertEqual(result["model_calls"], 2)
+                        self.assertTrue(result["truncated"])
+                        self.assertTrue(result["findings"].startswith("Found four definitions. "))
+                        self.assertTrue(long_report.startswith(result["findings"]))
+                        self.assertIn(result, list(values(captured[3]["body"])))
+                        for private in ("NESTED_RULE", "LOCAL_CHILD_VALUE"):
+                            self.assertNotIn(private, json.dumps(history))
+                            self.assertNotIn(private, json.dumps(captured[3]["body"]))
+
+    def test_scoped_map_and_grep_do_not_pass_edit_handles_to_child_or_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sample.py").write_bytes(b"def target():\n    return 7\n")
+            captured = []
+            responses = [
+                answer("messages", False, calls=[("ask", "explore", {"task": "Inspect target"})]),
+                answer("messages", False, calls=[
+                    ("map", "project_map", {"query": "target", "include_source": True}),
+                    ("grep", "grep", {"pattern": "target"}),
+                ]),
+                answer("messages", False, calls=[("read", "read_file", {"path": "sample.py"})]),
+                answer("messages", False, text="Found a function"), answer("messages", False, text="Done"),
+            ]
+            with backend("messages", responses, captured) as url:
+                config = Config(root, "fixture", base_url=url, wire_api="messages", proxy="direct",
+                                max_steps=2, max_context_bytes=16384, explore_enabled=True)
+                with closing(Tools(config, lambda _: True)) as tools:
+                    history, done = Agent(config, Provider(config), tools, lambda _: None).run("Explore")
+                    self.assertEqual(tools.read_versions.snapshot(), ())
+            self.assertTrue(done)
+            self.assertEqual(report(history)["model_calls"], 3)
+            self.assertEqual(len(captured), 5)
+            self.assertTrue(captured[2]["body"]["tools"])
+            self.assertFalse(captured[3]["body"].get("tools"))
+            self.assertTrue(any(row.get("matches") for row in values(captured[2]["body"])))
+            self.assertIn("return 7", json.dumps(captured[2]["body"]))
+            self.assertNotIn("return 7", json.dumps(history))
+            for frame in captured[2:4]:
+                for row in values(frame["body"]):
+                    self.assertNotIn("read_id", row)
+                    self.assertNotIn("match_reads", row)
+
     def test_saved_exploration_can_continue_in_the_same_scope_on_each_protocol(self):
         for protocol in ("chat_completions", "messages", "responses"):
             with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as temp:
