@@ -12,7 +12,25 @@ output_limit = 1048576
 
 上例允许采集至多 1 MiB 原始 stdout/stderr 合并输出，检测到超出时停止进程。送给模型的 `output` 正文保留开头和结尾，并用省略标记连接，UTF-8 正文预算为 16000 字节。命令可执行到末尾，让最后的错误、测试统计和退出码返回修复流程。正文之外仍有 JSON 字段和消息封装开销，整个请求仍受原上下文预算检查。
 
-CLI 对应 `--command-output-limit 1048576`；其优先级高于 profile 和用户 TOML。`--show-config`、TUI `/config` 展示实际 `execution.output_limit` 及 `command_output_limit` 的设置来源。Schema 和完整示例同步支持；项目配置不能修改 execution，不能借仓库文件扩大执行预算。
+## 长日志如何放进下一次请求
+
+16 KiB 的模型请求除了命令输出，还要容纳用户要求、工具定义、调用记录和 JSON 转义。遇到超限时，Sprig 会尝试缩短当前任务中已做首尾采样的命令预览。仅适用于模型发起并获批的前台 `run`，要求 `read_log` 已启用，结果中记录了内存或磁盘日志标识。这个预览尺寸调整不依赖普通历史压缩。完整输出、未留日志的命令、审批拒绝和结果不确定的操作不参与。固定检查仍按[检查历史规则](check-history-context.md)处理。
+
+| 字段 | 含义 |
+| --- | --- |
+| `output_limited` | 进程达到原始输出采集上限，被停止 |
+| `output_truncated` | 展示正文已省略部分内容，可能仍正常退出 |
+| `output_context_truncated` | 此次模型请求进一步缩短了展示预览 |
+
+调整只改变请求中的 `output` 并添加第三个标记。退出码、超时与超限状态、原始字节数、首次展示的省略字节数和日志标识保留。会话中的预览保持原样。可通过 `/context` 查看 `fit_command_preview`。若多份预览共享剩余预算，会尝试为后续操作预留最多 4096 字节。调整后按实际协议重新计算请求大小，仍超限则不采用这次调整。
+
+需要中段细节时可用 [`read_log` 按字面匹配回查](command-logs.md)。日志仍受原会话、过期和容量规则约束。内存中只保留最近一份符合条件的日志，旧标识失效后不能读取替代日志。采集超限或超时后即使能查看历史日志，也不会因此取得[新的文件读取标识](read-bound-edits.md#运行诊断后继续编辑)。
+
+`uv run --locked python -m unittest tests.test_command_previews -v` 使用真实子进程输出 133,033 字节，含中文、制表符、引号和反斜杠。固定回复先查询源码，再运行命令，按关键字查找日志中段，最后提交跨文件补丁并独立验收。三种协议各自的流式和非流式流程均用 4 次请求完成，每次都在 16 KiB 内。该测试没有调用外部模型。
+
+## 配置采集上限
+
+配置命令行参数 `--command-output-limit 1048576` 可覆盖 profile 和用户 TOML。`--show-config` 和 TUI 的 `/config` 展示实际 `execution.output_limit` 及 `command_output_limit` 的设置来源。Schema 和完整示例同步支持。项目配置不能修改 execution，不能借仓库文件扩大执行预算。
 
 `output_limit` 为 0 或 256–8388608 的整数，最多 8 MiB；未设置时为 1048576。**0 明确恢复旧行为：采集到 `max_output` 后检测超限并停止，而不是不限制输出。** 可用 `--command-output-limit 0`，或 `[execution] output_limit = 0`。Python API 中显式传入 `None` 也保留旧行为。只有采集上限大于展示预算时启用首尾展示；也可显式设置比展示预算更低的采集上限。文件读取、附件、编辑大小和模型回复上限不随之扩大。
 

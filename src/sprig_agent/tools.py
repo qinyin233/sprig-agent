@@ -24,7 +24,7 @@ from .filesystem import Directory, is_link
 from .index import SymbolIndex, language_for
 from .instructions import InstructionError, ProjectInstructions
 from .planning import TaskPlan, validate_plan
-from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, valid_read_id
+from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, command_settled, valid_read_id
 from .map_selection import MapSelection, encoded_size, match_score, source_windows
 from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
@@ -1046,7 +1046,7 @@ class Tools:
         except (OSError, ValueError, ToolError):
             return False
 
-    def verified_read_sources(self, observations):
+    def verified_read_sources(self, observations, *, eligible=None):
         """Match the newest visible version per target without issuing any handles."""
         config, owner, revision = self.config, self._conversation_version, self.jobs.revision
         if (config.read_only or not config.tool_enabled("read_file") or not config.tool_enabled("edit_lines")
@@ -1066,7 +1066,8 @@ class Tools:
             if key in seen or redact(path, secrets) != path:
                 continue
             seen.add(key)
-            if digest is not None and self._matching_read_version(path, digest, secrets):
+            if (digest is not None and (eligible is None or (parts, digest) in eligible)
+                    and self._matching_read_version(path, digest, secrets)):
                 verified[path, digest] = parts
             if len(seen) >= MAX_RESUME_READS:
                 break
@@ -1076,9 +1077,9 @@ class Tools:
             return {}
         return verified
 
-    def revalidate_resume_reads(self, observations):
+    def revalidate_resume_reads(self, observations, *, eligible=None):
         return {source: (self.read_versions.remember(parts, source[1]), parts)
-                for source, parts in self.verified_read_sources(observations).items()}
+                for source, parts in self.verified_read_sources(observations, eligible=eligible).items()}
 
     @staticmethod
     def _byte_version(parts, digest):
@@ -2340,9 +2341,7 @@ class Tools:
             result["cwd"] = cwd
         if self.jobs.revision != revision or self.jobs.unsettled():
             result.update(outcome="uncertain", error="background state changed during the configured check")
-        if (reads and result.get("approved") is True and type(result.get("returncode")) is int
-                and result["returncode"] >= 0 and "error" not in result and not any(result.get(key) for key in
-                    ("timed_out", "output_limited", "outcome", "interrupted", "cancelled", "skipped"))):
+        if reads and command_settled(result):
             self.revalidate_check_reads(reads, owner, revision)
         return {"check": index, "overall_acceptance": False, **result}
 

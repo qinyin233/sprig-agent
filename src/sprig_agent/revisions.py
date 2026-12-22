@@ -183,6 +183,38 @@ def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit
                 yield from _visible_edit_results(call["function"], result)
 
 
+def command_settled(result):
+    """A normal test failure can still produce a reliable command result."""
+    return (result.get("approved") is True and type(result.get("returncode")) is int
+            and result["returncode"] >= 0 and "error" not in result
+            and not any(result.get(key) for key in ("timed_out", "output_limited", "outcome",
+                                                    "interrupted", "cancelled", "skipped")))
+
+
+class CommandReads:
+    """Remember which sources were live before a batch of foreground commands."""
+
+    def __init__(self, tools, previous=None):
+        self.config = tools.config
+        self.owner = tools._conversation_version
+        self.revision = tools._jobs_revision
+        earlier = previous.versions if previous and previous.current(tools) else ()
+        live = tuple(version for _, version in tools.read_versions.snapshot())
+        self.versions = (earlier + live)[-MAX_READ_VERSIONS:] if not tools.jobs.unsettled() else ()
+
+    def current(self, tools):
+        return (bool(self.versions) and tools.config is self.config and tools._conversation_version == self.owner
+                and tools.jobs.revision == self.revision and not tools.jobs.unsettled())
+
+    def eligible(self, tools):
+        # New reads (including attached references) have their own live IDs.
+        # Never revoke those when a replacement notice is too large to send.
+        if not self.current(tools):
+            return set()
+        fresh_paths = {parts for _, (parts, _) in tools.read_versions.snapshot()}
+        return {version for version in self.versions if version[0] not in fresh_paths}
+
+
 class ReadVersions:
     def __init__(self):
         self._entries = OrderedDict()

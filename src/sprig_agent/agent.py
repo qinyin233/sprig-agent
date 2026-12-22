@@ -16,7 +16,7 @@ from .json_budget import JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
-from .revisions import ReadVersions, latest_revision_failure, recent_visible_reads
+from .revisions import CommandReads, ReadVersions, command_settled, latest_revision_failure, recent_visible_reads
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
 from .runtime import RuntimeEvent, tool_outcome
@@ -124,6 +124,7 @@ class Agent:
         self._context_files = []
         self._tool_images = []
         self._resumed_reads = {}
+        self._command_reads = None
         self.summary = None
         self.usage_ledger = UsageLedger() if isinstance(provider, Provider) else None
         self._current_history = None
@@ -1230,13 +1231,18 @@ class Agent:
         return encoded_size(redact(content, self.config.secrets)) + available // page_count
 
     def _resume_read_context(self, messages, report, *, refresh):
+        pending, self._command_reads = self._command_reads, None
+        eligible = None
+        if pending is not None and not refresh:
+            eligible = pending.eligible(self.tools)
+            refresh = bool(eligible)
         if not isinstance(self.tools, Tools) or not (refresh or self._resumed_reads):
             return ()
         retained = {row["tool_call_id"] for row in report["retained_reads"]}
         observations = recent_visible_reads(messages, self._check_cancelled, retained=retained, include_edit_results=True)
         if refresh:
             observations = list(observations)
-            self._resumed_reads = self.tools.revalidate_resume_reads(observations)
+            self._resumed_reads = self.tools.revalidate_resume_reads(observations, eligible=eligible)
         rows = {}
         for path, digest, old_id in observations:
             entry = self._resumed_reads.get((path, digest))
@@ -1251,8 +1257,8 @@ class Agent:
             return ()
         system = messages[0]
         prefix = system["content"] + (
-            "\nRevalidated source from this continuation. Use the new read_id for previously observed lines; "
-            "read any other lines before editing. Writes require fresh approval.\n")
+            "\nRevalidated source. Use these new read_id values for previously observed lines only. "
+            "Read any other lines before editing. Writes require fresh approval.\n")
         candidates = list(rows.values())
         # Each protocol encodes this nonempty system message separately from
         # the rest of the history. Reuse the wire projection for its exact
@@ -1263,6 +1269,8 @@ class Agent:
         for count in range(len(candidates), 0, -1):
             notice = json.dumps(candidates[:count], ensure_ascii=False, separators=(",", ":"))
             candidate_system = {**system, "content": prefix + notice}
+            if not redact(candidate_system["content"], self.config.secrets).endswith("\n" + notice):
+                continue
             size = unchanged_bytes + request_size(
                 self.config, [candidate_system], self.schemas, check_cancelled=self._check_cancelled)
             if (size <= report["budget_bytes"] and (not self.compact_context or report["compaction_triggered"]
@@ -1279,11 +1287,10 @@ class Agent:
                 if identity not in offered:
                     self.tools.read_versions.forget(identity)
                     del self._resumed_reads[source]
-        if count and redact(messages[0]["content"], self.config.secrets).endswith("\n" + notice):
-            return tuple(row["path"] for row in candidates[:count])
-        return ()
+        return tuple(row["path"] for row in candidates[:count])
 
     def _clear_resumed_reads(self):
+        self._command_reads = None
         for identity, _ in self._resumed_reads.values():
             self.tools.read_versions.forget(identity)
         self._resumed_reads.clear()
@@ -1886,6 +1893,8 @@ class Agent:
                     function = call["function"]
                     self.emit(f"[tool] {function['name']}")
                     name, arguments, error = requests[index]
+                    if name not in {"run", "read_file", "grep", "search", "project_map", "glob", "list_files"}:
+                        self._command_reads = None
                     patch_guidance = []
                     capture = (self.tools.collect_api_reviews()
                                if isinstance(self.tools, Tools) and name in {"edit_file", "edit_lines", "patch_files"}
@@ -1901,6 +1910,11 @@ class Agent:
                             result = self._execute_model_tool(name, arguments, page_wire_budget=budget)
                         elif name == "patch_files":
                             result, patch_guidance = self._apply_patch_files(arguments)
+                        elif name == "run" and isinstance(self.tools, Tools):
+                            pending = CommandReads(self.tools, self._command_reads)
+                            result = self._execute_model_tool(name, arguments)
+                            self._command_reads = (pending if not arguments.get("background") and command_settled(result)
+                                                   and pending.current(self.tools) else None)
                         else:
                             result = self._execute_model_tool(name, arguments)
                     self.work_progress.observe(step, name, result)

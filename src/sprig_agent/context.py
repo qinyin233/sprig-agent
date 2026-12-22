@@ -1,6 +1,8 @@
 """Request byte budgets and explicit, non-destructive history elision."""
 import json
 from collections import deque
+from typing import NamedTuple
+from .command_logs import IDENTIFIER as LOG_IDENTIFIER
 from .config import redact
 from .context_edits import edit_path, fit_edit_bodies
 from .context_folding import fold_byte_pages, fold_inspections
@@ -23,6 +25,7 @@ MAX_READ_METADATA_CHARS = 32768
 MAX_WINDOW_RESULT_CHARS = 65536
 CHECK_DIAGNOSTIC_TAIL = 128
 CHECK_REPAIR_RESERVE = 1024
+LOG_READ_RESERVE = 4096
 _LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY}
 
 
@@ -371,15 +374,44 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
     return continued
 
 
-def _check_output_sample(result, characters):
+def _logged_preview(function, result):
+    """Only resize an already sampled foreground preview, never a full failure."""
+    arguments = _result(function.get("arguments")) or {}
+    argv = arguments.get("argv")
+    log = result.get("log")
+    return (arguments.get("background", False) is False and isinstance(argv, list) and bool(argv)
+            and all(isinstance(arg, str) for arg in argv)
+            and result.get("approved") is True and type(result.get("returncode")) is int
+            and isinstance(result.get("output"), str) and result.get("output_truncated") is True
+            and type(result.get("output_omitted_bytes")) is int and result["output_omitted_bytes"] > 0
+            and type(result.get("timed_out")) is bool and type(result.get("output_limited")) is bool
+            and not any(key in result for key in ("error", "outcome", "interrupted", "cancelled", "skipped",
+                                                  "context_elided", "output_context_truncated", "job_id"))
+            and isinstance(log, dict) and isinstance(log.get("log_id"), str) and LOG_IDENTIFIER.fullmatch(log["log_id"])
+            and (log.get("saved") is True or log.get("storage") == "memory"))
+
+
+def _diagnostic_sample(result, characters, preview):
     output = result["output"]
-    head = max(0, (characters - CHECK_DIAGNOSTIC_TAIL) // 4)
-    sampled = output[:head] + "\n[... fixed check output shortened for this request ...]\n" + output[-(characters - head):]
+    head = characters // 3 if preview else max(0, (characters - CHECK_DIAGNOSTIC_TAIL) // 4)
+    label = "command preview" if preview else "fixed check output"
+    sampled = output[:head] + f"\n[... {label} shortened for this request ...]\n" + output[-(characters - head):]
     return json.dumps({**result, "output": sampled, "output_context_truncated": True}, **JSON_OPTIONS)
 
 
-def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size, check_cancelled):
-    """Fit the current task's completed fixed checks without rewriting their history."""
+class _Diagnostic(NamedTuple):
+    index: int
+    identity: str
+    result: dict
+    original_bytes: int
+    floor: str
+    floor_bytes: int
+    floor_chars: int
+    preview: bool
+
+
+def _fit_diagnostics(config, messages, tools, size, ambiguous, wire_size, check_cancelled, *, compact):
+    """Fit command previews and opted-in fixed checks without rewriting their history."""
     last_user = next((index for index in range(len(messages) - 1, -1, -1) if user_request(messages[index])), -1)
     candidates = []
     calls = {}
@@ -391,51 +423,62 @@ def _fit_fixed_check_outputs(config, messages, tools, size, ambiguous, wire_size
             phase = application_check(message)
             for call in message.get("tool_calls", []):
                 function = call["function"]
-                if phase in {"baseline", "edit-check", "acceptance"} or function.get("name") == "run_check":
-                    calls[call["id"]] = function
+                if phase is None and function.get("name") == "run" and config.tool_enabled("read_log"):
+                    calls[call["id"]] = (function, True)
+                elif compact and (phase in {"baseline", "edit-check", "acceptance"} or function.get("name") == "run_check"):
+                    calls[call["id"]] = (function, False)
             continue
         identity = message.get("tool_call_id")
         if message.get("role") != "tool" or identity in ambiguous or identity not in calls:
             continue
         content = message.get("content")
-        if _fixed_check(config, calls[identity], content) is None:
+        function, preview = calls[identity]
+        result = _result(content)
+        if result is None:
             continue
-        result = redact(_result(content), config.secrets)
+        if preview:
+            if not _logged_preview(function, result):
+                continue
+        elif _fixed_check(config, function, content) is None:
+            continue
+        result = redact(result, config.secrets)
         output = result["output"]
         if len(output) <= CHECK_DIAGNOSTIC_TAIL:
             continue
         final_line = output.rstrip("\r\n")
         line_start = max(final_line.rfind("\r"), final_line.rfind("\n")) + 1
-        floor_chars = min(CHECK_DIAGNOSTIC_TAIL, len(output) - line_start)
-        floor = _check_output_sample(result, floor_chars)
+        floor_chars = CHECK_DIAGNOSTIC_TAIL if preview else min(CHECK_DIAGNOSTIC_TAIL, len(output) - line_start)
+        floor = _diagnostic_sample(result, floor_chars, preview)
         original_bytes, floor_bytes = wire_size(content), wire_size(floor)
         if floor_bytes < original_bytes:
-            candidates.append((index, identity, result, original_bytes, floor, floor_bytes, floor_chars))
-    available = config.max_context_bytes - size + sum(row[3] - row[5] for row in candidates)
+            candidates.append(_Diagnostic(index, identity, result, original_bytes, floor, floor_bytes, floor_chars, preview))
+    available = config.max_context_bytes - size + sum(row.original_bytes - row.floor_bytes for row in candidates)
     if not candidates or available < 0:
         return messages, size, []
-    # Leave space for the model to submit a focused repair and see its result.
-    available -= min(CHECK_REPAIR_RESERVE, available // 2)
+    # Leave room for a repair proposal or a read_log query and its next page.
+    reserve = LOG_READ_RESERVE if any(row.preview for row in candidates) else CHECK_REPAIR_RESERVE
+    available -= min(reserve, available // 2)
     selected, changes = messages[:], []
-    for number, (index, identity, result, original_bytes, floor, floor_bytes, floor_chars) in enumerate(candidates):
-        allowance = floor_bytes + available // (len(candidates) - number)
-        if original_bytes <= allowance:
-            available -= original_bytes - floor_bytes
+    for number, row in enumerate(candidates):
+        allowance = row.floor_bytes + available // (len(candidates) - number)
+        if row.original_bytes <= allowance:
+            available -= row.original_bytes - row.floor_bytes
             continue
-        low, high = floor_chars + 1, len(result["output"]) - 1
-        content, measured = floor, floor_bytes
+        low, high = row.floor_chars + 1, len(row.result["output"]) - 1
+        content, measured = row.floor, row.floor_bytes
         while low <= high:
             middle = (low + high) // 2
-            candidate = _check_output_sample(result, middle)
+            candidate = _diagnostic_sample(row.result, middle, row.preview)
             candidate_bytes = wire_size(candidate)
             if candidate_bytes <= allowance:
                 content, measured, low = candidate, candidate_bytes, middle + 1
             else:
                 high = middle - 1
-        available -= measured - floor_bytes
-        selected[index] = {**messages[index], "content": content}
-        changes.append({"message": index, "tool_call_id": identity, "fields": ["output"],
-                        "operation": "fit_fixed_check_output", "before_bytes": original_bytes, "after_bytes": measured})
+        available -= measured - row.floor_bytes
+        selected[row.index] = {**messages[row.index], "content": content}
+        operation = "fit_command_preview" if row.preview else "fit_fixed_check_output"
+        changes.append({"message": row.index, "tool_call_id": row.identity, "fields": ["output"],
+                        "operation": operation, "before_bytes": row.original_bytes, "after_bytes": measured})
     measured_size = request_size(config, selected, tools, check_cancelled=check_cancelled)
     if measured_size > config.max_context_bytes:
         return messages, size, []
@@ -488,8 +531,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
         if changes:
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
     triggered = compact and (force or before >= config.max_context_bytes * config.context_trigger_ratio)
-    if triggered:
-        cutoff = max(0, len(selected) - config.context_keep_recent_messages)
+    if triggered or size > config.max_context_bytes:
         calls, results, ambiguous = {}, {}, set()
         # Correlate each historical intent with one completed result. Duplicate
         # IDs and a result in the protected tail must never permit elision.
@@ -505,6 +547,8 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 if identity in results:
                     ambiguous.add(identity)
                 results[identity] = (index, message.get("content"))
+    if triggered:
+        cutoff = max(0, len(selected) - config.context_keep_recent_messages)
         # Record explicit single-file reads before looking at result bodies.
         # Cross-file scopes need bounded result metadata to identify paths.
         latest_reads, read_calls, window_calls = {}, {}, {}
@@ -824,22 +868,22 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                     changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
                                     "operation": "fold_byte_pages", "before_bytes": group["before_bytes"],
                                     "after_bytes": group["after_bytes"]} for group in byte_folds)
-        if size > config.max_context_bytes:
-            # Prefer a complete check diagnostic to already applied edit text.
-            # Commit the overflow projection only if it actually fits.
-            candidate, reduced, extra = selected, size, []
-            if compact_recent_edits is True:
-                candidate, extra = fit_edit_bodies(config, selected, calls, ambiguous, size - config.max_context_bytes,
-                                                   wire_size, check_cancelled)
-                if extra:
-                    reduced = request_size(config, candidate, tools, check_cancelled=check_cancelled)
-            if reduced > config.max_context_bytes and config.checks:
-                candidate, reduced, clipped = _fit_fixed_check_outputs(
-                    config, candidate, tools, reduced, ambiguous, wire_size, check_cancelled)
-                extra.extend(clipped)
-            if reduced <= config.max_context_bytes:
-                selected, size = candidate, reduced
-                changes.extend(extra)
+    if size > config.max_context_bytes:
+        # Prefer a complete check diagnostic to already applied edit text.
+        # Commit the overflow projection only if it actually fits.
+        candidate, reduced, extra = selected, size, []
+        if triggered and compact_recent_edits is True:
+            candidate, extra = fit_edit_bodies(config, selected, calls, ambiguous, size - config.max_context_bytes,
+                                               wire_size, check_cancelled)
+            if extra:
+                reduced = request_size(config, candidate, tools, check_cancelled=check_cancelled)
+        if reduced > config.max_context_bytes:
+            candidate, reduced, clipped = _fit_diagnostics(
+                config, candidate, tools, reduced, ambiguous, wire_size, check_cancelled, compact=triggered)
+            extra.extend(clipped)
+        if reduced <= config.max_context_bytes:
+            selected, size = candidate, reduced
+            changes.extend(extra)
     return selected, {"before_bytes": before, "after_bytes": size, "budget_bytes": config.max_context_bytes,
                       "within_budget": size <= config.max_context_bytes, "changes": changes,
                       "compaction_triggered": triggered, "trigger_ratio": config.context_trigger_ratio,
