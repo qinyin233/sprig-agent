@@ -190,6 +190,7 @@ class Agent:
         self.baseline_status = "not_run"
         self.edit_check_status = "not_run"
         self._check_reports = {}
+        self._api_reviews = {}
 
     def runtime_snapshot(self):
         return self.runtime_state.snapshot() if self.runtime_state else None
@@ -815,6 +816,7 @@ class Agent:
         messages.extend(rows)
         self._set_edit_scope(None)
         self._tool_images = []  # New human guidance ends previous pixel-send consent.
+        self._api_reviews.clear()
         self._clear_resumed_reads()
         self.work_progress.reset_inspections()
         self._checkpoint(messages)
@@ -995,6 +997,7 @@ class Agent:
         if step is not None:
             self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step)
             self._show_check_locations(messages, report, schemas)
+            self._show_api_reviews(messages, report, schemas)
         if marker is False:
             # Give source observations priority for space, keeping any resumed
             # read IDs in their original machine-readable final line.
@@ -1133,6 +1136,41 @@ class Agent:
         report["before_bytes"] += size - report["after_bytes"]
         report["after_bytes"] = size
         return True
+
+    def _record_api_reviews(self, identity, visible, content, reviews):
+        from .python_api import annotate, summary
+        remaining = self.config.max_output
+        safe = []
+        for path, digest, review in reviews:
+            safe.append((path, digest, redact(review, self.config.secrets)))
+            label = json.dumps(redact(path, self.config.secrets), ensure_ascii=True)
+            line = redact(f"[Python API review] {label} {summary(review)}", self.config.secrets)
+            size = len(line.encode("utf-8")) + 1
+            if size <= remaining:
+                self.emit(line)
+                remaining -= size
+        candidate = annotate(visible, safe)
+        if candidate is not None:
+            # Keep only the last few observations for the immediate follow-up.
+            if len(self._api_reviews) >= 3:
+                self._api_reviews.pop(next(iter(self._api_reviews)))
+            self._api_reviews[identity] = content, candidate
+
+    def _show_api_reviews(self, messages, report, schemas):
+        pending, self._api_reviews = self._api_reviews, {}
+        if not pending or not any(schema["function"]["name"] == "read_file" for schema in schemas):
+            return
+        for index in reversed(range(len(messages))):
+            self._check_cancelled()
+            row = messages[index]
+            if row["role"] == "user" and not application_origin(row):
+                break
+            if row["role"] == "tool" and row["tool_call_id"] in pending:
+                original, candidate = pending.pop(row["tool_call_id"])
+                if row["content"] == original:
+                    self._fit_tool_observation(messages, report, schemas, index, candidate)
+                if not pending:
+                    break
 
     def _show_check_locations(self, messages, report, schemas):
         if (not self.config.checks or not isinstance(self.tools, Tools)
@@ -1545,6 +1583,7 @@ class Agent:
         finally:
             self._context_files = []
             self._check_reports.clear()
+            self._api_reviews.clear()
             self._tool_images = []
             self._prepared_reference_context = None
             self._clear_resumed_reads()
@@ -1844,7 +1883,10 @@ class Agent:
                     self.emit(f"[tool] {function['name']}")
                     name, arguments, error = requests[index]
                     patch_guidance = []
-                    with self._tool_activity(name) as activity:
+                    capture = (self.tools.collect_api_reviews()
+                               if isinstance(self.tools, Tools) and name in {"edit_file", "edit_lines", "patch_files"}
+                               else nullcontext(()))
+                    with self._tool_activity(name) as activity, capture as reviews:
                         if blocked is not None:
                             result = blocked[index]
                         elif error is not None:
@@ -1884,6 +1926,8 @@ class Agent:
                         content = json.dumps(visible, ensure_ascii=False)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
                     self._checkpoint(messages)
+                    if reviews:
+                        self._record_api_reviews(call["id"], visible, content, reviews)
                     outcome = tool_outcome(result)
                     batch_completed = batch_completed and outcome == "completed"
                     only_passed_checks = (only_passed_checks and name == "run_check" and outcome == "completed"

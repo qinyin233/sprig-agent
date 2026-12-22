@@ -174,6 +174,7 @@ class Tools:
         self._edit_preview = False
         self._edit_batch = None
         self._action_observer = None
+        self._api_reviews = None
         self._patch_superseded = None
         self._page_wire_budget = (None, None)
         self.emit_output = emit_output
@@ -311,6 +312,15 @@ class Tools:
             yield
         finally:
             self._action_observer = previous
+
+    @contextmanager
+    def collect_api_reviews(self):
+        """Return only the completed files from this one approved tool call."""
+        previous, self._api_reviews = self._api_reviews, []
+        try:
+            yield self._api_reviews
+        finally:
+            self._api_reviews = previous
 
     @contextmanager
     def guard_patch(self, superseded):
@@ -2040,11 +2050,22 @@ class Tools:
     def _edit_syntax(self, path, before, after, data):
         language = language_for(path)
         if language is None:
-            return None
+            return None, None
+
+        collect = language == "python" and self._api_reviews is not None and self.config.tool_enabled("read_file")
+        signatures = [{}] if before is None else []
+
+        def observe(tree):
+            from .python_api import declarations
+            try:
+                signatures.append(declarations(tree, self._check_cancelled))
+            except (MemoryError, RecursionError, TypeError, ValueError):
+                signatures.append(None)
 
         def inspect(text):
             try:
-                return self.index.syntax.diagnostics(text, language, self._check_cancelled)
+                return self.index.syntax.diagnostics(text, language, self._check_cancelled,
+                                                     on_python=observe if collect else None)
             except (IndexUnavailable, RecursionError, MemoryError):
                 return {"status": "unavailable", "reason": "parse_limit"}
             except (ImportError, ValueError, RuntimeError):
@@ -2055,7 +2076,14 @@ class Tools:
                   "sha256": hashlib.sha256(data).hexdigest(), "not_acceptance": True}
         if language == "python":
             report["python_version"] = ".".join(map(str, sys.version_info[:3]))
-        return report
+        review = None
+        if collect and len(signatures) == 2:
+            from .python_api import compare
+            try:
+                review = compare(*signatures, self._check_cancelled)
+            except (MemoryError, RecursionError, TypeError, ValueError):
+                pass  # Optional analysis must not obscure the write or parser result.
+        return report, review
 
     def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING, line_edits=_MISSING, line_patch=_MISSING):
         self._require_tool("edit_file")
@@ -2164,7 +2192,7 @@ class Tools:
                 return {"approved": False, "changed": False}
             # Parse only the already approved proposal, before side effects.
             # Cancellation and fresh identity checks still precede the write.
-            syntax = self._edit_syntax(path, before if before_stat else None, after, data)
+            syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
             # Recheck after approval: an editor may have changed the file while the user read the diff.
             self._parts(path)
             self.instructions.recheck_action(parts[:-1], rules)
@@ -2180,6 +2208,9 @@ class Tools:
             self.history.complete(self._revision(fd.stat(name)))
         result = {"approved": True, "changed": True, "path": path}
         written_digest = digest(data)
+        if (review and self._api_reviews is not None and self.config is config
+                and self._conversation_version == version):
+            self._api_reviews.append((path, written_digest, review))
         if by_line:
             result["sha256"] = written_digest
         if syntax is not None:

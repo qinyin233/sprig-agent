@@ -105,7 +105,7 @@ class SyntaxParser:
             raise IndexUnavailable("symbol parsing exceeded its time limit")
         return tree
 
-    def diagnostics(self, text, language, check_cancelled):
+    def diagnostics(self, text, language, check_cancelled, *, on_python=None):
         """Parse one bounded text; return positions, never source or error text.
 
         Python AST parsing and tree-sitter recovery are observations, not a
@@ -120,12 +120,14 @@ class SyntaxParser:
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    ast.parse(text)
+                    tree = ast.parse(text)
             except SyntaxError as error:
                 check_cancelled()
                 return {"status": "parse_error", "locations": [{"kind": "parse_error",
                     "line": max(1, error.lineno or 1), "column": max(1, error.offset or 1)}]}
             check_cancelled()
+            if on_python is not None:
+                on_python(tree)
             return {"status": "parsed"}
         tree = self._tree(raw, language, check_cancelled)
         if not tree.root_node.has_error:
