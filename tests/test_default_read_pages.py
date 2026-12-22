@@ -47,6 +47,82 @@ class DefaultReadPages(unittest.TestCase):
                 self.assertEqual("read_id" in plain, len(data) <= self.cfg.max_output)
         self.approve.assert_not_called()
 
+    def model_read(self, tools, budget=100000):
+        with tools.instructions.model_action(), tools.limit_page("read_file", budget):
+            return tools.execute("read_file", {"path": self.path.name})
+
+    def test_editable_plain_read_uses_whole_lines_at_the_display_limit(self):
+        head = "\ufeff# 中文\u2028test\r\nvalue = 1\rnext = 2\n".encode()
+        raw = head + b"#" * (self.cfg.max_output - len(head) - 1) + "中\n".encode()
+        self.path.write_bytes(raw)
+        with patch.object(self.tools, "_open_read", wraps=self.tools._open_read) as opened:
+            page = self.model_read(self.tools)
+        opened.assert_called_once()
+        self.assertEqual(page["content"].encode(), head)
+        self.assertEqual((page["offset"], page["end_line"], page["next_offset"], page["total_lines"]), (1, 3, 4, 4))
+        self.assertFalse(page["line_truncated"] or page["range_complete"])
+        self.assertTrue(page["truncated"])
+        self.assertEqual(page["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertNotIn("read_guidance", page)
+        proposal = [{"start_line": 2, "end_line": 2, "new": "value = 2\r"}]
+        rejected = self.tools.edit_lines(self.path.name, page["read_id"], proposal)
+        self.assertFalse(rejected["approved"])
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.path.write_bytes(raw + b"# external edit\n")
+        stale = self.tools.edit_lines(self.path.name, page["read_id"], proposal)
+        self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+        self.approve.assert_called_once()
+
+    def test_display_and_edit_limits_are_inclusive_and_budget_is_measured_once(self):
+        line = b"value = 1\n"
+        for size in (self.cfg.max_output, self.cfg.max_output + 1, MAX_FILE, MAX_FILE + 1):
+            with self.subTest(size=size):
+                self.path.write_bytes((line * (size // len(line) + 1))[:size])
+                budget = Mock(return_value=100000)
+                row = self.model_read(self.tools, budget)
+                budget.assert_called_once_with()
+                self.assertEqual("read_id" in row, size <= MAX_FILE)
+                self.assertEqual(row["truncated"], size > self.cfg.max_output)
+                self.assertEqual("next_offset" in row, self.cfg.max_output < size <= MAX_FILE)
+                self.assertEqual("read_guidance" in row, size > MAX_FILE)
+        self.approve.assert_not_called()
+
+    def test_no_extra_scan_when_the_prefix_fits_and_line_edits_are_unavailable(self):
+        self.path.write_bytes(b"# more\n" * 3000)
+        for settings in ({"read_only": True}, {"disabled_tools": ("edit_lines",)}, {"disabled_tools": ("edit_file",)}):
+            with self.subTest(settings=settings), closing(Tools(replace(self.cfg, **settings), self.approve)) as tools:
+                with patch.object(tools, "_validated_contents", side_effect=AssertionError("unexpected scan")):
+                    self.assertEqual(self.model_read(tools), tools.read_file(self.path.name))
+        with self.tools.instructions.model_action():
+            self.assertIn("read_guidance", self.tools.read_file(self.path.name))
+        self.path.write_bytes(b"x" * (MAX_FILE + 1))
+        self.assertEqual(self.model_read(self.tools), self.tools.read_file(self.path.name))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
+    def test_new_display_limit_path_rejects_unsafe_tails_and_concurrent_changes(self):
+        prefix = b"x\n" * (self.cfg.max_output // 2)
+        for suffix in (b"\0", b"\xff", b"sk-" + b"a" * 33, self.cfg.secret_values[0].encode()):
+            self.path.write_bytes(prefix + suffix)
+            self.assertEqual(list(self.model_read(self.tools)), ["error"])
+        self.path.write_bytes(prefix + b"end")
+        with patch.object(self.tools, "_revision", side_effect=[("before",), ("after",)]):
+            self.assertIn("changed while reading", self.model_read(self.tools)["error"])
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
+    def test_long_first_line_gets_a_read_only_cursor_even_with_ample_request_budget(self):
+        raw = ("a" + "中文" * 3000 + "\r\n").encode()
+        self.path.write_bytes(raw)
+        page = self.model_read(self.tools)
+        self.assertLessEqual(page["end_byte_offset"], self.cfg.max_output)
+        self.assertGreater(page["end_byte_offset"], self.cfg.max_output - 4)
+        rest = self.tools.read_file(self.path.name, cursor=page["next_cursor"])
+        self.assertEqual((page["content"] + rest["content"]).encode(), raw)
+        self.assertNotIn("read_id", page)
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
     def test_room_for_a_followup_must_not_displace_a_complete_file_that_already_fits(self):
         raw = b"value = 1\n" * 740
         self.path.write_bytes(raw)
@@ -262,8 +338,15 @@ class DefaultReadPages(unittest.TestCase):
         self.assertEqual(projected[-1], history[-1])
 
     def test_parallel_plain_reads_support_two_approved_edits_within_two_requests(self):
+        self.check_parallel_edits(self.cfg)
+
+    def test_ordinary_output_cap_also_allows_two_approved_edits_in_two_requests(self):
+        self.check_parallel_edits(Config(self.root, "fixture", proxy="direct"))
+
+    def check_parallel_edits(self, cfg):
         paths = ("a.py", "b.py")
-        pad = '# 中文 "x\\y"\r\n' * 1200
+        line = '# 中文 "x\\y"\r\n'
+        pad = line * 1200
         check = (sys.executable, "-I", "-B", "-c",
                  "import sys; sys.path.insert(0, '.'); import a, b; assert a.value == b.value == 2")
         for api in ("chat_completions", "messages", "responses"):
@@ -276,7 +359,12 @@ class DefaultReadPages(unittest.TestCase):
                     def edit(data):
                         pages = {row["path"]: row for row in values(data) if "read_id" in row and "content" in row}
                         self.assertEqual(set(pages), set(paths))
-                        self.assertTrue(all(row["content"].startswith("value = 1\r\n") for row in pages.values()))
+                        for row in pages.values():
+                            self.assertTrue(row["truncated"])
+                            self.assertFalse(row["line_truncated"] or row["range_complete"])
+                            self.assertEqual(row["next_offset"], row["end_line"] + 1)
+                            self.assertEqual(row["content"], "value = 1\r\n" + line * (row["end_line"] - 1))
+                            self.assertLessEqual(len(row["content"].encode()), cfg.max_output)
                         self.assertIn("patch_files", [row.get("name") or row["function"]["name"] for row in data["tools"]])
                         files = [{"path": path, "read_id": pages[path]["read_id"],
                                   "patch": "@@\n-value = 1\n+value = 2"} for path in paths]
@@ -285,12 +373,12 @@ class DefaultReadPages(unittest.TestCase):
                     reads = answer(api, stream, calls=[("read" + str(i), "read_file", {"path": path})
                                                       for i, path in enumerate(paths)])
                     with backend(api, [reads, edit], captured, stream=stream) as url:
-                        config = replace(self.cfg, base_url=url, wire_api=api, stream=stream, max_steps=2, checks=(check,))
+                        config = replace(cfg, base_url=url, wire_api=api, stream=stream, max_steps=2, checks=(check,))
                         with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
                             _, done = Agent(config, Provider(config), tools, lambda _: None).run("Inspect values and fix both")
                     self.assertTrue(done)
                     self.assertEqual(len(captured), 2)
-                    self.assertTrue(all(row["bytes"] <= 16384 for row in captured))
+                    self.assertTrue(all(row["bytes"] <= cfg.max_context_bytes for row in captured))
                     self.assertEqual(len(approvals), 3)
                     for path in paths:
                         self.assertEqual((self.root / path).read_bytes(), ("value = 2\r\n" + pad).encode())

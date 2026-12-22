@@ -862,18 +862,23 @@ class Tools:
         with self._open_read(path) as handle:
             opened = os.fstat(handle.fileno())
             raw = handle.read(self.config.max_output + 1)
-            try:
-                return self._read_prefix(path, parts, raw)
-            except _RangeOutputLimit:
-                # A plain prefix too big for the next request can still yield
-                # a useful page. Finish validating the *same* open file first.
-                raw, text = self._validated_contents(handle, opened, MAX_READ, raw)
+            # If the next turn can propose an edit, avoid making it reread
+            # already visible lines just to obtain a version. Standalone
+            # reads and read-only tasks keep the inexpensive prefix path.
+            editable = (len(raw) > self.config.max_output and max(len(raw), opened.st_size) <= MAX_FILE
+                        and self.instructions.model_action_active and not self.config.read_only
+                        and self.config.tool_enabled("edit_lines") and self._wire_budget_for("read_file") is not None)
+            if not editable:
+                try:
+                    return self._read_prefix(path, parts, raw)
+                except _RangeOutputLimit:
+                    pass  # Even an unversioned prefix is too big for the next request.
+            raw, text = self._validated_contents(handle, opened, MAX_FILE if editable else MAX_READ, raw)
         if any(secret in text for secret in self.config.secrets):
             raise ToolError("file contains configured credentials or protected values; paging refused")
         self._parts(path)
-        # Only reserve space for continuation/patch_files when the original
-        # result already exceeded the budget. Prefer even one whole line to
-        # a byte page if giving back the reserve makes that possible.
+        # Keep room for continuation/patch_files on paged reads. Prefer even
+        # one whole line to a byte page if giving back the reserve allows it.
         budget = self._wire_budget_for("read_file")
         reduced = budget - min(1024, max(0, budget - 1024))
         page = self._line_page(path, raw, text, 1, 2000)
