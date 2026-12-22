@@ -1081,9 +1081,10 @@ class Agent:
 
         def offer(identity):
             retry = {"path": path, "read_id": identity}
-            value = {**result, "revalidated_read": retry,
-                     "error": "Rejected. Propose a new edit only for observed lines. Fresh approval required."}
-            value.pop("detail", None)  # The original diagnostic may direct a redundant reread.
+            value = {**result, "revalidated_read": retry}
+            if result["edit_failure"]["reason"] != "edit_arguments":
+                value["error"] = "Rejected. Propose a new edit only for observed lines. Fresh approval required."
+                value.pop("detail", None)  # The original diagnostic may direct a redundant reread.
             if (redact(value, self.config.secrets) != value
                     or not self._fit_tool_observation(messages, report, schemas, index, value)):
                 raise ToolError("No room for a revalidated read")

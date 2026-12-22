@@ -36,18 +36,23 @@ class RevisionRetryTests(unittest.TestCase):
         self.addCleanup(self.tools.close)
 
     def test_one_proposal_after_command_expiry_across_wire_formats(self):
-        for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
-            with self.subTest(protocol=protocol, stream=stream):
+        for protocol, stream, malformed in product(("chat_completions", "messages", "responses"),
+                                                  (True, False), (True, False)):
+            with self.subTest(protocol=protocol, stream=stream, malformed=malformed):
                 self.path.write_bytes(b"old\r\n")
                 captured, approvals = [], []
 
                 def expired(payload):
                     old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
-                    return answer(protocol, stream, calls=[("expired", "edit_lines", {**EDIT, "read_id": old})])
+                    arguments = {"path": self.path.name, "patches": ["@@\n-old\n+new\n"]} if malformed else EDIT
+                    return answer(protocol, stream, calls=[("expired", "edit_lines", {**arguments, "read_id": old})])
 
                 def retry(payload):
                     failure = next(row for row in values(payload) if "edit_failure" in row)
-                    self.assertEqual(failure["edit_failure"]["reason"], "unknown_read_id")
+                    self.assertEqual(failure["edit_failure"]["reason"], reason)
+                    if malformed:
+                        self.assertIn("patch (", failure["error"])
+                        self.assertIn("edits (", failure["error"])
                     old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
                     fresh = failure["revalidated_read"]
                     self.assertEqual(fresh["path"], self.path.name)
@@ -57,6 +62,7 @@ class RevisionRetryTests(unittest.TestCase):
                     self.assertEqual(self.path.read_bytes(), b"old\r\n")
                     return answer(protocol, stream, calls=[("retry", "edit_lines", {**EDIT, **fresh})])
 
+                reason = "edit_arguments" if malformed else "unknown_read_id"
                 responses = [
                     answer(protocol, stream, calls=[("source", "read_file", {"path": self.path.name})]),
                     answer(protocol, stream, calls=[("command", "run", {"argv": [sys.executable, "-I", "-B", "-c", "pass"]})]),
@@ -72,7 +78,33 @@ class RevisionRetryTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), b"new\r\n")
                 self.assertNotIn("revalidated_read", json.dumps(history))
                 self.assertNotIn("revalidated_read", json.dumps(captured[-1]["body"]))
-                self.assertIn("unknown_read_id", json.dumps(history))
+                self.assertIn(reason, json.dumps(history))
+
+    def test_malformed_arguments_never_apply_or_echo_input_even_with_valid_id(self):
+        identity = self.tools.read_file(self.path.name)["read_id"]
+        base = {"path": self.path.name, "read_id": identity}
+        for extra in ({"patches": ["private"]}, {"edits": EDIT["edits"], "private" * 1000: 1},
+                      {"edits": EDIT["edits"], "patch": "@@\n-old\n+new\n"}, {},
+                      {"edits": "private"}, {"patch": ["private"]}, {"self": "private"}):
+            failed = self.tools.execute("edit_lines", {**base, **extra})
+            self.assertEqual(failed.get("edit_failure"), {"reason": "edit_arguments"})
+            self.assertFalse(failed["changed"])
+            self.assertNotIn("private", json.dumps(failed))
+            self.assertLessEqual(len(json.dumps(failed).encode()), 256)
+        self.approve.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"old\r\n")
+        self.assertEqual(self.tools.read_file(self.path.name)["read_id"], identity)
+
+    def test_argument_guidance_survives_changed_source_and_budget_limits(self):
+        history = self.history({"patches": ["private"]})
+        for spare in (0, None):
+            if spare is None:
+                self.path.write_bytes(b"changed\n")
+            failed = self.project(history, spare=spare)
+            self.assertIn("patch (", failed["error"])
+            self.assertIn("edits (", failed["error"])
+            self.assertNotIn("revalidated_read", failed)
+            self.assertEqual(self.tools.read_versions.snapshot(), ())
 
     def history(self, extra=None):
         read = {"path": self.path.name}

@@ -117,6 +117,9 @@ class ToolDiagnosticsTests(unittest.TestCase):
         report = tracker.record("edit_lines", arguments, {"error": "private-error", "edit_failure": {
             "reason": "stale_revision", "source": "read_id"}})
         self.assertEqual(report, {"error": True, "edit_failure_reason": "stale_revision", "revision_source": "read_id"})
+        malformed = tracker.record("edit_lines", {**arguments, "private": "text"}, {
+            "error": "private", "edit_failure": {"reason": "edit_arguments"}})
+        self.assertEqual(malformed, {"error": True, "edit_failure_reason": "edit_arguments"})
         for private in ("private", "r0123456789ab", "a" * 64):
             self.assertNotIn(private, json.dumps([first, second, report]))
         for malformed in ({"reason": [], "source": {}}, {"reason": "private", "source": "private"}):

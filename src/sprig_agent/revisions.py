@@ -142,10 +142,12 @@ def latest_revision_failure(messages):
         return
     index, function, result = failed
     failure = result.get("edit_failure")
-    if (function["name"] == "edit_file" or result.get("skipped")
-            or not isinstance(failure, dict) or failure.get("source") != "read_id"
-            or failure.get("reason") not in ("missing_revision", "invalid_revision", "unknown_read_id",
-                                             "stale_revision")):
+    if function["name"] == "edit_file" or result.get("skipped") or not isinstance(failure, dict):
+        return
+    bad_arguments = function["name"] == "edit_lines" and failure == {"reason": "edit_arguments"}
+    bad_revision = failure.get("source") == "read_id" and failure.get("reason") in (
+        "missing_revision", "invalid_revision", "unknown_read_id", "stale_revision")
+    if not (bad_arguments or bad_revision):
         return
     args = _object(function.get("arguments"), MAX_RESUME_RESULT_CHARS)
     if function["name"] == "patch_files":

@@ -1998,10 +1998,17 @@ class Tools:
                 "file_removed": target is None,
                 "note": "Workspace changed; previous model conclusions and acceptance results need rechecking."}
 
-    def edit_lines(self, path, read_id=_MISSING, edits=_MISSING, patch=_MISSING):
+    def edit_lines(self, /, path=_MISSING, read_id=_MISSING, edits=_MISSING, patch=_MISSING, **unsupported):
         self._require_tool("edit_lines")
         if self.config.read_only:
             return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
+        # Reject the entire proposal before looking up an ID. Never guess an
+        # alias or echo a potentially long or sensitive keyword in a TypeError.
+        if (unsupported or path is _MISSING or (edits is _MISSING) == (patch is _MISSING)
+                or (patch is not _MISSING and not isinstance(patch, str))
+                or (edits is not _MISSING and not isinstance(edits, list))):
+            return {"error": "Use only path, read_id and either patch (one @@ string) or edits (array). Fresh approval required.",
+                    "changed": False, "edit_failure": {"reason": "edit_arguments"}}
         if read_id is _MISSING:
             return {"error": "edit_lines requires read_id from read_file", "changed": False,
                     "edit_failure": {"reason": "missing_revision", "source": "read_id"}}
@@ -2013,8 +2020,6 @@ class Tools:
         if digest is None:
             return {"error": "read_id is not valid for this file/current run; read_file again", "changed": False,
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
-        if (edits is _MISSING) == (patch is _MISSING):
-            raise ToolError("edit_lines requires exactly one of edits or patch")
         try:
             result = self.edit_file(path, sha256=digest, line_edits=edits, line_patch=patch)
         except PatchFailure as failure:
