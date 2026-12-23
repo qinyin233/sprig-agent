@@ -1,10 +1,13 @@
 """Bounded literal/RE2 search helpers; no subprocesses or runtime downloads."""
 
-from collections import deque
+from collections import Counter, deque
 import fnmatch
 import io
 from pathlib import PurePosixPath
 import time
+
+from .config import redact
+from .syntax import IndexUnavailable
 
 REGEX_MEMORY = 1024 * 1024
 REGEX_SECONDS = 1.0
@@ -13,6 +16,8 @@ MAX_RANGE_LINES = 10000
 MAX_SEARCH_CONTEXT = 50
 MAX_SEARCH_WINDOW_FILES = 8
 MAX_WINDOW_MATCHES = 8
+MAX_MATCH_SYMBOLS = 8
+MAX_MATCH_SYMBOL_BYTES = 1024
 
 
 def normalize_read_ranges(ranges):
@@ -62,6 +67,41 @@ def match_read_rows(arguments, result):
     paths = {hit["path"] for hit in hits if isinstance(hit, dict) and isinstance(hit.get("path"), str)
              and type(hit.get("line")) is int and hit["line"] > 0 and isinstance(hit.get("text"), str)}
     return [row for row in _scoped_rows(arguments, result.get("match_reads")) if row["path"] in paths]
+
+
+def match_symbols(sources, hits, index, secrets, check_cancelled):
+    """Key each optional navigation hint to a hit that must survive final paging."""
+    hints = {}
+    for path, (language, text) in sources.items():
+        check_cancelled()
+        try:
+            records = index.symbols(text, language, check_cancelled, spans=True)
+        except (IndexUnavailable, RecursionError, MemoryError):
+            continue
+        check_cancelled()
+        if not records:
+            continue
+        counts = Counter(item["name"] for item in records)
+        lines = [hit["line"] for hit in hits if hit["path"] == path]
+        seen = set()
+        for line in lines[:MAX_MATCH_SYMBOLS]:
+            check_cancelled()
+            enclosing = [item for item in records if item["start_line"] <= line <= item["end_line"]]
+            if not enclosing:
+                continue
+            # Only a unique innermost span is usable. A physical line can
+            # overlap two siblings, and an overloaded name cannot be read by name.
+            start = max(item["start_line"] for item in enclosing)
+            end = min(item["end_line"] for item in enclosing)
+            names = [item["name"] for item in enclosing if item["start_line"] == start and item["end_line"] == end]
+            if len(names) != 1:
+                continue
+            name = names[0]
+            if name in seen or counts[name] != 1 or not name.isprintable() or redact(name, secrets) != name:
+                continue
+            seen.add(name)
+            hints[path, line] = {"path": path, "symbol": name, "start_line": start, "end_line": end}
+    return hints
 
 
 def _scoped_rows(arguments, rows):

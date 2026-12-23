@@ -5,6 +5,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import hashlib
 import json
+import warnings
 
 from .syntax import IndexUnavailable, MAX_NAME_BYTES, MAX_NODES, MAX_SYMBOLS, SyntaxParser, language_for
 
@@ -108,7 +109,10 @@ class SymbolIndex:
     @staticmethod
     def _python(text, check_cancelled, *, spans=False):
         try:
-            tree = ast.parse(text.removeprefix("\ufeff"))
+            # Source-derived warnings must not escape a bounded search to stderr.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                tree = ast.parse(text.removeprefix("\ufeff"))
             symbols, pending, visited = [], [(tree.body, "")], 0
             while pending:
                 check_cancelled()

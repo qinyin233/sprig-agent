@@ -42,9 +42,9 @@ from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import PatchFailure, apply as apply_line_patch
-from .search import (FileGlob, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES, MAX_WINDOW_MATCHES, RegexBudgetExceeded,
-                     RegexMatcher, match_byte_offset, match_window_prefixes, matching_lines, normalize_read_ranges,
-                     ranges_before_eof)
+from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
+                     MAX_WINDOW_MATCHES, RegexBudgetExceeded, RegexMatcher, match_byte_offset, match_symbols,
+                     match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -1527,6 +1527,20 @@ class Tools:
         if rows:
             result["match_reads"] = rows
 
+    def _attach_match_symbols(self, result, hints, wire_budget):
+        rows = []
+        for hit in result["matches"]:
+            row = hints.get((hit["path"], hit["line"]))
+            if row and self._search_result_size([*rows, row]) <= MAX_MATCH_SYMBOL_BYTES:
+                rows.append(row)
+                if len(rows) == MAX_MATCH_SYMBOLS:
+                    break
+        if rows:
+            fitted = self._largest_prefix(1, len(rows), lambda n: {**result, "match_symbols": rows[:n]},
+                                          lambda value: self._search_result_fits(value, wire_budget))
+            if fitted:
+                result["match_symbols"] = fitted["match_symbols"]
+
     def search(self, query, path=".", *, glob=_MISSING, ignore_case=False, regex=False, context=0, limit=100,
                output_mode="content", cursor=_MISSING, matches_per_file=_MISSING):
         self._require_tool("search")
@@ -1593,6 +1607,11 @@ class Tools:
         collect_versions = (output_mode == "content" and not self.config.read_only
                             and self.config.tool_enabled("read_file") and self.config.tool_enabled("edit_lines"))
         digests = {}
+        # Reuse validated text locally. Bound the extra indexing work across
+        # the entire search to one ordinary file's byte budget.
+        symbol_sources = {}
+        symbol_budget = MAX_FILE if (output_mode == "content" and self.config.tool_enabled("project_map")
+                                     and self.config.tool_enabled("read_file")) else 0
 
         def add_record(record):
             nonlocal remaining, wire_remaining, stopped
@@ -1642,6 +1661,23 @@ class Tools:
                 self._parts(path)
                 record = {"path": path, "line": prefixes[0][0], "window_omitted": True}
             return add_record(record)
+
+        def collect_match_source(path, raw, text):
+            nonlocal symbol_budget
+            version = collect_versions and len(digests) < MAX_SEARCH_WINDOW_FILES
+            language = None
+            if len(raw) <= symbol_budget and len(symbol_sources) < MAX_MAP_SOURCE_FILES:
+                language = language_for(path)
+            if not (version or language) or "\\" in path or len(path) > 4096:
+                return
+            secrets = self.config.secrets
+            if any(secret in text or secret in path for secret in secrets):
+                return
+            if version:
+                digests[path] = hashlib.sha256(raw).hexdigest()
+            if language and path.isprintable() and redact(path, secrets) == path:
+                symbol_sources[path] = language, text
+                symbol_budget -= len(raw)
 
         def scan_file(directory, name, prefix, *, explicit=None):
             nonlocal budget, stopped, oversized
@@ -1693,10 +1729,8 @@ class Tools:
                                 if location and self._search_result_fits({**result, **location}, wire_budget):
                                     result.update(location)
                             return
-                        if number == 1 and collect_versions and len(digests) < MAX_SEARCH_WINDOW_FILES and len(raw) <= MAX_FILE:
-                            if ("\\" not in path and len(path) <= 4096
-                                    and not any(secret in text or secret in path for secret in self.config.secrets)):
-                                digests[path] = hashlib.sha256(raw).hexdigest()
+                        if number == 1 and len(raw) <= MAX_FILE:
+                            collect_match_source(path, raw, text)
                 else:
                     count = 0
                     for _ in matched:
@@ -1768,19 +1802,26 @@ class Tools:
                 candidate["explicit_file_limit_bytes"] = MAX_READ
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
-        if digests and not result.get("timed_out"):
+        hints = {}
+        if (digests or symbol_sources) and not result.get("timed_out"):
             # Register eligible hit paths together, before measuring the final
             # budget. The policy check below still covers this extra work.
             self.policy.reload()
-            for source in tuple(digests):
+            for source in dict.fromkeys((*digests, *symbol_sources)):
                 file_parts = PurePosixPath(source).parts
                 if self.policy.excluded(file_parts):
+                    symbol_sources.pop(source, None)
+                    digests.pop(source, None)
+                    continue
+                if source not in digests:
                     continue
                 try:
                     self.instructions.register(file_parts[:-1])
                 except InstructionError:
+                    symbol_sources.pop(source, None)
                     del digests[source]
             wire_budget = self._wire_budget_for("search", "grep")
+            hints = match_symbols(symbol_sources, result["matches"], self.index, self.config.secrets, self._check_cancelled)
         if output_mode in ("windows", "content") and result[field]:
             self.policy.reload()
             excluded = set()
@@ -1815,6 +1856,8 @@ class Tools:
                     self.read_versions.forget(identity)
                 result["truncated"] = True
         self._attach_match_reads(result, digests, wire_budget)
+        if hints:
+            self._attach_match_symbols(result, hints, wire_budget)
         return result
 
     def project_map(self, path=".", query="", include_calls=False, include_source=False):

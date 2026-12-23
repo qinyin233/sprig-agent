@@ -24,6 +24,37 @@
 
 在 Windows 上对固定 Click 初始快照运行上述查询，两种方式都返回 6 条匹配。省略单文件限制时覆盖 3 个文件，扫描了 194607 字节。每文件限 1 条时覆盖 6 个文件，扫描了 737939 字节。两次结果均有截断。遍历顺序会影响具体结果。该选项适合先定位多个文件，可能增加扫描量。
 
+## 从命中行读到所在方法
+
+知道报错文本时，可以先用普通 `grep` 定位。以 [Click 初始快照](repository-task-benchmark.md)为例，检索 `No such command` 会命中 `src/click/core.py` 第 1960 行。结果的 `match_symbols` 数组里有以下记录。
+
+```json
+{"path":"src/click/core.py","symbol":"Group.resolve_command","start_line":1936,"end_line":1961}
+```
+
+向 `read_file` 传入其中的路径和限定名即可读取这段实现。检查 `symbol_complete` 确认是否读全。读取时会重新校验文件，若中途文件有变化，以新读取的内容和版本为准。
+
+```json
+{"path":"src/click/core.py","symbol":"Group.resolve_command"}
+```
+
+普通 `grep` 和兼容的 `search` 只在 `content` 模式尝试定位，要求启用 `project_map` 和 `read_file`。只读模式也可使用。提示给出覆盖命中行的最内层已索引声明，同一声明只列一次。按物理行判断，不能据此确定运行时绑定。重名、无法区分的同一行声明、解析失败、涉及配置密钥或正则超时时省略提示。没有提示时仍可按命中行读取。
+
+定位复用扫描得到的文本，最多处理 4 个文件，合计不超过 512 KiB。每个文件只看前 8 个匹配行，先保留实际可见的命中和可用的 `match_reads`，再用剩余空间给出最多 8 条提示，数组上限 1024 字节。不会额外发送方法正文、签发读取标识或批准编辑。
+
+### 固定源码对照
+
+2026 年 12 月 23 日，Windows、Python 3.13.0。校验 Click 和 Requests 初始快照的 52 和 40 个文件，在两份副本中各做 4 组查询。每次均用 `grep(path="src", glob="*.py", literal=true)`，再读一次文件。对照使用 [71e707e](https://github.com/qinyin233/sprig-agent/commit/71e707e16a3b3715b666b8cc2b65c9de80d270a6) 的 `read_file(offset=max(1, 首次命中行-50), limit=101)`。另一组使用新提示的 `path` 和 `symbol`。两组的检索和后续读取版本均一致。
+
+| 快照 | 固定读取 101 行覆盖完整方法 | 按名称读取覆盖完整方法 | 两步结果 JSON 字节，固定行数 → 按名称 |
+| --- | ---: | ---: | ---: |
+| Click | 4/4 | 4/4 | 19,462 → 7,429 |
+| Requests | 2/4 | 4/4 | 18,520 → 14,111 |
+
+Click 检索词为 `No such command`、`No such option:`、`Did you mean {possibility}`、`possibilities = get_close_matches`。Requests 检索词为 `CompatJSONDecodeError.__init__`、`raise RequestsJSONDecodeError`、`raise InvalidJSONError`、`raise ConnectionError(err, request=request)`。固定窗口漏掉了 `PreparedRequest.prepare_body` 的结尾和 `HTTPAdapter.send` 的开头。后者按名称读全时，两步结果从 4,314 增到 5,630 字节。
+
+仅检索结果合计从 3,330 增至 4,349 字节。加上第二次读取后，合计从 37,982 降至 21,540 字节。字节数按 `json.dumps(result, ensure_ascii=False)` 的 UTF-8 编码统计。两种读取策略都由脚本指定，未调用模型，不能据此估算任务成功率或模型用量。
+
 ## 从普通命中直接提议修改
 
 默认 `content` 模式保留原有的 `matches`。如果返回值中还有 `match_reads`，按 `path` 找到对应的 `read_id`，即可用 `edit_lines` 提议修改看过的行。多个文件可在提供 `patch_files` 时一起提交，每个差异仍要单独批准。比如搜索 `^TIMEOUT = 30$`，命中行号为 12，且返回对应版本，可以提议以下修改。示例中的标识要换成本次实际值。

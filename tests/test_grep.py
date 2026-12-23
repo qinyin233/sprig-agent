@@ -744,12 +744,14 @@ class GrepFoldingTests(unittest.TestCase):
         for n in range(16):
             self.append(history, str(n), "grep", {"pattern": "alpha"},
                         {"matches": [{"path": "a", "line": 1, "text": "alpha" * 600}],
+                         "match_symbols": [{"path": "a", "symbol": "fn", "start_line": 1, "end_line": 2}],
                          "match_reads": [{"path": "a", "read_id": "r0123456789ab-1", "sha256": "f" * 64}]})
         history.extend({"role": "user", "content": "Next"} for _ in range(6))
         original = copy.deepcopy(history)
         selected, report = self.project(history, replace(self.config, max_context_bytes=6000))
         self.assertTrue(report["within_budget"])
         self.assertNotIn("match_reads", json.dumps(selected))
+        self.assertNotIn("match_symbols", json.dumps(selected))
         self.assertNotIn("r0123456789ab-1", json.dumps(selected))
         self.assertEqual(history, original)
         validate_history(selected)

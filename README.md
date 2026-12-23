@@ -306,6 +306,8 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 模型内容检索使用 [grep](docs/grep.md)，默认解释 RE2 正则，`literal=true` 搜索原文。旧 `search(query, regex=false, ...)` 仍供历史会话和嵌入调用使用，字面默认不变；下文的 `search`/`regex` 示例描述该兼容入口。禁用任一名称同时禁用两者。
 
+从报错文本找实现时，查看普通检索结果中的 [`match_symbols`](docs/grep.md#从命中行读到所在方法)。如果有对应声明，可把它的 `path` 和 `symbol` 传给 `read_file`，直接读取所在方法。
+
 大文本使用[文件与传输说明](docs/text-transfer.md)：超长单行可用 `read_file(cursor="start")`，随后传回 `next_cursor` 续读；页面绑定路径与内容版本，按 UTF-8 码点边界截取。TUI 超限输入保留草稿，待处理引导有数量和字节限额，显示裁剪与模型历史分开。
 
 需要随编辑刷新的文件，可设置 `[context].files = ["src/main.py"]` 或输入 `/ref src/main.py`。完整小文件只进入当前请求；大文件以路径和大小提示按需读取。引用元数据随启用保存的会话恢复；`/refs` 查看，`/unref PATH` 或 `/refs clear` 移除。Windows 终端可传工作区内的本机绝对路径。完整请求预检失败也保留 TUI 草稿；详见[实时文件引用](docs/live-file-references.md)。
