@@ -215,6 +215,7 @@ class Config:
     explore_enabled: bool = False
     recover_output_limit: bool = False
     recover_context_budget: bool = False
+    max_recovery_summaries: int = field(default=1, kw_only=True)
     prompt_templates: tuple = field(default=(), repr=False)
     editor_command: tuple = field(default=(), repr=False)
     editor_timeout: float = 300
@@ -235,6 +236,8 @@ class Config:
             raise ValueError("agent.recover_output_limit must be a boolean")
         if type(self.recover_context_budget) is not bool:
             raise ValueError("agent.recover_context_budget must be a boolean")
+        if type(self.max_recovery_summaries) is not int or not 1 <= self.max_recovery_summaries <= 100:
+            raise ValueError("agent.max_recovery_summaries must be an integer between 1 and 100")
         if (type(self.background_timeout) not in (int, float) or not math.isfinite(self.background_timeout)
                 or not 0 < self.background_timeout <= 3600):
             raise ValueError("execution.background_timeout must be positive and at most 3600 seconds")

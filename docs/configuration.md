@@ -61,6 +61,8 @@ Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显�
 
 `[agent].recover_output_limit=true` 允许一次输出截断恢复，占用 `max_steps` 中尚未使用的一步。它默认关闭，可由可信用户配置、profile 或 `--recover-output-limit` 开启。CLI 可用 `--no-recover-output-limit` 关闭。[模型输出配置](model-generation.md)
 
+`[agent].recover_context_budget=true` 允许在本地或服务端上下文超限时询问是否生成摘要。默认关闭。`max_recovery_summaries` 默认 1，范围 1 至 100，超过 1 时允许分段保留已批准的进度。每段仍需单独确认并占用一个模型步骤，至少留一步继续任务。只接受用户配置、profile 及 CLI 参数 `--recover-context-budget`、`--no-recover-context-budget` 和 `--max-recovery-summaries`。[分段恢复与回查](summary-checkpoints.md#在任务中恢复)
+
 ```sh
 uv run --locked sprig --show-config
 uv run --locked sprig --doctor

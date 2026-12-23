@@ -575,21 +575,29 @@ check_before_task=true
             self.assertIs(json.loads(output)["agent"]["recover_output_limit"], enabled)
 
     def test_context_budget_recovery_is_opt_in_and_preserves_existing_checkpoints(self):
-        self.write('[profiles.development.agent]\nrecover_context_budget=true\n')
+        self.write('[profiles.development.agent]\nrecover_context_budget=true\nmax_recovery_summaries=3\n')
         settings = load_settings(self.path)
         default, _ = self.resolve(settings, model="fixture")
         configured, _ = self.resolve(settings, model="fixture", profile="development")
         self.assertFalse(default.recover_context_budget)
         self.assertTrue(configured.recover_context_budget)
+        self.assertEqual(default.max_recovery_summaries, 1)
+        self.assertEqual(configured.max_recovery_summaries, 3)
         self.assertEqual(configured.binding(), default.binding())
         self.assertEqual(dict(configured.setting_sources)["recover_context_budget"], "profile")
-        project = self.write('[agent]\nrecover_context_budget=true\n', self.root / "project.toml")
-        with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.recover_context_budget"):
-            settings.with_project(project)
+        for key, value in (("recover_context_budget", "true"), ("max_recovery_summaries", "9")):
+            project = self.write(f'[agent]\n{key}={value}\n', self.root / f"{key}.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set agent." + key):
+                settings.with_project(project)
         code, output, _ = self.invoke(["--config", str(self.path), "--model", "fixture", "--profile", "development",
-                                      "--no-recover-context-budget", "--show-config"])
+                                      "--no-recover-context-budget", "--max-recovery-summaries", "4", "--show-config"])
         self.assertEqual(code, 0)
         self.assertFalse(json.loads(output)["agent"]["recover_context_budget"])
+        self.assertEqual(json.loads(output)["agent"]["max_recovery_summaries"], 4)
+        for index, value in enumerate(("0", "101", "true", "1.0", '"2"')):
+            bad = self.write(f'[agent]\nmax_recovery_summaries={value}\n', self.root / f"bad{index}.toml")
+            with self.assertRaisesRegex(ValueError, "values withheld"):
+                load_settings(bad)
 
     def test_acceptance_scope_comes_from_trusted_settings_and_binds_the_session(self):
         self.write('[profiles.development.agent]\ncheck_files=["src/app.py", "tests/test_app.py"]\n')

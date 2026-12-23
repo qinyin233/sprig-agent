@@ -124,7 +124,14 @@
         "recover_context_budget": {
           "type": "boolean",
           "default": false,
-          "description": "Offer one approved summary after a local or recognized provider context limit when enough model steps remain. Trusted user or profile setting."
+          "description": "Offer individually approved summaries after a local or recognized provider context limit. Trusted user or profile setting."
+        },
+        "max_recovery_summaries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 1,
+          "description": "Limit recovery summaries per run within max_steps. Values above 1 allow partial checkpoints. Requires recover_context_budget. Trusted user or profile setting."
         },
         "stream": {
           "type": "boolean"
@@ -1453,7 +1460,14 @@
               "recover_context_budget": {
                 "type": "boolean",
                 "default": false,
-                "description": "Offer one approved summary after a local or recognized provider context limit when enough model steps remain. Trusted user or profile setting."
+                "description": "Offer individually approved summaries after a local or recognized provider context limit. Trusted user or profile setting."
+              },
+              "max_recovery_summaries": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 1,
+                "description": "Limit recovery summaries per run within max_steps. Values above 1 allow partial checkpoints. Requires recover_context_budget. Trusted user or profile setting."
               },
               "stream": {
                 "type": "boolean"

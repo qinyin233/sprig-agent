@@ -7,6 +7,7 @@ import json
 import re
 
 from .config import redact
+from .context_folding import MAX_GROUP_CALLS, inspection_rows
 from .check_repro import hide_check_paths, model_check_message
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .message_origin import ORIGIN, user_request
@@ -164,6 +165,36 @@ def summary_source_message(row, message, secrets, check_cancelled):
         if not _fits_history_excerpt(source, check_cancelled):
             source = redact({"message": message, "role": "tool", "content": '{"history_excerpt":true}'}, secrets)
     return source
+
+
+def summary_inspections(data, changes, check_cancelled):
+    """Group already elided observations in the public summary input only."""
+    # The source projection includes a leading system message, the public
+    # array does not. Original message numbers are carried by the rows.
+    elisions = {change["message"] - 1: change for change in changes if "tool_call_id" in change}
+    if not elisions:
+        return
+    rows, packed = data["messages"], []
+    index = 0
+    while index < len(rows):
+        check_cancelled()
+        row = rows[index]
+        count = len(row.get("tool_calls", ())) if row.get("role") == "assistant" else 0
+        end = index + 1 + count
+        if 0 < count <= MAX_GROUP_CALLS and end <= len(rows) and index + 1 in elisions:
+            # The deterministic projection never elides ambiguous calls.
+            calls = inspection_rows(rows, index, elisions, require_elision=True)
+            if calls and all("message" in result for result in rows[index + 1:end]):
+                item = {key: value for key, value in row.items() if key != "tool_calls"}
+                item["inspections"] = [[result["message"], *call] for result, call in zip(rows[index + 1:end], calls)]
+                packed.append(item)
+                index = end
+                continue
+        packed.append(row)
+        index += 1
+    if len(packed) < len(rows):
+        data["inspection_columns"] = ["result_message", "call_id", "tool", "arguments", "result"]
+        data["messages"] = packed
 
 
 def latest_failure(messages, end, *, secrets=(), check_cancelled=lambda: None, model_config=None):

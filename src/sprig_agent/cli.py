@@ -614,7 +614,10 @@ def main(argv=None):
     parser.add_argument("--recover-output-limit", action=argparse.BooleanOptionalAction, default=None,
                         help="allow one fresh model request after an output-token limit, within max-steps")
     parser.add_argument("--recover-context-budget", action=argparse.BooleanOptionalAction, default=None,
-                        help="offer one approved summary after a local or provider context limit")
+                        help="ask before summarizing after a local or provider context limit")
+    parser.add_argument("--max-recovery-summaries", type=int, default=None,
+                        help="limit approved recovery summaries per run within max-steps (default 1). "
+                             "Values above 1 allow saving partial progress. Requires --recover-context-budget")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--save-session", metavar="NAME")
     group.add_argument("--resume", metavar="NAME")

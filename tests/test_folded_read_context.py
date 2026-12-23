@@ -234,6 +234,54 @@ class FoldedReadTests(unittest.TestCase):
             self.project(replace(self.config, wire_api="messages"), history)
         self.assertEqual(history, original)
 
+    def test_summary_groups_only_elided_successes_with_original_result_numbers(self):
+        for api in APIS:
+            with self.subTest(api=api):
+                cfg = replace(self.config, wire_api=api, preserve_reasoning=api == "chat_completions")
+                history = self.history(api, paired=True, reasoning=True)
+                history[4]["content"] = json.dumps({"error": "blocked", "approved": False})
+                original = copy.deepcopy(history)
+                with closing(Tools(cfg, self.fail)) as tools:
+                    agent = Agent(cfg, None, tools, self.fail)
+                    request, report = agent._summary_input(history)
+                    self.assertEqual(len(request_body(agent._summary_config(), request, [])), report["input_bytes"])
+                self.assertEqual(history, original)
+                self.assertTrue(report["input_fits"])
+                self.assertFalse(report["partial_source"])
+                body = request[1]["content"]
+                for token in ("reasoning_content", "native_state", "PRIVATE_REASON", "OPAQUE_SIGNATURE", "OPAQUE_CIPHER"):
+                    self.assertNotIn(token, body)
+                data = json.loads(body)
+                self.assertEqual(data["inspection_columns"], ["result_message", "call_id", "tool", "arguments", "result"])
+                self.assertIn("tool_calls", data["messages"][1])
+                self.assertEqual(data["messages"][3]["content"], history[4]["content"])
+                numbers = []
+                for message in data["messages"]:
+                    numbers.append(message["message"])
+                    for number, identity, name, args, result in message.get("inspections", []):
+                        numbers.append(number)
+                        self.assertEqual(identity, history[number - 1]["tool_call_id"])
+                        self.assertEqual(name, "read_file")
+                        self.assertEqual(args, self.rows[int(identity.split("_")[1])][2])
+                        self.assertEqual(result, {"truncated": True, "line_truncated": False,
+                                                  "range_complete": True, "context_elided": True})
+                self.assertEqual(numbers, list(range(2, report["source_end"] + 1)))
+
+    def test_summary_redacts_escaped_credentials_after_inspection_decoding(self):
+        secret = "private\u2603local"
+        cfg = replace(self.config, api_key=secret)
+        history = self.history("chat_completions", paired=True)
+        for i, item in enumerate(history[2]["tool_calls"]):
+            item["function"]["arguments"] = json.dumps({"path": secret})
+            history[i + 3]["content"] = json.dumps({**self.rows[i][-1], "path": secret})
+        with closing(Tools(cfg, self.fail)) as tools:
+            request, _ = Agent(cfg, None, tools, self.fail)._summary_input(history)
+        body = request[1]["content"]
+        self.assertNotIn(secret, body)
+        self.assertNotIn("u2603", body)
+        calls = json.loads(body)["messages"][1]["inspections"]
+        self.assertEqual([row[3]["path"] for row in calls], ["[REDACTED]", "[REDACTED]"])
+
     def test_one_response_resume_requires_verified_source_and_fresh_write_and_check_approvals(self):
         for api, stream, action in product(APIS, (False, True), ("approve", "reject", "changed")):
             with self.subTest(api=api, stream=stream, action=action):

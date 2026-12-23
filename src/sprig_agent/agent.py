@@ -13,7 +13,7 @@ import uuid
 from .config import TOOL_NAMES, redact
 from .context import latest_failed_check, prepare_context, request_breakdown, request_size
 from .instructions import ProjectInstructions
-from .json_budget import JsonBudgetExceeded, encoded_size
+from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
@@ -26,7 +26,7 @@ from .provider import Provider, ProviderError, validate_message
 from .session import CHECK_PREFIXES, MAX_HISTORY_MESSAGES, MAX_SESSION, validate_history
 from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PROMPT as SUMMARY_PROMPT,
                       binding_digest, closed_end, fingerprint, history_page, project as project_summary,
-                      summary_fields, summary_source_message, summary_state)
+                      summary_fields, summary_inspections, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
 from .work_progress import WorkProgress, request_guidance
@@ -374,8 +374,8 @@ class Agent:
         previous = summary_state(self.summary, messages, self._check_cancelled, binding=self.config.binding())
         latest_end = closed_end(messages, self.config.context_keep_recent_messages, end, previous)
         start = previous["end"] if previous is not None else 1
-        # Retain message positions: disable batch folding and read restoration.
-        # Native/reasoning metadata is never put into the summarizer data frame.
+        # Assign original positions before grouping public inspection rows.
+        # Native/reasoning metadata never enters the summarizer data frame.
         source_config = replace(self.config, preserve_reasoning=True, context_keep_read_bytes=0, compact_recent_edits=False)
         summary_config = self._summary_config()
         budget = summary_config.max_context_bytes
@@ -385,15 +385,18 @@ class Agent:
 
         def prepare(boundary):
             source = [dict(messages[0]), *messages[start:boundary]]
-            selected, _ = prepare_context(source_config, source, [], compact=True, force=True,
-                                          check_cancelled=self._check_cancelled)
+            selected, projection = prepare_context(source_config, source, [], compact=True, force=True,
+                                                   check_cancelled=self._check_cancelled)
             data = {"source_start": start + 1, "source_end": boundary,
                     "messages": [summary_source_message(model_check_message(self.config, selected, i),
                                                         start + i, secrets, self._check_cancelled)
                                  for i in range(1, len(selected))]}
+            summary_inspections(data, projection["changes"], self._check_cancelled)
             if previous is not None:
                 data["previous_summary"] = previous["summary"]
-            content = json.dumps(redact(data, secrets), ensure_ascii=False)
+            # Decoding historical arguments and results can expose previously
+            # escaped secrets, so redact the entire structured frame again.
+            content = json.dumps(redact(data, secrets), **JSON_OPTIONS)
             if previous is not None:
                 content = hide_check_paths(content, chain.from_iterable(self.config.checks))
             request = [{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": content}]
@@ -424,7 +427,8 @@ class Agent:
 
     def summary_preview(self, messages, end=None):
         status = {"active_checkpoint": copy.deepcopy(self.summary), "network_contacted": False,
-                  "automatic_summary": False, "offer_recovery": self.config.recover_context_budget}
+                  "automatic_summary": False, "offer_recovery": self.config.recover_context_budget,
+                  "max_recovery_summaries": self.config.max_recovery_summaries}
         if not messages:
             return {**status, "can_create": False, "reason": "no conversation to summarize"}
         try:
@@ -440,7 +444,7 @@ class Agent:
             raise ValueError("summarization requires an idle agent")
         return self._summarize(messages, end)
 
-    def _summarize(self, messages, end=None, *, resume_step=None, rejected_bytes=None):
+    def _summarize(self, messages, end=None, *, resume_step=None, rejected_bytes=None, recovery_number=1):
         if self.usage_ledger is not None and self.usage_ledger.blocked:
             raise UsagePersistenceError('Usage checkpoint is uncertain; restore the saved session before summarizing.')
         # The service's token window is unknown. Give the summary request some
@@ -453,11 +457,20 @@ class Agent:
         source_digest = fingerprint(messages, source_end, self._check_cancelled)
         config, previous_summary = self.config, copy.deepcopy(self.summary)
         reason = ""
+        allow_partial = False
         if resume_step is not None:
             reason = ("The provider reported a context window limit. " if rejected_bytes is not None
                       else "The active task exceeds the local request context budget. ")
-            reason += "A successful checkpoint will continue the task within the remaining model steps. "
-        if resume_step is not None:
+            limit = min(config.max_recovery_summaries, recovery_number + config.max_steps - resume_step)
+            allow_partial = config.max_recovery_summaries > 1 and report["partial_source"]
+            report.update(recovery_number=recovery_number, recovery_limit=limit, allow_partial=allow_partial)
+            reason += (f"Summary {recovery_number} of at most {limit} this run, "
+                       f"new messages {report['new_source_start']}..{source_end}. ")
+            if allow_partial:
+                reason += ("Apply a smaller checkpoint even if the task still cannot fit. "
+                           "Keep that progress if you stop. Each further summary needs separate approval. ")
+            else:
+                reason += "Apply only if the next task request fits. "
             self._event("summary", "waiting")
         approved = self.tools.request_approval(
             reason + "Create and apply a lossy summary checkpoint? This makes exactly ONE additional model request "
@@ -520,9 +533,10 @@ class Agent:
             budget = task_budget()
             if budget["after_bytes"] >= before:
                 raise ValueError("summary does not reduce the request; checkpoint unchanged")
-            if resume_step is not None and not budget["within_budget"]:
+            smaller = rejected_bytes is None or budget["after_bytes"] < rejected_bytes
+            if resume_step is not None and not budget["within_budget"] and not allow_partial:
                 raise ValueError("summary does not fit the next request; use /summary create to advance manually")
-            if rejected_bytes is not None and budget["after_bytes"] >= rejected_bytes:
+            if not smaller and not allow_partial:
                 raise ValueError("summary cannot make the next request smaller than the rejected request")
             self._check_cancelled()
             self._checkpoint(messages)
@@ -531,7 +545,8 @@ class Agent:
             raise
         return {**report, "approved": True, "network_contacted": True, "checkpoint": copy.deepcopy(candidate),
                 "request_before_bytes": before, "request_after_bytes": budget["after_bytes"],
-                "within_budget": budget["within_budget"], "task_executed": False}
+                "within_budget": budget["within_budget"], "ready_to_resume": budget["within_budget"] and smaller,
+                "task_executed": False}
 
     def restore_references(self, state=None):
         self.references.restore(state)
@@ -1842,7 +1857,8 @@ class Agent:
             if self.baseline_status in {"blocked", "steered", "incomplete"}:
                 self.emit("[baseline] Incomplete; no model request sent. Explicit continuation requires fresh check approval.")
                 return messages, False
-        recovered_output_limit = recovering_output = attempted_context_recovery = False
+        recovered_output_limit = recovering_output = False
+        recovery_count = 0
         retry_ceiling = None
         last_edit_end = None
         steps = iter(range(1, self.config.max_steps + 1))
@@ -1870,11 +1886,15 @@ class Agent:
                 rejected_bytes = error.request_bytes if error.code == "provider_context_limit" else None
                 summary_step = step + 1 if rejected_bytes else step
                 if ((error.code == "request_budget" or rejected_bytes) and self.config.recover_context_budget
-                        and not attempted_context_recovery and summary_step < self.config.max_steps):
-                    attempted_context_recovery = True
+                        and recovery_count < self.config.max_recovery_summaries and summary_step < self.config.max_steps):
+                    recovery_count += 1
                     self._step = summary_step
+                    # A partial checkpoint may hit another local limit before
+                    # any HTTP request. Keep the provider ceiling until send.
+                    prior_limit = rejected_bytes or (ceiling + 1 if ceiling is not None else None)
                     try:
-                        result = self._summarize(messages, resume_step=summary_step + 1, rejected_bytes=rejected_bytes)
+                        result = self._summarize(messages, resume_step=summary_step + 1, rejected_bytes=prior_limit,
+                                                 recovery_number=recovery_count)
                     except (ValueError, ProviderError) as recovery_error:
                         if self._stop_reason == "checkpoint":
                             raise
@@ -1887,10 +1907,15 @@ class Agent:
                             continue
                         if result["approved"]:
                             self._event("summary", "completed")
-                            self.emit("[summary] Checkpoint applied. Continuing the task within the remaining model steps.")
+                            if result["ready_to_resume"]:
+                                self.emit("[summary] Checkpoint applied. Continuing the task within the remaining model steps.")
+                            else:
+                                self.emit(f"[summary] Checkpoint through message {result['source_end']} applied. "
+                                          f"Task still over budget ({result['request_after_bytes']} bytes). "
+                                          "Use /summary create to advance manually if recovery stops.")
                             resume_reads = refresh
-                            if rejected_bytes:
-                                retry_ceiling = rejected_bytes - 1
+                            if prior_limit:
+                                retry_ceiling = prior_limit - 1
                             continue
                         self._event("summary", "rejected")
                 if error.code == "output_limit":

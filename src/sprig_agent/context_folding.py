@@ -96,6 +96,43 @@ def _plain_calls(message, protocol):
             and all(item["type"] == kind for item in state["output"]))
 
 
+def inspection_rows(messages, index, elisions, ambiguous=(), *, require_elision=False):
+    """Extract all safe observations from one complete, in-bounds batch or none."""
+    calls = messages[index]["tool_calls"]
+    rows = []
+    for number, call in enumerate(calls, index + 1):
+        identity, function = call.get("id"), call.get("function", {})
+        name = function.get("name")
+        result_message = messages[number]
+        if (not isinstance(identity, str) or not identity or call.get("type") != "function"
+                or identity in ambiguous or name not in BODY_FIELDS or result_message.get("role") != "tool"
+                or result_message.get("tool_call_id") != identity):
+            return None
+        arguments = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
+        result = historical_object(result_message.get("content"), MAX_RESULT_CHARS)
+        if (arguments is None or result is None
+                or any(key in result for key in ("error", "refusal", "approved", "returncode", "outcome", "read_id", "sha256"))
+                or any(result.get(key, False) is not False for key in (
+                    "timed_out", "output_limited", "skipped", "cancelled", "interrupted"))):
+            return None
+        fields = BODY_FIELDS[name]
+        fields = (fields,) if isinstance(fields, str) else fields
+        change = elisions.get(number)
+        omitted = (change is not None and change.get("tool_call_id") == identity
+                   and result.get("context_elided") is True
+                   and any(field in change["fields"] for field in fields))
+        # Empty discovery results still convey a negative observation: keep
+        # their entire result, including empty arrays and limitations.
+        present = [result[field] for field in fields if field in result]
+        empty = (name != "read_file" and bool(present)
+                 and all(isinstance(value, list) and not value for value in present))
+        if not omitted and (require_elision or not empty):
+            return None
+        metadata = {key: value for key, value in result.items() if not (omitted and key == "note")}
+        rows.append([identity, name, arguments, metadata])
+    return rows
+
+
 def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, check_cancelled=None, *, secrets=(),
                      protocol=None, segment_size=None, protected=()):
     """Fold whole closed batches only, with exact wire savings and bounded ledgers."""
@@ -114,37 +151,9 @@ def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, ch
         if (protocol == "messages" and following < len(messages)
                 and not _plain_calls(messages[following], protocol)):
             return None
-        rows = []
-        for number, call in enumerate(calls, index + 1):
-            identity, function = call.get("id"), call.get("function", {})
-            name = function.get("name")
-            result_message = messages[number]
-            if (not isinstance(identity, str) or not identity or call.get("type") != "function"
-                    or identity in ambiguous or name not in BODY_FIELDS or result_message.get("role") != "tool"
-                    or result_message.get("tool_call_id") != identity):
-                return None
-            arguments = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
-            result = historical_object(result_message.get("content"), MAX_RESULT_CHARS)
-            if (arguments is None or result is None
-                    or any(key in result for key in ("error", "refusal", "approved", "returncode", "outcome", "read_id", "sha256"))
-                    or any(result.get(key, False) is not False for key in (
-                        "timed_out", "output_limited", "skipped", "cancelled", "interrupted"))):
-                return None
-            fields = BODY_FIELDS[name]
-            fields = (fields,) if isinstance(fields, str) else fields
-            change = elisions.get(number)
-            omitted = (change is not None and change.get("tool_call_id") == identity
-                       and result.get("context_elided") is True
-                       and any(field in change["fields"] for field in fields))
-            # Empty discovery results still convey a negative observation: keep
-            # their entire result, including empty arrays and limitations.
-            present = [result[field] for field in fields if field in result]
-            empty = (name != "read_file" and bool(present)
-                     and all(isinstance(value, list) and not value for value in present))
-            if not omitted and not empty:
-                return None
-            metadata = {key: value for key, value in result.items() if not (omitted and key == "note")}
-            rows.append([identity, name, arguments, metadata])
+        rows = inspection_rows(messages, index, elisions, ambiguous)
+        if not rows:
+            return None
         return index + len(calls) + 1, {"text": message.get("content"), "calls": rows}
 
     def payload(batches):

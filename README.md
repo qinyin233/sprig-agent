@@ -229,7 +229,7 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 
 **大段编辑后提示请求超限**时，在 TUI 或 chat 输入 `/compact edits`，预览后确认，再用 `/continue` 继续。这个额外选项只在普通压缩仍超限时，允许把近期已批准完成的编辑正文替换为含路径的历史说明。编辑结果保留，原写入不会重放。启动时也可同时指定 `--compact-context --compact-recent-edits`。详见[编辑后恢复](docs/adaptive-context.md#大段编辑后恢复)。
 
-过长的用户要求、受保护的消息或失败记录仍可能超限。此时 Sprig 停止发送，保留历史和原上限。可用 `/context` 检查预算，或用 `/summary` 预览摘要操作。[大块编辑回放](docs/edit-context-benchmark.md)记录了实际 HTTP 字节、文件效果、固定验收和会话保存。
+过长的用户要求、受保护的消息或失败记录仍可能超限。默认停止发送，保留历史和原上限。可用 `/context` 检查预算，或用 `/summary` 预览摘要操作。需要在任务中[分段恢复](docs/summary-checkpoints.md#在任务中恢复)时，使用 `--recover-context-budget --max-recovery-summaries 3`。每段单独确认，计入原有模型步骤，未用完的次数不会强制使用。[大块编辑回放](docs/edit-context-benchmark.md)记录了实际 HTTP 字节、文件效果、固定验收和会话保存。
 
 ### 请求测量与用量
 
