@@ -26,6 +26,7 @@ MAX_WINDOW_RESULT_CHARS = 65536
 CHECK_DIAGNOSTIC_TAIL = 128
 CHECK_REPAIR_RESERVE = 1024
 LOG_READ_RESERVE = 4096
+_OMITTED_READ = "Past read omitted; reread source. Full history saved."
 _LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY}
 
 
@@ -328,6 +329,30 @@ def _window_snapshot(result, retained):
             "truncated": result.get("truncated", False) or len(retained) < len(result["files"])}
 
 
+def _read_snapshot(original, window, previous, available, wire_size):
+    """Build a bounded historical result, without live handles or cursors."""
+    result = _result(original)
+    snapshot = result if window is None else result["files"][window]
+    if len(snapshot["content"]) > available or wire_size(snapshot["content"]) > available:
+        return None
+    fields = ["read_id"]
+    if "next_cursor" in snapshot:
+        fields.append("next_cursor")
+    for field in fields:
+        del snapshot[field]
+    snapshot.update(context_retained=True,
+        note="Historical read snapshot; may be stale. Obtain a current read_id before editing.")
+    if window is not None:
+        previous = {**previous, window: snapshot}
+        snapshot = _window_snapshot(result, previous)
+        fields = ["files"]
+    if wire_size(snapshot) > available:
+        return None  # Bound the complete object before allocating the inner JSON.
+    content = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    size = wire_size(content)
+    return (content, size, fields, previous) if size <= available else None
+
+
 def _covered(span, windows):
     if None in windows:
         return True
@@ -522,8 +547,70 @@ def _fit_diagnostics(config, messages, tools, size, ambiguous, wire_size, check_
     return selected, measured_size, changes
 
 
+def _native_segment_size(config, segment, following, check_cancelled):
+    # Count just the native wire items, without the duplicate canonical intent.
+    # Both alternatives start with an assistant. The last role can differ, so
+    # include the right boundary when Messages will merge adjacent blocks.
+    tail = []
+    if config.wire_api == "messages" and following:
+        assistant = following["role"] == "assistant" and not (
+            "sprig_check" in following and config.check_history_format == "observations")
+        tail = [{"role": "assistant" if assistant else "user", "content": "."}]
+    return (request_size(config, segment + tail, [], check_cancelled=check_cancelled)
+            - request_size(config, tail, [], check_cancelled=check_cancelled))
+
+
+def _reserve_read_batches(messages, calls, candidates, visible, versions, coverage, spare, keep_bytes,
+                          wire_size, segment_size):
+    """Estimate which closed batches can stay intact for the normal snapshot selection."""
+    reserved = set()
+    covered = {path: list(spans) for path, spans in coverage.items()}
+    for index, identity, original, path, digest, spans, _, window in sorted(
+            candidates, key=lambda item: (not item[6], -item[0])):
+        if (identity in visible or versions.get(path) != digest
+                or all(_covered(span, covered[path]) for span in spans)):
+            continue
+        start = calls[identity][0]
+        if start in reserved:
+            continue
+        snapshot = _read_snapshot(original, window, {}, min(spare, keep_bytes), wire_size)
+        if snapshot is None:
+            continue
+        # Charge the complete batch, including siblings. The final projection
+        # measures both the actual protocol and the escaped snapshot again.
+        body = snapshot[1]
+        end = start + 1 + len(messages[start]["tool_calls"])
+        cost = body + segment_size(messages[start:end], None) - wire_size(messages[index]["content"])
+        if cost <= spare:
+            reserved.add(start)
+            spare -= cost
+            keep_bytes -= body
+            covered[path].extend(spans)
+    return reserved
+
+
+def _share_read_notice(messages, elisions, wire_size, check_cancelled):
+    """Retain all calls and coverage flags, including in reasoning histories."""
+    seen = False
+    for message in messages:
+        if check_cancelled:
+            check_cancelled()
+        if message["role"] != "tool":
+            continue
+        change = elisions.get(message["tool_call_id"])
+        if not change:
+            continue
+        if not seen:
+            seen = True
+            continue
+        result = _result(message["content"])
+        del result["note"]
+        message["content"] = json.dumps(result, **JSON_OPTIONS)
+        change["after_bytes"] = wire_size(message["content"])
+
+
 def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
-                    pending_byte_call=None, compact_recent_edits=None):
+                    pending_byte_call=None, compact_recent_edits=None, reserve_for_reads=None):
     """Keep the saved transcript intact; never discard user instructions or refusals."""
     if compact_recent_edits is None:
         compact_recent_edits = config.compact_recent_edits
@@ -681,6 +768,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             if saved and name == "edit_file" and "sha256" in result:
                 edit_receipts.append((result_index, identity))
         continued_pages = _continued_byte_pages(selected, calls, results, ambiguous, pending_byte_call, check_cancelled)
+        read_notices = {}
         for index, message in enumerate(selected):
             if index >= cutoff and index not in continued_pages:
                 continue
@@ -732,7 +820,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                                                 "symbol_end_line") if name in result)
                 if search_read and "next_cursor" in result:
                     fields.append("next_cursor")
-                note = "Past read omitted; reread source. Full history saved."
+                note = _OMITTED_READ
                 if config.context_keep_read_bytes and _complete_read(result, read_arguments, mode="read" if search_read else None):
                     read_candidates.append((index, identity, message["content"], result["path"],
                                             result["sha256"], _read_spans(result), "symbol" in result, None))
@@ -750,7 +838,8 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             reduced = {key: value for key, value in result.items() if key not in fields}
             reduced.update(context_elided=True, note=note)
             content = json.dumps(reduced, ensure_ascii=False, separators=(",", ":"))
-            replace_string(message, "content", content, index, message["tool_call_id"], fields)
+            if replace_string(message, "content", content, index, message["tool_call_id"], fields) and note == _OMITTED_READ:
+                read_notices[identity] = changes[-1]
         # Count the actual serialized request, including redaction of new markers.
         if changes:
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
@@ -817,68 +906,6 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
         read_candidates = list(read_candidates)
         retained_windows, retained_results = {}, {}
         body_changes = {change["message"]: change for change in changes if change["fields"] != ["arguments"]}
-        # Restore a few complete snapshots only when both independent byte caps
-        # permit it. Keep their original transcript position, redact before
-        # sizing, and remove read_id: historical text is not a fresh observation.
-        while read_candidates:
-            # Complete named declarations are self-contained observations. Then
-            # prefer disjoint windows by recency, recomputing after each pick.
-            pick = min(range(len(read_candidates)), key=lambda n: (
-                not read_candidates[n][6],
-                any(_overlaps(span, coverage.get(read_candidates[n][3], [])) for span in read_candidates[n][5]),
-                -read_candidates[n][0]))
-            index, identity, original, path, digest, spans, _named, window = read_candidates.pop(pick)
-            if check_cancelled:
-                check_cancelled()
-            if versions.get(path) != digest or all(_covered(span, coverage[path]) for span in spans):
-                continue
-            message = selected[index]
-            if message["content"] == original:
-                coverage[path].extend(spans)
-                continue  # Too small to elide; already retained by existing policy.
-            result = _result(original)
-            snapshot = result if window is None else result["files"][window]
-            already = retained_results.get(index)
-            used = already["bytes"] if already else 0
-            available = min(config.context_keep_read_bytes - retained_bytes + used,
-                            config.max_context_bytes - size + wire_size(message["content"]))
-            # The body alone is a lower bound on the doubly encoded result.
-            # Do not allocate a giant JSON string merely to reject its size.
-            if len(snapshot["content"]) > available or wire_size(snapshot["content"]) > available:
-                continue
-            fields = ["read_id"]
-            if "next_cursor" in snapshot:
-                fields.append("next_cursor")
-            for field in fields:
-                del snapshot[field]
-            snapshot.update(context_retained=True,
-                note="Historical read snapshot; may be stale. Obtain a current read_id before editing.")
-            if window is not None:
-                entries = {**retained_windows.get(index, {}), window: snapshot}
-                snapshot = _window_snapshot(result, entries)
-                fields = ["files"]
-            if wire_size(snapshot) > available:
-                continue  # Include all metadata before allocating the inner JSON.
-            content = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
-            new_bytes, old_bytes = wire_size(content), wire_size(message["content"])
-            if (retained_bytes - used + new_bytes > config.context_keep_read_bytes
-                    or size - old_bytes + new_bytes > config.max_context_bytes):
-                continue
-            message["content"] = content
-            size += new_bytes - old_bytes
-            retained_bytes += new_bytes - used
-            coverage[path].extend(spans)
-            if already is None:
-                already = {"message": index, "tool_call_id": identity}
-                retained_reads.append(already)
-                retained_results[index] = already
-            already["bytes"] = new_bytes
-            if window is not None:
-                retained_windows[index] = entries
-                already["windows"] = len(entries)
-            body_changes[index].update(fields=fields, after_bytes=new_bytes, retained_read=True)
-        if retained_reads:
-            size = request_size(config, selected, tools, check_cancelled=check_cancelled)
         if size > config.max_context_bytes and edit_receipts:
             # Old receipt digests are optional on the wire. Retain the result
             # and live handle, and leave the full receipt in saved history.
@@ -894,14 +921,96 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                     break
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
         continued_ids = {selected[index]["tool_call_id"] for index in continued_pages}
+        # Elided messages still have their original indices. Unfolded tool
+        # results are shared with the projection so restoration preserves the
+        # call/result pairs as well as the original indices in the report.
+        indexed = selected
+        visible = fallback = None
+        reserve = reserve_for_reads(indexed) if reserve_for_reads and read_candidates else 0
         if size > config.max_context_bytes and not config.preserve_reasoning:
-            selected, folded = fold_inspections(selected, changes, cutoff, ambiguous, config.max_context_bytes,
-                                                wire_size, check_cancelled, secrets=config.secrets)
-            if folded:
-                size = request_size(config, selected, tools, check_cancelled=check_cancelled)
-                changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
-                                "operation": "fold_inspections", "before_bytes": group["before_bytes"],
-                                "after_bytes": group["after_bytes"]} for group in folded)
+            def segment_size(segment, following):
+                if config.wire_api == "chat_completions":
+                    return wire_size(segment) - 2
+                return _native_segment_size(config, segment, following, check_cancelled)
+
+            def project(protected=()):
+                result, groups = fold_inspections(
+                    indexed, changes, cutoff, ambiguous, config.max_context_bytes, wire_size, check_cancelled,
+                    secrets=config.secrets, protocol=config.wire_api, protected=protected,
+                    segment_size=segment_size)
+                return result, groups, request_size(config, result, tools, check_cancelled=check_cancelled)
+
+            selected, folded, size = project()
+            if folded and read_candidates:
+                visible = {m["tool_call_id"] for m in selected if m["role"] == "tool"}
+                if size < config.max_context_bytes:
+                    protected = _reserve_read_batches(
+                        indexed, calls, read_candidates, visible, versions, coverage,
+                        config.max_context_bytes - size - reserve, config.context_keep_read_bytes, wire_size, segment_size)
+                    if protected:
+                        # At most one extra fold. A split ledger can cost more
+                        # than estimated, so always keep the fitting fallback.
+                        trial, groups, measured = project(protected)
+                        if measured <= config.max_context_bytes:
+                            fallback = selected, folded, size
+                            selected, folded, size = trial, groups, measured
+                            visible = {m["tool_call_id"] for m in selected if m["role"] == "tool"}
+        if (size > config.max_context_bytes or (reserve and fallback is None)) and len(read_notices) > 1:
+            # Only deduplicate explanations generated by this projection.
+            # A trial shares results with its measured fallback, so leave
+            # those messages intact until we know which projection to use.
+            _share_read_notice(selected, read_notices, wire_size, check_cancelled)
+            size = request_size(config, selected, tools, check_cancelled=check_cancelled)
+        # Restore a few complete snapshots only when both independent byte caps
+        # permit it. Keep their original transcript position, redact before
+        # sizing, and remove read_id: historical text is not a fresh observation.
+        while read_candidates:
+            # Complete named declarations are self-contained observations. Then
+            # prefer disjoint windows by recency, recomputing after each pick.
+            pick = min(range(len(read_candidates)), key=lambda n: (
+                not read_candidates[n][6],
+                any(_overlaps(span, coverage.get(read_candidates[n][3], [])) for span in read_candidates[n][5]),
+                -read_candidates[n][0]))
+            index, identity, original, path, digest, spans, _named, window = read_candidates.pop(pick)
+            if check_cancelled:
+                check_cancelled()
+            if versions.get(path) != digest or all(_covered(span, coverage[path]) for span in spans):
+                continue
+            if visible is not None and identity not in visible:
+                continue
+            message = indexed[index]
+            if message["content"] == original:
+                coverage[path].extend(spans)
+                continue  # Too small to elide; already retained by existing policy.
+            already = retained_results.get(index)
+            used = already["bytes"] if already else 0
+            old_bytes = wire_size(message["content"])
+            available = min(config.context_keep_read_bytes - retained_bytes + used,
+                            config.max_context_bytes - size - reserve + old_bytes)
+            snapshot = _read_snapshot(original, window, retained_windows.get(index, {}), available, wire_size)
+            if snapshot is None:
+                continue
+            content, new_bytes, fields, entries = snapshot
+            message["content"] = content
+            size += new_bytes - old_bytes
+            retained_bytes += new_bytes - used
+            coverage[path].extend(spans)
+            if already is None:
+                already = {"message": index, "tool_call_id": identity}
+                retained_reads.append(already)
+                retained_results[index] = already
+            already["bytes"] = new_bytes
+            if window is not None:
+                retained_windows[index] = entries
+                already["windows"] = len(entries)
+            body_changes[index].update(fields=fields, after_bytes=new_bytes, retained_read=True)
+        if retained_reads:
+            size = request_size(config, selected, tools, check_cancelled=check_cancelled)
+        elif fallback is not None:
+            selected, folded, size = fallback
+        changes.extend({"message": group["first_message"], "fields": ["tool_call_batches"],
+                        "operation": "fold_inspections", "before_bytes": group["before_bytes"],
+                        "after_bytes": group["after_bytes"]} for group in folded)
         if continued_ids and not config.preserve_reasoning:
             candidate, byte_folds = fold_byte_pages(selected, continued_ids, wire_size, check_cancelled,
                                                     secrets=config.secrets)

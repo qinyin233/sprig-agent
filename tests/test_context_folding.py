@@ -228,6 +228,31 @@ class InspectionFoldingTests(unittest.TestCase):
             fold_inspections(messages,[],2,set(),4096,encoded_size)
         self.assertEqual(messages,original)
 
+    def test_batch_boundary_counts_redacted_utf8_after_each_split(self):
+        secret = 'fixture"\\only'
+        messages = []
+        for n in range(36):
+            self.append(messages, f"query-{n}", "search", {"query": "引号🙂" * 8 + secret},
+                        {"matches": [], "truncated": False}, text="检查 " + str(n))
+
+        def project(budget):
+            return fold_inspections(messages, [], len(messages), set(), budget, encoded_size, secrets=(secret,))
+
+        full, groups = project(65536)
+        self.assertEqual(len(groups), 1)
+        exact = len(full[0]["content"].encode())
+        self.assertEqual(project(exact), (full, groups))
+        for budget in (exact - 1, 2100):
+            selected, split = project(budget)
+            self.assertTrue(split)
+            self.assertLess(split[0]["inspections"], len(messages) // 2)
+            for row in selected:
+                if "context_folded" in (row.get("content") or ""):
+                    self.assertLessEqual(len(row["content"].encode()), budget)
+                    for batch in json.loads(row["content"])["batches"]:
+                        self.assertTrue(batch["calls"][0][2]["query"].endswith("[REDACTED]"))
+            self.assertEqual(set(projected_inspections(selected)), set(projected_inspections(messages)))
+
     def test_group_limits_and_decoded_credential_redaction_use_exact_wire_bytes(self):
         secret='fixture"\\key-value'
         history=self.history(70)[:-6]

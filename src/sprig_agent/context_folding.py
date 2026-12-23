@@ -84,15 +84,35 @@ def fold_byte_pages(messages, continued_ids, wire_size, check_cancelled=None, *,
     return output, folded
 
 
-def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, check_cancelled=None, *, secrets=()):
+def _plain_calls(message, protocol):
+    """A validated native response containing just the calls represented in the ledger."""
+    if "native_state" not in message:
+        return True
+    state = message["native_state"]
+    kind = {"messages": "tool_use", "responses": "function_call"}.get(protocol)
+    return (kind is not None and isinstance(state, dict) and state.get("protocol") == protocol
+            and message.get("content") is None
+            and len(state["output"]) == len(message.get("tool_calls", ()))
+            and all(item["type"] == kind for item in state["output"]))
+
+
+def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, check_cancelled=None, *, secrets=(),
+                     protocol=None, segment_size=None, protected=()):
     """Fold whole closed batches only, with exact wire savings and bounded ledgers."""
     elisions = {change["message"]: change for change in changes if not change.get("retained_read")}
 
     def batch_at(index):
         message = messages[index]
         calls = message.get("tool_calls", [])
-        if (message.get("role") != "assistant" or "reasoning_content" in message or "native_state" in message
-                or not calls or index + len(calls) >= cutoff):
+        if (message.get("role") != "assistant" or "reasoning_content" in message
+                or not calls or index + len(calls) >= cutoff or index in protected
+                or not _plain_calls(message, protocol)):
+            return None
+        following = index + len(calls) + 1
+        # Messages merges neighbouring assistant blocks. Never put ledger
+        # text in front of a turn carrying thinking or signed content.
+        if (protocol == "messages" and following < len(messages)
+                and not _plain_calls(messages[following], protocol)):
             return None
         rows = []
         for number, call in enumerate(calls, index + 1):
@@ -135,24 +155,30 @@ def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, ch
         # literal substring of their original JSON string. Sanitize structure.
         return redact(value, secrets)
 
-    def fits(batches):
+    limit = min(budget, MAX_LEDGER_BYTES)
+
+    def bounded_size(value):
         try:
-            encoded_size(payload(batches), max_bytes=min(budget, MAX_LEDGER_BYTES), check_cancelled=check_cancelled)
+            return encoded_size(value, max_bytes=limit, check_cancelled=check_cancelled)
         except JsonBudgetExceeded:
-            return False
-        return True
+            return limit + 1
 
     output, folded, batches = [], [], []
-    start = end = count = 0
+    start = end = count = used = 0
 
     def flush():
         nonlocal batches, count
         if not batches:
             return
-        # No complete ledger string is allocated until its inner size is bounded.
+        # Each batch was counted after redaction before being admitted.
         summary = {"role": "assistant", "content": json.dumps(payload(batches), **JSON_OPTIONS)}
-        before = sum(wire_size(message) for message in messages[start:end]) + end - start - 1
-        after = wire_size(summary)
+        if segment_size is None:
+            before = sum(wire_size(message) for message in messages[start:end]) + end - start - 1
+            after = wire_size(summary)
+        else:
+            following = messages[end] if end < len(messages) else None
+            before = segment_size(messages[start:end], following)
+            after = segment_size([summary], following)
         if before - after >= 128:
             output.append(summary)
             folded.append({"first_message": start, "last_message": end - 1, "inspections": count,
@@ -169,12 +195,19 @@ def fold_inspections(messages, changes, cutoff, ambiguous, budget, wire_size, ch
         if batch is not None:
             batch_end, value = batch
             call_count = len(value["calls"])
-            if batches and (count + call_count > MAX_GROUP_CALLS or not fits([*batches, value])):
+            # Compact JSON adds only one comma between batches. Count each
+            # new batch once rather than rescanning the entire growing ledger.
+            cost = bounded_size(redact(value, secrets))
+            if batches and (count + call_count > MAX_GROUP_CALLS or used + 1 + cost > limit):
                 flush()
-            if fits([value]) and call_count <= MAX_GROUP_CALLS:
+            if not batches:
+                used = bounded_size(payload([]))
+            extra = cost + int(bool(batches))
+            if used + extra <= limit and call_count <= MAX_GROUP_CALLS:
                 if not batches:
                     start = index
                 batches.append(value)
+                used += extra
                 count += call_count
                 end = index = batch_end
                 continue

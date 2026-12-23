@@ -51,7 +51,7 @@ uv run --locked sprig --provider USTC --model deepseek-flash --probe-model
 
 Responses 始终 `store=false`，不创建 `previous_response_id` / conversation 链，并请求 `reasoning.encrypted_content`。Messages 的 thinking/signature/redacted_thinking 和 Responses 的完成态 reasoning/items 作为隐藏原生状态随历史续传，流式初始块中的部分 encrypted_content 不会取代完成块。原生状态与助手正文和函数调用逐项校验，不能包含另一套执行意图，也不具有批准效力。Chat Completions 的 `reasoning_content` 仍需显式 `preserve_reasoning=true`。
 
-原生状态会占用请求和已启用会话保存的大小预算；保存文件私有但不加密。协议加入会话绑定，恢复时不能换协议。上下文压缩可缩短旧工具结果，但不改写携带原生状态的助手项或其参数，也不折叠这些调用；超限时停止发送，保存历史保持完整。
+原生状态会占用请求和已启用会话保存的大小预算。保存文件私有但不加密。协议加入会话绑定，恢复时不能换协议。上下文压缩可缩短旧工具结果。超限时，只有通过协议校验且原生状态仅含对应只读调用的完整旧批次才可[折叠](inspection-folding.md)。含正文、推理或签名的原生助手项保持原样。仍然超限时停止发送，保存历史保持完整。
 
 读取和大文本处理沿用统一限制：实际原生请求体的 UTF-8 字节参与发送前计量，响应及 SSE 整体最多 2 MiB。正文可提前显示，完整终止标记、状态和函数参数验证完成后才保存或执行意图。截断、出错、取消、过期引导、未知执行类输出或不一致的完成项都不能触发工具。写入和命令继续逐次批准，没有新增网络重试或命令沙箱。
 

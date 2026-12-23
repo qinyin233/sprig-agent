@@ -17,7 +17,8 @@ from .json_budget import JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
-from .revisions import CommandReads, ReadVersions, command_settled, latest_revision_failure, recent_visible_reads
+from .revisions import (MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
+                        latest_revision_failure, recent_visible_reads)
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
 from .runtime import RuntimeEvent, tool_outcome
@@ -55,6 +56,10 @@ from .check_sources import fit_excerpts, suggestions as check_suggestions
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
+
+_REVALIDATED_NOTICE = (
+    "\nRevalidated source. Use these new read_id values for previously observed lines only. "
+    "Read any other lines before editing. Writes require fresh approval.\n")
 
 
 def tool_arguments(function):
@@ -582,11 +587,12 @@ class Agent:
         return candidate, {"attached": summary, "snapshot": True, "network_contacted": False}
 
     def project_context(self, request, *, force=False, recent_edits=None, pending_byte_call=None,
-                        check_cancelled=None):
+                        check_cancelled=None, resume_reads=False):
         """Use the same runtime policy for previews, continuation preflight and the actual request."""
+        reserve = self._resume_notice_size if resume_reads or self._resumed_reads or self._command_reads else None
         return prepare_context(self.config, request, self.schemas, self.compact_context or force,
                                force=force, check_cancelled=check_cancelled or self._check_cancelled,
-                               pending_byte_call=pending_byte_call,
+                               pending_byte_call=pending_byte_call, reserve_for_reads=reserve,
                                compact_recent_edits=self.compact_recent_edits if recent_edits is None else recent_edits)
 
     def context_preview(self, messages, *, force=False, recent_edits=None):
@@ -1281,6 +1287,24 @@ class Agent:
             return read_budget(available, page_count, placeholder, upcoming, self.tools.estimate_read_file, read_costs)
         return placeholder + available // page_count
 
+    def _resume_notice_size(self, messages):
+        """Leave space for one already visible read before restoring optional history."""
+        if (not isinstance(self.tools, Tools) or self.config.read_only or self.tools.jobs.unsettled()
+                or not self.config.tool_enabled("edit_lines") or not self.config.tool_enabled("read_file")):
+            return 0
+        for path, digest, previous in recent_visible_reads(messages, self._check_cancelled, include_edit_results=True):
+            if digest is None:
+                continue
+            width = self.tools.read_versions.projected_id_width(MAX_RESUME_READS)
+            row = {"path": path, "read_id": "r" * width}
+            if previous is not None:
+                row["previous_read_id"] = previous
+            # This is sizing only. Verification and the full wire check still
+            # take place before an actual handle can reach the provider.
+            notice = _REVALIDATED_NOTICE + json.dumps([row], ensure_ascii=False, separators=(",", ":"))
+            return encoded_size(notice) - 2
+        return 0
+
     def _resume_read_context(self, messages, report, *, refresh):
         pending, self._command_reads = self._command_reads, None
         eligible = None
@@ -1307,9 +1331,7 @@ class Agent:
         if not rows:
             return ()
         system = messages[0]
-        prefix = system["content"] + (
-            "\nRevalidated source. Use these new read_id values for previously observed lines only. "
-            "Read any other lines before editing. Writes require fresh approval.\n")
+        prefix = system["content"] + _REVALIDATED_NOTICE
         candidates = list(rows.values())
         # Each protocol encodes this nonempty system message separately from
         # the rest of the history. Reuse the wire projection for its exact
@@ -1360,7 +1382,7 @@ class Agent:
         history = messages
         records = self._refresh_instructions(messages, save=True)
         messages = self._request_messages(messages, step)
-        messages, report = self.project_context(messages)
+        messages, report = self.project_context(messages, resume_reads=resume_reads)
         if not report["within_budget"]:
             raise ProviderError(
                 f"context byte budget exceeded ({report['after_bytes']} of {report['budget_bytes']} bytes); "
