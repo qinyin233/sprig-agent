@@ -805,6 +805,10 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             if read_name == "read_history" and result.get("historical") is True and "text" in result:
                 fields.append("text")
                 note = "Older history page text omitted. Use read_history with its original message and offset to recover it."
+            if read_name == "read_history" and result.get("historical") is True and "matches" in result:
+                if not result["matches"]:
+                    continue
+                note = "Older history matches omitted. Repeat the same read_history query to retrieve them."
             read_function = read[1].get("function", {})
             read_arguments = _result(read_function.get("arguments"))
             search_read = (read_name in {"grep", "search"} and read_arguments is not None

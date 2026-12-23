@@ -25,7 +25,7 @@ from .runtime import RuntimeEvent, tool_outcome
 from .provider import Provider, ProviderError, validate_message
 from .session import CHECK_PREFIXES, MAX_HISTORY_MESSAGES, MAX_SESSION, validate_history
 from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PROMPT as SUMMARY_PROMPT,
-                      binding_digest, closed_end, fingerprint, history_page, project as project_summary,
+                      binding_digest, closed_end, fingerprint, lookup_history, project as project_summary,
                       summary_fields, summary_inspections, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
@@ -346,17 +346,18 @@ class Agent:
         return {"summary_cleared": True, "original_history_retained": True, "network_contacted": False}
 
     def read_history(self, message, offset=0, *, model=False, wire_budget=None):
-        if model:
-            if not self.config.tool_enabled("read_history") or self.summary is None or self._current_history is None:
-                raise ValueError("original history tool is unavailable outside an active summarized run")
-            messages, end = self._current_history, self.summary["end"]
-            self.tools.root.ensure_open()
-        else:
+        if not model:
             raise ValueError("local history reads must supply the conversation explicitly")
+        return self._model_history({"message": message, "offset": offset}, wire_budget)
+
+    def _model_history(self, arguments, wire_budget):
+        if not self.config.tool_enabled("read_history") or self.summary is None or self._current_history is None:
+            raise ValueError("original history tool is unavailable outside an active summarized run")
+        self.tools.root.ensure_open()
         self._check_cancelled()
-        return history_page(messages, message, offset, end=end,
-                            budget=min(self.config.max_output, 8192), secrets=self.config.secrets,
-                            wire_budget=wire_budget, check_cancelled=self._check_cancelled, model_config=self.config)
+        return lookup_history(self._current_history, arguments, end=self.summary["end"],
+                              budget=min(self.config.max_output, 8192), secrets=self.config.secrets,
+                              wire_budget=wire_budget, check_cancelled=self._check_cancelled, model_config=self.config)
 
     def _summary_config(self):
         # Honor explicit limits, including Messages thinking budgets that depend
@@ -869,9 +870,7 @@ class Agent:
             return {"error": f"{name} was not offered in this request"}
         if name == "read_history":
             try:
-                if not isinstance(arguments, dict):
-                    raise ValueError("history arguments must be an object")
-                return self.read_history(**arguments, model=True, wire_budget=page_wire_budget)
+                return self._model_history(arguments, page_wire_budget)
             except (ValueError, TypeError, OSError) as error:
                 return {"error": redact(str(error), self.config.secrets)}
         if name == "file_action":

@@ -287,7 +287,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/probe-model asks approval for up to four fixed protocol probes of the current model, without conversation or file content.")
                 emit("/mcp shows local server state; /mcp connect|disconnect|tools|resources|templates|prompts SERVER asks fresh approval for remote requests; /mcp result ID [OFFSET] reads retained local data without replay.")
                 emit("/skills lists configured skill metadata; /skill NAME [PATH [OFFSET PAGE_SHA256]] previews local UTF-8 guidance without a model call or script execution. Quote resource paths containing spaces.")
-                emit("/summary previews an optional lossy checkpoint; /summary create [END] makes one extra model request after approval; /summary clear restores the full request view. /history MESSAGE [OFFSET] locally pages original data.")
+                emit("/summary previews an optional lossy checkpoint. /summary create [END] makes one extra model request after approval. /summary clear restores the full request view.")
+                emit("/history search [--role ROLE] [--before N] TEXT finds local messages. /history MESSAGE [OFFSET] reads the original.")
                 emit("/requirements [OFFSET] lists tracked requirements. changes NAME inspects retained edits. revert NAME REVISION [ID] [--merge] proposes an inverse. work NAME TASK submits scoped work.")
                 emit("/checks [PATH] shows local project check suggestions. Choose an ID with --use-check when starting Sprig.")
                 emit("/verify or /verify NAME CHECK [CHECK ...] runs configured fixed checks with fresh approval. Use numbers in configuration order. No model request or automatic continuation.")
@@ -450,13 +451,16 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 else:
                     raise ValueError("Use /summary, /summary create [END], or /summary clear")
                 emit(json.dumps(redact(result, agent.config.secrets), ensure_ascii=False, indent=2))
-            elif task.startswith("/history "):
-                from .summary import history_page
-                parts = task.split()
-                if len(parts) not in {2, 3}:
-                    raise ValueError("Use /history MESSAGE [OFFSET]")
-                emit(json.dumps(history_page(messages or [], int(parts[1]), int(parts[2]) if len(parts) == 3 else 0,
-                                             budget=min(agent.config.max_output, 8192), secrets=agent.config.secrets), ensure_ascii=False))
+            elif task.split(None, 1)[:1] == ["/history"]:
+                from .summary import history_command, lookup_history
+                try:
+                    result = lookup_history(messages or [], history_command(task[len("/history"):]),
+                                            budget=min(agent.config.max_output, 8192), secrets=agent.config.secrets)
+                    emit(json.dumps(result, ensure_ascii=False))
+                except KeyboardInterrupt:
+                    emit("History lookup cancelled. No model request sent.")
+                except ValueError as error:
+                    emit(redact(str(error), agent.config.secrets))
             elif task == "/plan":
                 emit("Task plan (model-reported; not approval or acceptance): " + json.dumps(agent.plan_snapshot(), ensure_ascii=False))
             elif task == "/usage":

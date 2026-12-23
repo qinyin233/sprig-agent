@@ -1052,6 +1052,9 @@ class SprigApp(App[int]):
 
     def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None):
         status, message = 0, "完成"
+        preserve_history = local and local[0] in {
+            "conversation-revise", "model-catalog-refresh", "change-review", "requirement-board",
+            "model-probe", "check-repro", "history-search"}
         try:
             if local:
                 name, arguments = local
@@ -1180,6 +1183,12 @@ class SprigApp(App[int]):
                     self.messages, result = self.agent.update_references(messages=self.messages, **arguments)
                 elif name == "summary":
                     result = self.agent.summarize(self.messages, **arguments)
+                elif name == "history-search":
+                    from .summary import lookup_history
+                    result = lookup_history(self.messages or [], arguments, budget=min(self.config.max_output, 8192),
+                                            secrets=self.config.secrets, check_cancelled=self.check_cancelled)
+                    self.emit("[本地历史检索，不发送请求]\n" + json.dumps(result, ensure_ascii=False))
+                    return 0, "历史检索完成"
                 elif name == "clear-summary":
                     result = self.agent.clear_summary(self.messages)
                 elif name == "logs":
@@ -1284,7 +1293,7 @@ class SprigApp(App[int]):
                     message = "本次模型轮次已用尽；点击继续开始下一轮"
         except KeyboardInterrupt:
             status, message = 130, "已取消；待定操作不会重放"
-            if local and local[0] in {"conversation-revise", "model-catalog-refresh", "change-review", "requirement-board", "model-probe", "check-repro"}:
+            if preserve_history:
                 return status, message  # Local preparation must not recopy history or deliver guidance.
             try:
                 if self.messages:
@@ -1298,7 +1307,7 @@ class SprigApp(App[int]):
                 status, message = 1, "已取消，但会话保存失败: " + self.safe(error)
         except Exception as error:
             status, message = 1, "错误: " + self.safe(error)
-            if local and local[0] in {"conversation-revise", "model-catalog-refresh", "change-review", "requirement-board", "model-probe", "check-repro"}:
+            if preserve_history:
                 return status, message  # Failed local preparation leaves history and pending guidance intact.
             # Keep the in-memory conversation usable after a failed checkpoint or action.
             try:
@@ -1352,7 +1361,7 @@ class SprigApp(App[int]):
             "requirement-board", "requirement-verify", "requirement-revert"} else None
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
-            "model-catalog-refresh", "change-review", "model-probe", "check-repro", "check-setup"}
+            "model-catalog-refresh", "change-review", "model-probe", "check-repro", "check-setup", "history-search"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -2133,6 +2142,7 @@ class SprigApp(App[int]):
                         "/summary（本地预览） /summary create [END]（逐次确认额外请求） /summary clear\n"
                         "/logs（当前会话日志） /log ID [OFFSET]（本地回查） /logs clear（逐次确认清理）\n"
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
+                        "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"
@@ -2403,11 +2413,13 @@ class SprigApp(App[int]):
             try:
                 parts = argument.split()
                 if command == "/history":
-                    from .summary import history_page
-                    if len(parts) not in {1, 2}:
-                        raise ValueError("用法：/history 消息编号 [字符偏移]")
-                    result = history_page(self.messages or [], int(parts[0]), int(parts[1]) if len(parts) == 2 else 0,
-                                          budget=min(self.config.max_output, 8192), secrets=self.config.secrets)
+                    from .summary import history_command, lookup_history
+                    arguments = history_command(argument)
+                    if "query" in arguments:
+                        self.start(local=("history-search", arguments))
+                        return
+                    result = lookup_history(self.messages or [], arguments, budget=min(self.config.max_output, 8192),
+                                            secrets=self.config.secrets)
                 elif not parts:
                     result = self.agent.summary_preview(self.messages)
                 elif parts == ["clear"]:

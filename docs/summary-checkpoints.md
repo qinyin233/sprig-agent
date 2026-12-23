@@ -36,11 +36,27 @@ CLI chat 与 TUI 提供相同命令：
 | `/summary` | 本地预览来源范围、输入字节、输出设置、现有检查点；无模型请求 |
 | `/summary create [END]` | 逐次确认后，最多一次额外模型请求，生成并应用有效且能净减少请求大小的检查点；不执行编码任务 |
 | `/summary clear` | 清除检查点，恢复完整历史的请求视图；无模型请求，不删除原文 |
+| `/history search [--role ROLE] [--before N] TEXT` | 在当前对话中查找原文，按消息编号从新到旧列出匹配片段 |
 | `/history MESSAGE [OFFSET]` | 本地分页查看原始消息；编号从 2 开始，1 是不公开的系统提示；偏移使用返回的 `next_offset` |
 
 `END` 是被概括范围最后一条消息的原始编号。边界落在工具结果组内时，会前移到完整工具组之前。省略 `END` 时先尝试保留配置的 `context_keep_recent_messages` 尾部。如果摘要输入仍然超限，Sprig 在本地按实际协议字节试算较早的闭合前缀。`partial_source=true` 表示选取了较早的边界，可以随后再次明确创建，逐步覆盖更多原文。显式指定的 `END` 超限时直接提示。每次生成都需要重新确认，最多发送一次请求。
 
 检查点的来源范围在生成时固定。之后修改 `context_keep_recent_messages` 会影响新检查点及当前请求的确定性裁剪，不自动撤销已有摘要范围；要重新选择完整原文尾部，应先 `/summary clear` 再生成。
+
+## 按关键词找回原文
+
+如果只记得异常名，在 CLI chat 或 TUI 输入 `/history search NoSuchCommand` 并按 Enter。要查用户对 Windows 支持的原话，用 `/history search --role user Windows`。本地查询无需摘要或模型请求，不会把检索文字加入对话，也不会自动发送待处理引导。
+
+假设匹配项的 `message` 为 42，`offset` 为 315，输入 `/history 42 315` 就能从片段开头接着读。只输入 `/history 42` 可从该条开头重读。两个游标用途不同。
+
+| 返回值 | 示例 | 用途 |
+| --- | --- | --- |
+| 搜索的 `next_before` 为 42 | `/history search --before 42 NoSuchCommand` | 继续查编号小于 42 的消息，保留原关键词和角色筛选 |
+| 原文页的 `next_offset` 为 820 | `/history 42 820` | 从同一条脱敏后 JSON 原文的字符位置 820 继续 |
+
+每次最多列出 8 条消息，每条取一个命中片段。游标为 `null` 表示已到末尾。搜索区分大小写，按字面匹配消息正文、工具名和工具参数，关键词限 1 到 256 个字符。空格、引号和反斜杠原样保留。查以双连字符开头的内容可用 `/history search -- --help`。角色可选 `user`、`assistant`、`tool`、`application`。应用通知、跟踪需求变更和应用生成的固定检查调用归入 `application`。扫描上限为 8 MiB。超限时可按角色或消息范围缩小搜索。
+
+模型可调用 `read_history(query="NoSuchCommand", role="tool")` 查摘要来源，再用返回的 `message` 和 `offset` 读取原文。需要继续搜索时传入 `before=next_before`。两种调用不能混用参数。模型只能查当前运行中已被摘要覆盖的前缀，查不到最近未概括的尾部和其他会话。匹配前先隐藏系统提示、推理元数据、图像像素和已配置的密钥。模型使用与原文分页相同的检查命令脱敏视图。命中片段只提供历史线索，编辑前仍需确认当前文件，执行命令或写入仍需逐次批准。
 
 ## 请求与应用
 

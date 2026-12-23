@@ -231,6 +231,8 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 
 过长的用户要求、受保护的消息或失败记录仍可能超限。默认停止发送，保留历史和原上限。可用 `/context` 检查预算，或用 `/summary` 预览摘要操作。需要在任务中[分段恢复](docs/summary-checkpoints.md#在任务中恢复)时，使用 `--recover-context-budget --max-recovery-summaries 3`。每段单独确认，计入原有模型步骤，未用完的次数不会强制使用。[大块编辑回放](docs/edit-context-benchmark.md)记录了实际 HTTP 字节、文件效果、固定验收和会话保存。
 
+记得关键词却忘了消息编号时，在 CLI chat 或 TUI 输入 `/history search NoSuchCommand` 并按 Enter。用 `/history search --role user Windows` 只查用户原话。按返回的编号和偏移量[继续阅读原文](docs/summary-checkpoints.md#按关键词找回原文)。本地检索不调用模型。
+
 ### 请求测量与用量
 
 CLI `/usage`、TUI“查看请求统计”在本地将当前 provider 实例与 `session_usage` 会话统计分列，不调用模型、不修改对话或验收结果。`--metrics` 在退出时输出相同统计；例如 `uv run --locked sprig --stream --request-usage --metrics --model your-model '说明项目结构'`。模型仍可能提出写入或命令，每次都需要确认；统计选项不改变批准规则。
@@ -499,7 +501,7 @@ uv run python scripts/live-tui-smoke.py
 - [TUI 补全与文件选择](docs/tui-completion.md)：Tab 补全本地命令和文件参数，模糊选择快照或实时引用；主输入保持 Enter 发送
 - [消息中的本轮文件](docs/tui-mentions.md)：`@关键词` + Tab 明确选取，发送时读取，编辑标记撤销选择；正文不作为附件跨轮次保存
 - [TUI 长文本粘贴](docs/tui-paste.md)：自动折叠大段粘贴，F4 展开检查与编辑，Enter 发送完整正文，保留缩进并执行完整预算预检
-- [显式摘要与原文回查](docs/summary-checkpoints.md)：一次额外请求需确认，按来源绑定检查点并保留完整历史；支持恢复、清除与只读分页回查
+- [显式摘要与原文回查](docs/summary-checkpoints.md)保留完整历史，生成摘要前需确认。支持恢复、清除、关键词检索与只读分页回查。
 - [固定检查的失败复现卡](docs/manual-verification.md#失败复现卡)：从会话定位失败、按同一 argv 复跑、查看受跟踪文件变化并导出 Markdown
 - [产品能力与达标差距](docs/development-readiness.md)：完整基础能力盘点、未完成项和验收条件，区分功能交付与模型性能证据
 - [差异化调研与产品提案](docs/sprig-differentiation.md)：现有先例、需求变更工作台与分阶段验收标准
