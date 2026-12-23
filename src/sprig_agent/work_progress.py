@@ -1,10 +1,11 @@
-"""Bounded per-invocation tool observations; advice, never task acceptance."""
+"""Bounded per-invocation tool observations, never task acceptance."""
 import json
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
 APPROVAL_ACTIONS = FILE_CHANGES | {"run", "run_check", "mcp", "web_fetch", "job", "lsp"}
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
+INSPECTION_REMINDER_ROUNDS = 3
 
 
 def request_guidance(config, step):
@@ -34,12 +35,22 @@ class WorkProgress:
         self.file_changes = 0
         self.approved_commands = 0
         self._last_inspection_step = None
+        self.only_inspected = True
+
+    @property
+    def prolonged_inspection(self):
+        return self.inspection_rounds >= INSPECTION_REMINDER_ROUNDS
 
     def reset_inspections(self):
         self.inspection_rounds = 0
         self._last_inspection_step = None
+        # New guidance, an answer or an approved action changes the task.
+        # Later reads cannot restore the initial baseline's relevance.
+        self.only_inspected = False
 
     def observe(self, step, name, result):
+        if name not in INSPECTIONS and name != "update_plan":
+            self.only_inspected = False
         if not isinstance(result, dict):
             return
         if name in APPROVAL_ACTIONS and result.get("approved") is True:
@@ -68,7 +79,7 @@ class WorkProgress:
                 "approved_run_calls": self.approved_commands}
 
     def reminder(self, *, read_only):
-        if self.inspection_rounds < 3:
+        if not self.prolonged_inspection:
             return ""
         return ("\nApplication observations of model-requested tools this invocation: " + json.dumps({**self.snapshot(), "read_only": read_only})
                 + ". These counts do not prove sufficient evidence, unchanged files or task completion. "

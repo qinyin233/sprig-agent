@@ -1,5 +1,7 @@
 # 固定 Click 仓库任务
 
+2026 年 12 月 23 日，同名模型、相同 8 轮预算的[两次独立复测](live-evaluation-click-final-20261223.md)分别得到 635/642 和 638/642，均未完成。
+
 2026 年 12 月 22 日，Sprig `5724d3d` 配合 USTC `deepseek-flash-2` 在 8 次请求内从 635/642 提高到 642/642，公开异常契约和独立复验通过。Windows 和 WSL 均用同一候选回放了 21 个测试文件。Windows 上另查了异常构造器的兼容性。[8 轮实测和扩展检查](live-evaluation-click-eight-20261222.md)
 
 2026 年 12 月 12 日，Sprig `c01532c` 配合 USTC `deepseek-flash-2` 在 16 次模型请求内完成任务。最终及独立后置验收均为 642/642，零跳过，公开异常契约通过。同一版本的三组 8 轮对照均停在原始基线。[模型、客户端和轮次对照](live-evaluation-click-controls-20261212.md)

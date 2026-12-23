@@ -1,0 +1,354 @@
+{
+  "schema": 1,
+  "scope": "Two independent Click attempts. No aggregate score or attribution to an individual change.",
+  "common": {
+    "case": "click-command-suggestions",
+    "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+    "driver_sha256": "52795699d2d1b475d292c631336274ff409f1485d3eb412ab771373efd994b44",
+    "repository_task": {
+      "protocol": 1,
+      "repository": "pallets/click",
+      "snapshot_files": 52,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "expected_upstream_checks": 642,
+      "public_exception_contract": true,
+      "acceptance_python": "3.12",
+      "acceptance_pytest": "8.4.2",
+      "entry_sha256": "705611bbcece32a4a053fc5a995d690892f59845ab770b052cb998744f10e3e4",
+      "adapter_sha256": "2b2d0a7f8edb1f91628dd5bf082781a191390591b695ab7e9095e07d6a140080",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+    },
+    "python": "3.12.12",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "request_timeout_seconds": 120.0,
+    "request_deadline_seconds": 180.0,
+    "command_timeout_seconds": 60.0,
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "model": "deepseek-flash-2",
+    "base_url": "https://api.llm.ustc.edu.cn/v1",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "request_usage": false,
+    "max_steps": 8,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "recover_output_limit": true,
+    "max_context_bytes": 131072,
+    "compact_context": true
+  },
+  "baseline_sprig_commit": "2860312471b4f319bc395d6abf9e2aa4e31faa8b",
+  "runs": [
+    {
+      "recorded_at_utc": "2026-12-23T14:02:27.305685+00:00",
+      "verifier_sha256": "5123b53150b53dc9fcabb08e0dc52824aa3bb30f38888ebf766e120eb88f3e50",
+      "verifier_intact": true,
+      "baseline_status": "failed",
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "elapsed_ms": 232064.596,
+      "active_ms": 207985.045,
+      "approvals": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0,
+        "wait_ms": 24079.551
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "sprig_source_tree": "6d32e04f1965e5f189e8547769395e557a349c29",
+      "raw_report_sha256": "518123c9b4396f666541439c0567ddea9ad22e82923d0dfb8bb4f0b79f76eacc",
+      "candidate_snapshot": {
+        "retained_paths": 52,
+        "additional_files": 0,
+        "base_manifest_sha256": "c40baaa62f8da2f5aabac8f2977e76e168655bb0587a337f9faab920e0c763a1",
+        "post_manifest_sha256": "c40baaa62f8da2f5aabac8f2977e76e168655bb0587a337f9faab920e0c763a1",
+        "changed_sha256": {}
+      },
+      "attempts": 8,
+      "request_bytes": 458333,
+      "http_200": 8,
+      "usage": {
+        "prompt_tokens": {
+          "reported_sum": 127497,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 127497
+        },
+        "completion_tokens": {
+          "reported_sum": 6947,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 6947
+        },
+        "total_tokens": {
+          "reported_sum": 134444,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 134444
+        }
+      },
+      "request_bytes_by_attempt": [
+        12703,
+        35635,
+        60636,
+        86523,
+        93256,
+        47255,
+        56469,
+        65856
+      ],
+      "executed_tools": [
+        "run",
+        "grep",
+        "read_file",
+        "read_file",
+        "read_file",
+        "grep",
+        "read_file",
+        "read_file",
+        "read_file",
+        "read_file",
+        "grep",
+        "read_file",
+        "grep",
+        "grep",
+        "read_file",
+        "read_file",
+        "grep",
+        "grep",
+        "grep",
+        "read_file"
+      ],
+      "error_indices_1_based": [],
+      "manual_observations": {
+        "baseline_passed": 635,
+        "baseline_collected": 642,
+        "baseline_skipped": 0,
+        "separate_post_check_approved": true,
+        "final_tool_filter_used": false,
+        "invalid_tool_json": 0,
+        "missing_trailing_newline": 0
+      }
+    },
+    {
+      "recorded_at_utc": "2026-12-23T14:14:51.323893+00:00",
+      "verifier_sha256": "9ebf95238b72e5ea0ab61fa2da49e26570f45398805a7107349a68ef932c0cb2",
+      "verifier_intact": true,
+      "baseline_status": "failed",
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "elapsed_ms": 236400.318,
+      "active_ms": 167406.484,
+      "approvals": {
+        "requests": 5,
+        "accepted": 5,
+        "rejected": 0,
+        "wait_ms": 68993.835
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 638,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "sprig_source_tree": "77d96c17dd985da910d8200f0f1e8801ddb0a931",
+      "raw_report_sha256": "ed7b9d982ec65c7a4999194586f60f5dfa177f824bc747864733df2e57add004",
+      "candidate_snapshot": {
+        "retained_paths": 52,
+        "additional_files": 0,
+        "base_manifest_sha256": "c40baaa62f8da2f5aabac8f2977e76e168655bb0587a337f9faab920e0c763a1",
+        "post_manifest_sha256": "afd73da126869a2c5010bd54e393506c1aa778d17e1666bf60a301c9a9052c0a",
+        "changed_sha256": {
+          "src/click/__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d",
+          "src/click/exceptions.py": "4f4823cc24d041a9bcb6c2e80b0a34f88b5bc0f8e6dfa729ced6e93f1850eaa5"
+        }
+      },
+      "attempts": 8,
+      "request_bytes": 451564,
+      "http_200": 8,
+      "usage": {
+        "prompt_tokens": {
+          "reported_sum": 123072,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 123072
+        },
+        "completion_tokens": {
+          "reported_sum": 6608,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 6608
+        },
+        "total_tokens": {
+          "reported_sum": 129680,
+          "known_requests": 8,
+          "unknown_requests": 0,
+          "complete_sum": 129680
+        }
+      },
+      "request_bytes_by_attempt": [
+        12703,
+        15441,
+        47141,
+        84925,
+        92645,
+        102255,
+        42489,
+        53965
+      ],
+      "executed_tools": [
+        "run",
+        "grep",
+        "read_file",
+        "grep",
+        "read_file",
+        "read_file",
+        "read_file",
+        "read_file",
+        "grep",
+        "grep",
+        "run",
+        "grep",
+        "read_file",
+        "read_file",
+        "grep",
+        "edit_lines",
+        "edit_lines",
+        "grep",
+        "read_file",
+        "grep",
+        "read_file",
+        "grep",
+        "edit_file",
+        "edit_file",
+        "run"
+      ],
+      "error_indices_1_based": [
+        15,
+        16,
+        17,
+        21
+      ],
+      "manual_observations": {
+        "baseline_passed": 635,
+        "baseline_collected": 642,
+        "baseline_skipped": 0,
+        "separate_post_check_approved": true,
+        "final_tool_filter_used": false,
+        "invalid_tool_json": 2,
+        "missing_trailing_newline": 2
+      }
+    }
+  ],
+  "offline": {
+    "scope": "Fixed replies on a one-file task. Local serialization, edit and check. No live model or Click result.",
+    "columns": [
+      "wire_api",
+      "stream",
+      "budget",
+      "base_last_request_bytes",
+      "focused_last_request_bytes"
+    ],
+    "rows": [
+      [
+        "chat_completions",
+        false,
+        16384,
+        12681,
+        8779
+      ],
+      [
+        "chat_completions",
+        false,
+        11600,
+        11562,
+        8051
+      ],
+      [
+        "chat_completions",
+        true,
+        16384,
+        12695,
+        8793
+      ],
+      [
+        "chat_completions",
+        true,
+        11600,
+        11576,
+        8065
+      ],
+      [
+        "messages",
+        false,
+        16384,
+        12403,
+        8762
+      ],
+      [
+        "messages",
+        false,
+        11600,
+        11569,
+        8034
+      ],
+      [
+        "messages",
+        true,
+        16384,
+        12417,
+        8776
+      ],
+      [
+        "messages",
+        true,
+        11600,
+        11583,
+        8048
+      ],
+      [
+        "responses",
+        false,
+        16384,
+        12616,
+        8696
+      ],
+      [
+        "responses",
+        false,
+        11600,
+        11497,
+        7968
+      ],
+      [
+        "responses",
+        true,
+        16384,
+        12630,
+        8710
+      ],
+      [
+        "responses",
+        true,
+        11600,
+        11511,
+        7982
+      ]
+    ]
+  }
+}
