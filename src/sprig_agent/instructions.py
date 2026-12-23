@@ -69,6 +69,22 @@ class ProjectInstructions:
                     pass
         return self._load(self.scopes) if self.enabled else []
 
+    def additional_context(self, records, directories):
+        """Require all guidance for optional, request-only source excerpts."""
+        if not self.discover:
+            return []
+        scopes = self.scopes.copy()
+        for directory in directories:
+            scopes.update(directory[:end] for end in range(1, len(directory) + 1))
+        if len(scopes) > MAX_RULE_SCOPES:
+            raise InstructionError("too many directories for optional source context")
+        if scopes == self.scopes:
+            return []
+        full = self._load(scopes)
+        if any(row not in full for row in records):
+            raise InstructionError("project instructions changed while preparing optional context")
+        return [row for row in full if row not in records]
+
     @staticmethod
     def _fingerprints(records):
         return {record["path"]: hashlib.sha256(record["content"].encode("utf-8")).hexdigest()

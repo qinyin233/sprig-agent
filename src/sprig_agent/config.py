@@ -44,6 +44,18 @@ def validate_exclusions(patterns):
     return tuple(patterns)
 
 
+def _check_source_paths(paths, secrets):
+    """Literal files and explicit directory prefixes. Never expand a glob or the workspace root."""
+    if not isinstance(paths, (tuple, list)) or len(paths) > 16:
+        raise ValueError("check_source_paths must contain at most 16 workspace paths")
+    for path in paths:
+        if (not isinstance(path, str) or not path or not path.isprintable() or len(path.encode()) > 512
+                or any(c in path for c in "\\:*?[]") or redact(path, secrets) != path
+                or any(not part or part.startswith(".") for part in path.removesuffix("/").split("/"))):
+            raise ValueError("check_source_paths needs literal workspace paths such as src/ or tests/test_api.py")
+    return tuple(dict.fromkeys(paths))
+
+
 def environment_api_key(base_url, environ=None):
     """Explicit key wins; the Agnes alias is confined to its HTTPS origin."""
     values = os.environ if environ is None else environ
@@ -134,6 +146,7 @@ class Config:
     checks: tuple = ()
     check_cwds: tuple = field(default=(), kw_only=True)
     check_files: tuple = ()
+    check_source_paths: tuple = field(default=(), kw_only=True)
     read_only: bool = False
     inherit_env: bool = False
     max_context_bytes: int = 131072
@@ -375,6 +388,7 @@ class Config:
             object.__setattr__(self, "check_files", ())
         else:
             raise ValueError("check_files must be a list of workspace paths")
+        object.__setattr__(self, "check_source_paths", _check_source_paths(self.check_source_paths, self.secrets))
         if type(self.check_before_task) is not bool or (self.check_before_task and not self.checks):
             raise ValueError("check-before-task must be a boolean and requires fixed acceptance checks")
         if type(self.check_after_edit) is not bool or (self.check_after_edit and not self.checks):
@@ -606,6 +620,8 @@ class Config:
             binding["checks"] = self.check_manifest()
         if self.check_files:
             binding["check_files"] = list(self.check_files)
+        if self.check_source_paths:
+            binding["check_source_paths"] = list(self.check_source_paths)
         if self.check_before_task:
             binding["check_before_task"] = True
         if self.check_after_edit:

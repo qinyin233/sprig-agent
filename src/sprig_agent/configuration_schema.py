@@ -49,6 +49,8 @@ def configuration_schema():
         "max_context_bytes": integer(4096, 2097152), "max_tokens": integer(1, 65536), "checks": checks,
         "check_files": {"type": "array", "maxItems": 16, "items": text,
                         "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."},
+        "check_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
+                               "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
         "recover_output_limit": {**boolean, "default": False, "description": "Allow one fresh request after an output-token limit, within max_steps. Trusted user or profile setting."},
         "recover_context_budget": {**boolean, "default": False, "description": "Offer one approved summary after a local or recognized provider context limit when enough model steps remain. Trusted user or profile setting."},
         **{name: boolean for name in ("stream", "thinking", "read_only", "inherit_env", "compact_context", "request_usage", "project_instructions", "check_before_task", "check_after_edit")},

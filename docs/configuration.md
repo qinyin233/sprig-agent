@@ -57,6 +57,8 @@ Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显�
 
 任务中，模型可以用 `run_check(index)` 按配置顺序请求一项固定检查，编号从 1 开始。批准界面显示实际 argv 和工作目录，模型只提供编号。工具定义按请求预留空间决定是否提供。执行结果用于本轮调试，任务结束时仍独立提议验收。可通过 `[tools].run_check=false` 或 `--disable-tool run_check` 关闭模型入口。
 
+可信用户或 profile 可设 `[agent].check_source_paths = ["src/", "tests/test_api.py"]`，允许模型在下一次请求里直接看到[固定检查失败位置的源码](manual-verification.md#在检查失败时附带源码)。默认列表为空。文件路径只选单个文件，目录必须以 `/` 结尾。可重复的 `--check-source PATH` 会替换配置中的列表，`--no-check-sources` 清空本次选择。选择范围绑定到会话。受限项目层不能设置该项。
+
 `[agent].recover_output_limit=true` 允许一次输出截断恢复，占用 `max_steps` 中尚未使用的一步。它默认关闭，可由可信用户配置、profile 或 `--recover-output-limit` 开启。CLI 可用 `--no-recover-output-limit` 关闭。[模型输出配置](model-generation.md)
 
 ```sh

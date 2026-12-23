@@ -99,6 +99,7 @@ class ClickRepositoryTests(unittest.TestCase):
                     message.get("content") == case["task"] for message in data["messages"]),
                     "failure_feedback": "Application acceptance checks failed" in json.dumps(data["messages"]),
                     "links": check.get("failure_sources"), "reads": check.get("suggested_read_file"),
+                    "excerpts": check.get("source_excerpts"),
                     "auth_ok": self.headers.get("Authorization") == "Bearer fixture-private-marker"})
                 body = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls" if index == 1 else "stop",
                                                 "message": replies[index]}],
@@ -116,6 +117,7 @@ class ClickRepositoryTests(unittest.TestCase):
         approvals = []
         try:
             report = driver.bench.run_case(case, {"model": "fixture", "api_key": "fixture-private-marker", "max_steps": 4,
+                                                  "check_source_paths": ("src/", "tests/"),
                                                   "base_url": f"http://127.0.0.1:{server.server_port}/v1"},
                                           case_adapter=self.adapter, confirm=lambda text: approvals.append(text) or True)
         finally:
@@ -134,6 +136,18 @@ class ClickRepositoryTests(unittest.TestCase):
         self.assertEqual(observations[1]["reads"], [
             {"path": "tests/test_options.py", "symbol": "test_suggest_possible_options"},
             {"path": "tests/test_options.py", "symbol": "test_unknown_options"}])
+        # Only the five option failures have matching declarations in the
+        # candidate. The separate oracle also contains a new command test.
+        self.assertIsNone(observations[0]["excerpts"])
+        excerpts = observations[1]["excerpts"]
+        self.assertEqual([row["suggestion_1based"] for row in excerpts], [1, 2])
+        self.assertEqual(excerpts[0]["read_id"], excerpts[1]["read_id"])
+        path = "tests/test_options.py"
+        lines = self.adapter.files[path].decode("utf-8").splitlines(keepends=True)
+        for row, (start, end) in zip(excerpts, ((147, 160), (136, 144))):
+            self.assertEqual((row["path"], row["start_line"], row["end_line"]), (path, start, end))
+            self.assertEqual(row["content"], "".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)))
+        self.assertIsNone(observations[2]["excerpts"])
         self.assertIsNone(observations[2]["links"])
         self.assertEqual(report["approvals"]["requests"], 6)
         self.assertEqual([text.split()[0] for text in approvals], ["RUN", "WRITE", "WRITE", "WRITE", "WRITE", "RUN"])

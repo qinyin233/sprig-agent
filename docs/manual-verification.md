@@ -84,11 +84,53 @@ Sprig 在整组检查开始前、每条检查前后和最终确认时比较所�
 
 当第 42 行位于一个可唯一定位的函数内，而前后三行不足以看全实现时，第二条建议会让 `read_file` [按报错行读取所在函数](named-reads.md#从行号定位实现)。长函数可能只有一部分能放进请求，需检查 `symbol_complete`。短片段已覆盖函数、没有可识别的函数或解析失败时，仍建议按行读取，例如 `{"path":"src/calc.py","offset":39,"limit":7}`。本地预览在行号前用 `>` 标出报错行，仍只展示附近的片段。
 
-这些建议只出现在本次请求里，不自动附上源码。模型主动读取时仍会重新校验文件和隐私规则。请求空间不足时，优先保留能直接使用的读取建议，必要时全部省略。模型按编号请求的 `run_check` 可获得同样的提示。普通 `run` 不参与，验收要求和每次操作的审批不变。
+这些建议只出现在本次请求里，默认不附上源码。模型主动读取时仍会重新校验文件和隐私规则。请求空间不足时，优先保留能直接使用的读取建议，必要时全部省略。模型按编号请求的 `run_check` 可获得同样的提示。普通 `run` 不参与，验收要求和每次操作的审批不变。
 
 定位支持 pytest 用例名、含 pytest 用例名的 JSON 失败列表、标准 unittest 用例名、Python 异常栈、Node.js 的 CommonJS 和 ES 模块异常栈、Go 与 Rust 的 panic 位置，以及常见的编译错误行号。相对路径从该检查的工作目录起算。本机绝对路径和 `file:///` 地址只用于确定工作区相对位置。带主机名、查询参数、片段、编码分隔符或越界路径的地址会被忽略。单次最多检查四个文件，每个不超过 512 KiB。禁用 `read_file`、受保护的路径、链接、凭据、无法验证的位置、超时或输出不完整时，相关位置会省略。可用 `/repro show 12` 查看检查证据。
 
 [离线定位测试](../benchmarks/repositories/navigation_checks.py)从固定的 Click 和 Requests 源码提取每条 `raise` 的行号，构造单帧异常栈，直接按第一条建议读取，再对照 Python 语法树检查是否包含完整函数。使用默认输出上限，原有七行窗口分别覆盖 5/95 和 4/63 处，按行定位后覆盖 95/95 和 63/63 处。该测试衡量一次读取的覆盖范围。Click 外部验收的 JSON 列出失败用例名，不提供这些模拟栈帧，因此这组数据不能用于推算模型能修好多少项测试。
+
+### 在检查失败时附带源码
+
+如果你希望模型在收到失败报告时就看到报错行，可以在可信用户 `config.toml` 中明确选择路径。例如下面的配置允许提供 `src/` 下的片段和一个测试文件。先确认这些内容可以发送给当前模型提供商。
+
+```toml
+[agent]
+checks = [["uv", "run", "--locked", "python", "-m", "unittest", "discover", "-s", "tests", "-q"]]
+check_before_task = true
+check_after_edit = true
+check_source_paths = ["src/", "tests/test_math.py"]
+```
+
+在已有固定检查的配置上也可以临时指定范围。
+
+```sh
+uv run --locked sprig --tui --check-before-task --check-source src/ --check-source tests/test_math.py
+```
+
+路径从工作区根目录起算，按大小写精确匹配。最多选 16 项，每项最多 512 个 UTF-8 字节。文件名只匹配自身，末尾的 `/` 表示包括子目录。不可指定整个工作区、隐藏目录、上级路径或通配符。检查输出能影响所选范围内哪些行会被发送，应尽量缩小范围。此设置不限制普通文件工具的读取权限。要限制所有读取，请配置文件排除规则。
+
+例如检查报告把异常定位在 `src/calc.py` 第 42 行。若有下一轮任务请求，最近一批固定检查中最后一项完整失败的结果可带上 `source_excerpts`。以下为一段示意数据。
+
+```json
+{
+  "path": "src/calc.py",
+  "suggestion_1based": 2,
+  "start_line": 41,
+  "end_line": 42,
+  "focus_line": 42,
+  "content": "41:     total = a + b\n42:     return totla\n",
+  "read_id": "r0123456789ab-1"
+}
+```
+
+模型能据此直接提议把 `totla` 改为 `total`。有准确行号时才出现 `focus_line`。只报告用例名时，片段从唯一匹配的本地测试声明开始。外部测试与本地可能不同。可编辑时，片段的 `read_id` 绑定读取时的完整文件，实际写入要核对版本、目录规则并重新批准。固定检查和最终验收仍逐条批准。
+
+- 每个位置最多 24 行、4 KiB 编号正文，最多四处。先给每处留一条完整行，再扩展前后文。片段列表序列化后最多 8 KiB，完整结果和模型请求还受 `max_output`、`max_context_bytes` 限制。
+- 新目录的规则与片段一起计入预算。规则无法安全加载、超出预算、临时变化或文件被排除时，相关片段会省略。超长行不会截成半行提供给编辑工具。
+- 终端显示为本次请求准备的片段数。Sprig 不把附加片段写回原始检查记录。检查命令本身的输出、模型回复及后续工具结果仍可能包含源码，按原有历史策略处理。`/repro source` 仍为本地预览。
+
+[回归测试](../tests/test_check_excerpts.py)运行真实的 unittest 失败样例。在三协议、流式开关和两种固定检查历史格式下，脚本化回复可在一次模型请求内使用片段修复文件并另行批准最终验收。[仓库级检查](../benchmarks/repositories/navigation_checks.py)在 16 KiB 请求上限下核对上述 Click 的 95 处和 Requests 的 63 处 `raise`，逐项检查报错行、编号原文和完整文件摘要。两组测试使用本地数据，未测量真实模型的修复成功率。
 
 ### 只有用例名时如何看失败报告
 
@@ -101,6 +143,8 @@ Sprig 在整组检查开始前、每条检查前后和最终确认时比较所�
 | 1、2 | `tests/test_commands.py` 中没有 `test_suggest_possible_commands` | `{"positions_1based":[1,2],"status":"not_declared_in_file"}` |
 | 3、4、5 | `tests/test_options.py` 的 `test_suggest_possible_options` | `{"positions_1based":[3,4,5],"suggestion_1based":1}` |
 | 6、7 | 同文件的 `test_unknown_options` | `{"positions_1based":[6,7],"suggestion_1based":2}` |
+
+选择 `--check-source tests/test_options.py` 后，初始候选可提供第 147–160 行和第 136–144 行。两段共用同一个文件版本。前两项失败没有对应的本地声明，因此没有片段。报告中也没有实现代码的行号，单独选择 `src/` 时不会附上源码。
 
 `suggestion_1based` 指向同一结果中 `suggested_read_file` 的第几条建议。只在成功读取并解析对应文件后，才会标记缺少该函数或存在多个同名声明（`ambiguous_in_file`）。两类提示合计最多四组。未列出的用例状态未知。即使名称相同，本地断言也可能与外部检查有差异，请结合任务要求和原始检查输出判断。
 

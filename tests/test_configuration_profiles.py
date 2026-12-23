@@ -603,6 +603,30 @@ check_before_task=true
         with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.check_files"):
             settings.with_project(project)
 
+    def test_failed_check_source_paths_require_explicit_trusted_selection(self):
+        self.write('[profiles.dev.agent]\ncheck_source_paths=["src/", "tests/test_math.py", "src/"]\n')
+        settings = load_settings(self.path)
+        default, _ = self.resolve(settings, model="fixture")
+        self.assertNotIn("check_source_paths", default.binding())
+        config, _ = self.resolve(settings, model="fixture", profile="dev")
+        self.assertEqual(config.binding()["check_source_paths"], ["src/", "tests/test_math.py"])
+        self.assertEqual(dict(config.setting_sources)["check_source_paths"], "profile")
+        project = self.write('[agent]\ncheck_source_paths=["src/"]\n', self.root / "project.toml")
+        with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.check_source_paths"):
+            settings.with_project(project)
+        for invalid in ("src", 1, {}, [1], ["."], ["/src"], ["../src"], ["c:/src"], [r"src\file"],
+                        ["**"], ["lib//"], ["lib/./test"], [".env"], ["bad\nname"], ["中" * 172], ["src/"] * 17):
+            with self.subTest(paths=invalid), self.assertRaisesRegex(ValueError, "check_source_paths"):
+                replace(config, check_source_paths=invalid)
+        with self.assertRaisesRegex(ValueError, "check_source_paths"):
+            replace(config, api_key="sensitive-value", check_source_paths=["src/sensitive-value.py"])
+        for args, expected in (([], ["src/", "tests/test_math.py"]), (["--no-check-sources"], []),
+                               (["--check-source", "foo/", "--check-source", "app.py"], ["foo/", "app.py"])):
+            code, output, _ = self.invoke(["--config", str(self.path), "--model", "fixture", "--profile", "dev",
+                                            "--show-config", *args])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output)["agent"]["check_source_paths"], expected)
+
     def test_configured_storage_autosave_is_opt_in_and_listing_does_not_need_key(self):
         self.write('''provider="x"
 [providers.x]

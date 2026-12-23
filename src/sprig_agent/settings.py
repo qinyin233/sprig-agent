@@ -18,7 +18,7 @@ AGENT_DEFAULTS = {
     "read_only": False, "inherit_env": False, "max_context_bytes": 131072,
     "compact_context": False, "request_usage": False, "project_instructions": True,
     "max_tokens": None, "thinking": False, "checks": (), "check_files": (),
-    "check_before_task": False, "check_after_edit": False,
+    "check_before_task": False, "check_after_edit": False, "check_source_paths": (),
     "recover_output_limit": False, "recover_context_budget": False,
 }
 TEMPLATE = '''# Sprig user configuration. No automatic model/provider fallback.
@@ -45,6 +45,7 @@ thinking = false # omit Sprig's thinking preset; server-default reasoning is unc
 # checks = [["uv", "run", "python", "-m", "unittest", "discover", "-s", "tests", "-q"]]
 # check_before_task = true # requires checks; each command still asks approval
 # check_after_edit = true # fixed checks after file edit batches; final checks still run
+# check_source_paths = ["src/", "tests/test_api.py"] # send excerpts at failed check locations under these paths
 
 [instructions]
 files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
@@ -324,7 +325,7 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot inherit environment or add commands")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
-        for name in ("recover_output_limit", "recover_context_budget"):
+        for name in ("recover_output_limit", "recover_context_budget", "check_source_paths"):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)
         if "profile" in data:

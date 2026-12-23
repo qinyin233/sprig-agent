@@ -203,6 +203,7 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 | `--verify` | [仅运行固定检查](docs/manual-verification.md)，不需要模型凭据，不调用模型或保存对话；chat/TUI 内使用 `/verify` |
 | `--check-before-task` | 可选的任务前基线；要求非空 `checks`，每条命令仍需新批准 |
 | `--check-after-edit` | 可选的[编辑后固定检查](docs/edit-checks.md)；每批文件编辑后反馈结果，不增加模型请求预算，不替代最终验收 |
+| `--check-source PATH` | [在检查失败时附带源码](docs/manual-verification.md#在检查失败时附带源码)。可重复指定文件或以 `/` 结尾的目录。默认关闭，`--no-check-sources` 关闭配置中的选择 |
 | `--save-session NAME` | 显式启用会话保存 |
 | `--resume NAME` | 恢复指定的已保存会话 |
 | `--session-dir PATH` | 默认 `~/.local/state/sprig-agent/sessions`，须位于工作目录之外 |

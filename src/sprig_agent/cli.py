@@ -602,6 +602,11 @@ def main(argv=None):
                               help="select a suggested project check by ID, repeatable; execution still requires approval")
     parser.add_argument("--check-file", dest="check_files", action="append", metavar="PATH",
                         help="workspace file to compare before and after final checks, repeatable")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--check-source", dest="check_source_paths", action="append", metavar="PATH",
+                         help="allow excerpts at failed fixed-check locations in model requests, repeatable file or directory ending in /")
+    sources.add_argument("--no-check-sources", dest="check_source_paths", action="store_const", const=(),
+                         help="omit automatic source excerpts from fixed checks")
     parser.add_argument("--check-before-task", action=argparse.BooleanOptionalAction, default=None,
                         help="propose fixed --check commands before every task/continue/resume; fresh approval required; final checks still run")
     parser.add_argument("--check-after-edit", action=argparse.BooleanOptionalAction, default=None,

@@ -104,6 +104,18 @@
           },
           "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."
         },
+        "check_source_paths": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\x00-\\x1f]+$"
+          },
+          "default": [],
+          "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
+        },
         "recover_output_limit": {
           "type": "boolean",
           "default": false,
@@ -1420,6 +1432,18 @@
                   "pattern": "^[^\\x00-\\x1f]+$"
                 },
                 "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."
+              },
+              "check_source_paths": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^[^\\x00-\\x1f]+$"
+                },
+                "default": [],
+                "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
               },
               "recover_output_limit": {
                 "type": "boolean",

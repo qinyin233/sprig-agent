@@ -4,9 +4,13 @@ import ast
 from contextlib import closing
 import hashlib
 import io
+import json
+from unittest.mock import Mock
 
+from sprig_agent.agent import Agent
 from sprig_agent.check_sources import locations
 from sprig_agent.config import Config
+from sprig_agent.context import request_size
 from sprig_agent.tools import Tools
 
 
@@ -31,12 +35,36 @@ def _find_source(test, tools, path, query, cache, target):
         cursor = row["next_cursor"]
 
 
+def _check_failure_excerpt(test, agent, observation, path, line, lines, digest):
+    """Exercise the actual request projection without executing a command or model."""
+    agent.tools.read_versions.clear()
+    history = [{"role": "system", "content": ""}, {"role": "user", "content": "Inspect failure"},
+               {"role": "assistant", "content": None, "tool_calls": [{"id": "probe", "type": "function",
+                "function": {"name": "run_check", "arguments": '{"index":1}'}}]},
+               {"role": "tool", "tool_call_id": "probe",
+                "content": json.dumps({**observation, "check": 1, "overall_acceptance": False})}]
+    agent._complete(history, step=2)
+    request, schemas = agent.provider.complete.call_args.args
+    test.assertLessEqual(request_size(agent.config, request, schemas), 16384)
+    test.assertNotIn("source_excerpts", history[-1]["content"])
+    excerpt, = json.loads(request[-1]["content"])["source_excerpts"]
+    test.assertEqual((excerpt["path"], excerpt["focus_line"]), (path, line))
+    start, end = excerpt["start_line"], excerpt["end_line"]
+    test.assertTrue(start <= line <= end and end - start < 24)
+    test.assertEqual(excerpt["content"], "".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)))
+    test.assertEqual(agent.tools.read_versions.resolve(excerpt["read_id"], tuple(path.split("/"))), digest)
+    agent.provider.complete.reset_mock()
+
+
 def check_raise_sites(test, bench, files):
     """Compare physical-line reads with the enclosing declaration from AST parents."""
     checked = first_page = 0
     with bench.disposable() as root:
         bench.suite.seed(root, files)
-        with closing(Tools(Config(root, "offline"), lambda _: test.fail("unexpected approval"))) as tools:
+        cfg = Config(root, "offline", checks=(("check",),), check_source_paths=("src/",), max_context_bytes=16384)
+        with (closing(Tools(Config(root, "offline"), test.fail)) as tools,
+              closing(Tools(cfg, test.fail)) as checked_tools):
+            agent = Agent(cfg, Mock(), checked_tools, lambda _: None)
             for path, raw in files.items():
                 if not path.startswith("src/") or not path.endswith(".py"):
                     continue
@@ -85,6 +113,7 @@ def check_raise_sites(test, bench, files):
                         # A small ordinary window can already cover a short function.
                         observation = {"approved": True, "returncode": 1,
                                        "output": f'File "{path}", line {line}, in caller'}
+                        _check_failure_excerpt(test, agent, observation, path, line, lines, digest)
                         (args, _), = locations(tools, (("check",), "."), observation)
                         suggested = tools.read_file(**args, line_numbers=False)
                         test.assertEqual(suggested["sha256"], digest)

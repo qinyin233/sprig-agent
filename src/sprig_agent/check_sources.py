@@ -1,6 +1,8 @@
 """Turn untrusted diagnostics into bounded reads of current workspace files."""
 
+import copy
 from dataclasses import dataclass
+import hashlib
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +19,7 @@ from .tools import MAX_FILE, ToolError, skip_directory
 
 _FRAME = re.compile(r'File "([^"]+)", line ([1-9]\d{0,5})(?:, in (.+))?')
 _PREVIEW_LINES = 24
+_MAX_EXCERPT_BYTES = 4096
 
 
 def _method_frames(text):
@@ -191,15 +194,123 @@ def _preview(tools, source, start, end, target):
 
 
 @dataclass
+class _Excerpt:
+    path: str
+    digest: str
+    target: int | None
+    lines: dict
+
+    def variants(self):
+        """Keep the diagnostic line and only contiguous, complete numbered lines."""
+        center = self.target or min(self.lines)
+        low = high = center
+        remaining = _MAX_EXCERPT_BYTES - len(self.lines[center].encode())
+        choices = []
+        for radius in (0, 3, _PREVIEW_LINES):
+            for distance in range(1, radius + 1):
+                for line in (center - distance, center + distance):
+                    if line not in self.lines or line not in (low - 1, high + 1):
+                        continue
+                    size = len(self.lines[line].encode())
+                    if size <= remaining:
+                        remaining -= size
+                        low, high = min(line, low), max(line, high)
+            if not choices or choices[-1] != (low, high):
+                choices.append((low, high))
+        for low, high in reversed(choices):
+            row = {"path": self.path, "start_line": low, "end_line": high,
+                   "content": "".join(self.lines[n] for n in range(low, high + 1))}
+            if self.target is not None:
+                row["focus_line"] = self.target
+            yield row
+
+
+def _excerpt(tools, path, source, digest, start, end, target, hidden):
+    center = target or start
+    start = max(start, min(end - _PREVIEW_LINES + 1, center - _PREVIEW_LINES // 2))
+    end = min(end, start + _PREVIEW_LINES - 1)
+    lines = {}
+    for n, line in enumerate(io.StringIO(source, newline=""), 1):
+        if n % 256 == 0:
+            tools._check_cancelled()
+        if n >= start:
+            display = f"{n}: " + line
+            if (len(display.encode()) <= _MAX_EXCERPT_BYTES
+                    and (not hidden or mask_check_paths(line, hidden, plain_text=True) == line)):
+                lines[n] = display
+        if n == end:
+            break
+    return _Excerpt(path, digest, target, lines) if center in lines else None
+
+
+def fit_excerpts(tools, excerpts, limit, records, editable, fit):
+    """Admit diagnostic lines before spending spare bytes on surrounding code.
+
+    fit returns a projected request or None. No trial can authorize edits, evict
+    a live version, or change the scopes saved for the conversation.
+    """
+    versions = tools.read_versions
+    accepted, directories, expansions = [], [], []
+    selected = None
+    for number, excerpt in excerpts.items():
+        if number > limit:
+            break
+        tools._check_cancelled()
+        try:
+            parts = tools._parts(excerpt.path)
+            scopes = [*directories, parts[:-1]]
+            more = tools.instructions.additional_context(records, scopes)
+        except (OSError, ToolError, ValueError):
+            continue
+        pending = copy.deepcopy(versions) if editable else versions
+        identity = pending.remember(parts, excerpt.digest) if editable else None
+        choices = []
+        for item in excerpt.variants():
+            item["suggestion_1based"] = number
+            if identity:
+                item["read_id"] = identity
+            if redact(item, tools.config.secrets) == item:
+                choices.append(item)
+        if not choices:
+            continue
+        rows = [*accepted, choices.pop()]
+        projected = fit(rows, more)
+        if projected is not None:
+            selected = projected, more
+            accepted, directories, versions = rows, scopes, pending
+            expansions.append(choices)
+    if selected is None:
+        return None
+    projected, more = selected
+    for i, choices in enumerate(expansions):
+        for item in choices:
+            rows = [*accepted[:i], item, *accepted[i + 1:]]
+            trial = fit(rows, more)
+            if trial is not None:
+                accepted, projected = rows, trial
+                break
+    try:
+        if tools.jobs.unsettled() or tools.instructions.additional_context(records, directories) != more:
+            return None
+        for item in accepted:
+            tools._parts(item["path"])
+    except (OSError, ToolError, ValueError):
+        return None
+    tools._check_cancelled()
+    return projected, versions, more
+
+
+@dataclass
 class _Finding:
     path: str
     positions: tuple
     args: dict | None = None
     window: list | None = None
     status: str | None = None
+    excerpt: _Excerpt | None = None
 
 
-def _inspect(tools, command, result, *, preview=False):
+def _inspect(tools, command, result, *, preview=False, source_paths=()):
     """At most four files, four reads and four verified name discrepancies."""
     argv, cwd = command
     if not tools.config.tool_enabled("read_file") or not result.get("returncode"):
@@ -227,15 +338,18 @@ def _inspect(tools, command, result, *, preview=False):
                 if any(Path(item) == tools.root.path / path for item in hidden):
                     continue
                 tools.policy.check_text(path)
-                _, source = tools._read_validated(path, scan_limit=MAX_FILE)
+                raw, source = tools._read_validated(path, scan_limit=MAX_FILE)
                 if any(secret in source for secret in secrets):
                     continue
                 # Count physical lines without allocating up to half a million strings.
                 total = source.count("\n") + source.count("\r") - source.count("\r\n")
-                files[path] = source, total + int(bool(source) and not source.endswith(("\r", "\n")))
+                allowed = any(path.startswith(p) if p.endswith("/") else path == p for p in source_paths)
+                digest = hashlib.sha256(raw).hexdigest() if allowed else None
+                files[path] = source, total + int(bool(source) and not source.endswith(("\r", "\n"))), digest
             if files[path] is None:
                 continue
-            source, total = files[path]
+            source, total, digest = files[path]
+            bounds = None
             args = {"path": path}
             if symbol:
                 if len(symbol.encode()) > 1024:
@@ -275,6 +389,7 @@ def _inspect(tools, command, result, *, preview=False):
                         and (inner["start_line"] < start or inner["end_line"] > end)
                         and inner["name"].isprintable() and redact(inner["name"], secrets) == inner["name"]):
                     args["symbol_line"] = number
+                    bounds = inner["start_line"], inner["end_line"]
                 else:
                     args.update(offset=start, limit=end - start + 1)
             else:
@@ -282,10 +397,11 @@ def _inspect(tools, command, result, *, preview=False):
             if any(p == path and lo <= (number or start) <= hi for p, lo, hi in covered):
                 continue
             window = _preview(tools, source, start, end, number) if preview else []
+            excerpt = _excerpt(tools, path, source, digest, *(bounds or (start, end)), number, hidden) if digest else None
             tools._parts(path)
         except (OSError, ValueError, ToolError):
             continue
-        rows.append(_Finding(path, positions, args, window))
+        rows.append(_Finding(path, positions, args, window, excerpt=excerpt))
         covered.append((path, start, end))
         if len(covered) == 4:
             break
@@ -302,12 +418,15 @@ def locations(tools, command, result, *, preview=False):
     return [(row.args, row.window) for row in _inspect(tools, command, result, preview=preview) if row.args]
 
 
-def suggestions(tools, command, result):
+def suggestions(tools, command, result, *, excerpts=None):
     """Try full report links first. Never link to a suggestion removed for space."""
     reads, links = [], []
-    for row in _inspect(tools, command, result):
+    paths = tools.config.check_source_paths if excerpts is not None else ()
+    for row in _inspect(tools, command, result, source_paths=paths):
         if row.args:
             reads.append(row.args)
+            if row.excerpt:
+                excerpts[len(reads)] = row.excerpt
         if row.positions:
             link = {"status": row.status} if row.status else {"suggestion_1based": len(reads)}
             links.append({"positions_1based": list(row.positions), **link})
