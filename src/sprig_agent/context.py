@@ -257,6 +257,10 @@ def _valid_ranges(ranges, *, max_line=None):
 
 def _complete_read(result, arguments, *, mode=None):
     """A complete observed window, never a prefix or an unvalidated byte page."""
+    anchored = "symbol_line" in arguments or "symbol_line" in result
+    if anchored and (mode or "ranges" in arguments or "offset" not in result or "limit" in arguments
+                     or type(arguments.get("offset", 1)) is not int or arguments.get("offset", 1) != 1):
+        return False
     if (not _read_digest(result, arguments.get("path")) or not result["content"]
             or not valid_read_id(result.get("read_id"))
             or result.get("line_truncated", False) is not False):
@@ -291,9 +295,15 @@ def _complete_read(result, arguments, *, mode=None):
     offset, end, total = (result.get(name) for name in ("offset", "end_line", "total_lines"))
     if not (all(type(value) is int for value in (offset, end, total)) and 1 <= offset <= end <= total):
         return False
-    if "symbol" in arguments:
+    if "symbol" in arguments or anchored:
         start, stop = result.get("symbol_start_line"), result.get("symbol_end_line")
-        return (result.get("symbol_complete") is True and result.get("symbol") == arguments["symbol"]
+        if anchored:
+            line = arguments.get("symbol_line")
+            if (type(line) is not int or type(result.get("symbol_line")) is not int
+                    or result["symbol_line"] != line or not offset <= line <= end):
+                return False
+        return (result.get("symbol_complete") is True and isinstance(result.get("symbol"), str) and bool(result["symbol"])
+                and ("symbol" not in arguments or result["symbol"] == arguments["symbol"])
                 and type(start) is int and type(stop) is int and (start, stop) == (offset, end))
     limit = arguments.get("limit", 2000)
     return (all(type(value) is int for value in (offset, end, total, limit))
@@ -712,13 +722,14 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 # A discarded read body is not current edit evidence. Keep its
                 # coverage flags; obtain provenance/pagination again by rereading.
                 fields.extend(name for name in ("sha256", "read_id", "line_numbers", "offset", "end_line", "total_lines",
-                                                "next_offset", "path", "symbol", "symbol_start_line", "symbol_end_line") if name in result)
+                                                "next_offset", "path", "symbol", "symbol_line", "symbol_start_line",
+                                                "symbol_end_line") if name in result)
                 if search_read and "next_cursor" in result:
                     fields.append("next_cursor")
                 note = "Past read omitted; reread source. Full history saved."
                 if config.context_keep_read_bytes and _complete_read(result, read_arguments, mode="read" if search_read else None):
                     read_candidates.append((index, identity, message["content"], result["path"],
-                                            result["sha256"], _read_spans(result), "symbol" in read_arguments, None))
+                                            result["sha256"], _read_spans(result), "symbol" in result, None))
             if ("files" in fields and identity in window_calls and read[0] < index
                     and len(message["content"]) <= MAX_WINDOW_RESULT_CHARS):
                 _, arguments, mode = window_calls[identity]

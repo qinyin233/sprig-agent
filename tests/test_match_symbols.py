@@ -63,9 +63,8 @@ class MatchSymbolTests(unittest.TestCase):
             self.assertFalse(tools.read_versions.snapshot())
             self.approve.assert_not_called()
 
-    def test_ambiguous_missing_and_unparseable_declarations_preserve_ordinary_hits(self):
-        cases = {"overloads.py": b"class A:\n def same(self): return 'target'\n def same(self): pass\n",
-                 "flat.js": b"function a() {} function b() { return 'target'; }",
+    def test_shared_lines_missing_and_unparseable_declarations_preserve_ordinary_hits(self):
+        cases = {"flat.js": b"function a() {} function b() { return 'target'; }",
                  "module.py": b"target = 2\ndef other(): pass\n", "broken.py": b"def target(\n"}
         for path, source in cases.items():
             with self.subTest(path=path):
@@ -78,6 +77,17 @@ class MatchSymbolTests(unittest.TestCase):
             result = self.tools.grep("target", "app.py")
         self.assertNotIn("match_symbols", result)
         self.assertIn("match_reads", result)
+
+    def test_repeated_names_require_the_exact_declaration_line_even_after_a_hit(self):
+        self.path.write_bytes(b"class A:\n def same(self): return 'target'\n def same(self): pass\n")
+        hit, = self.tools.grep("target")["match_symbols"]
+        self.assertEqual(hit, {"path": "app.py", "symbol": "A.same", "symbol_line": 2,
+                               "start_line": 2, "end_line": 2})
+        ambiguous = self.tools.read_file("app.py", symbol=hit["symbol"])
+        self.assertEqual(ambiguous["symbol_match_count"], 2)
+        self.assertNotIn("read_id", ambiguous)
+        correct = self.tools.read_file("app.py", symbol=hit["symbol"], symbol_line=hit["symbol_line"])
+        self.assertEqual(correct["content"], "2:  def same(self): return 'target'\n")
 
     def test_priority_goes_to_visible_hits_and_edit_versions_under_both_limits(self):
         self.path.write_bytes(b"def first(): return 'target'\ndef second(): return 'target'\n")

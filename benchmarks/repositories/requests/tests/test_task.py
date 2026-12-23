@@ -103,6 +103,10 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
             self.assertNotIn("error", result)
             self.assertIn("JSONDecodeError", json.dumps(result))
 
+    def test_source_navigation_at_every_raise(self):
+        from benchmarks.repositories.navigation_checks import check_raise_sites
+        self.assertEqual(check_raise_sites(self, entry.bench, self.adapter.files), 63)
+
     def test_three_protocols_json_and_sse_repair_and_run_the_real_external_acceptance(self):
         for protocol in ("chat_completions", "messages", "responses"):
             for streamed in (False, True):

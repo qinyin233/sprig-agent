@@ -259,7 +259,16 @@ class ReadRetentionTests(unittest.TestCase):
     def test_legacy_windows_named_reads_and_plain_complete_reads_have_explicit_completeness(self):
         base = json.loads(self.history()[3]["content"])
         legacy = {key: value for key, value in base.items() if key != "range_complete"}
+        anchored = {**base, "symbol_complete": True, "symbol": "Example", "symbol_line": 2,
+                    "symbol_start_line": 1, "symbol_end_line": 80}
         cases = [(legacy, {"limit": 80}, True), (legacy, {"limit": 81}, False),
+                 (anchored, {"symbol": "Example", "symbol_line": 2}, True),
+                 (anchored, {"symbol_line": 2}, True),
+                 (anchored, {"symbol": "Example", "symbol_line": 3}, False),
+                 (anchored, {"symbol": "Example"}, False),
+                 ({**anchored, "symbol_line": 81}, {"symbol": "Example", "symbol_line": 81}, False),
+                 ({**anchored, "symbol_line": True}, {"symbol": "Example", "symbol_line": 1}, False),
+                 (base, {"symbol_line": 2, "limit": 80}, False),
                  ({**base, "symbol_complete": True, "symbol": "Example",
                    "symbol_start_line": 1, "symbol_end_line": 80}, {"symbol": "Example"}, True),
                  ({**base, "symbol_complete": False}, {"symbol": "Example"}, False),

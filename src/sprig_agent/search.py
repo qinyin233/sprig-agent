@@ -69,6 +69,25 @@ def match_read_rows(arguments, result):
     return [row for row in _scoped_rows(arguments, result.get("match_reads")) if row["path"] in paths]
 
 
+def enclosing_symbol(records, line):
+    """Find a unique innermost declaration, avoiding a guess between siblings."""
+    enclosing = [item for item in records if item["start_line"] <= line <= item["end_line"]]
+    if not enclosing:
+        return None
+    start = max(item["start_line"] for item in enclosing)
+    end = min(item["end_line"] for item in enclosing)
+    inner = [item for item in enclosing if item["start_line"] == start and item["end_line"] == end]
+    if len(inner) != 1:
+        return None
+    selected = inner[0]
+    # A one-line function can start on the closing line of its sibling.
+    # Its line span looks nested, but its qualified name is unrelated.
+    if start == end and any(item is not selected and line in (item["start_line"], item["end_line"])
+                            and not selected["name"].startswith(item["name"] + ".") for item in enclosing):
+        return None
+    return selected
+
+
 def match_symbols(sources, hits, index, secrets, check_cancelled):
     """Key each optional navigation hint to a hit that must survive final paging."""
     hints = {}
@@ -82,25 +101,23 @@ def match_symbols(sources, hits, index, secrets, check_cancelled):
         if not records:
             continue
         counts = Counter(item["name"] for item in records)
+        locations = Counter((item["name"], item["line"]) for item in records)
         lines = [hit["line"] for hit in hits if hit["path"] == path]
         seen = set()
         for line in lines[:MAX_MATCH_SYMBOLS]:
             check_cancelled()
-            enclosing = [item for item in records if item["start_line"] <= line <= item["end_line"]]
-            if not enclosing:
+            inner = enclosing_symbol(records, line)
+            if inner is None:
                 continue
-            # Only a unique innermost span is usable. A physical line can
-            # overlap two siblings, and an overloaded name cannot be read by name.
-            start = max(item["start_line"] for item in enclosing)
-            end = min(item["end_line"] for item in enclosing)
-            names = [item["name"] for item in enclosing if item["start_line"] == start and item["end_line"] == end]
-            if len(names) != 1:
+            name, definition = inner["name"], inner["line"]
+            key = (name, definition)
+            if key in seen or locations[key] != 1 or not name.isprintable() or redact(name, secrets) != name:
                 continue
-            name = names[0]
-            if name in seen or counts[name] != 1 or not name.isprintable() or redact(name, secrets) != name:
-                continue
-            seen.add(name)
-            hints[path, line] = {"path": path, "symbol": name, "start_line": start, "end_line": end}
+            seen.add(key)
+            hint = {"path": path, "symbol": name, "start_line": inner["start_line"], "end_line": inner["end_line"]}
+            if counts[name] > 1:
+                hint["symbol_line"] = definition
+            hints[path, line] = hint
     return hints
 
 

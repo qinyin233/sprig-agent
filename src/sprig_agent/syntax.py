@@ -21,7 +21,7 @@ EXTENSIONS = {
 
 DECLARATIONS = {
     "function_declaration": "function", "generator_function_declaration": "function",
-    "function_item": "function", "function_signature_item": "function",
+    "function_item": "function", "function_signature_item": "function", "function_signature": "function",
     "method_definition": "function", "method_signature": "function",
     "abstract_method_signature": "function", "method_declaration": "function",
     "constructor_declaration": "function", "compact_constructor_declaration": "function",

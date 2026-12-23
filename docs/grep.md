@@ -38,13 +38,15 @@
 {"path":"src/click/core.py","symbol":"Group.resolve_command"}
 ```
 
-普通 `grep` 和兼容的 `search` 只在 `content` 模式尝试定位，要求启用 `project_map` 和 `read_file`。只读模式也可使用。提示给出覆盖命中行的最内层已索引声明，同一声明只列一次。按物理行判断，不能据此确定运行时绑定。重名、无法区分的同一行声明、解析失败、涉及配置密钥或正则超时时省略提示。没有提示时仍可按命中行读取。
+如果提示还含 `symbol_line`，将它和 `symbol` 一同传入以区分同名声明。即使没有提示，也可以只传路径和命中行，如 `{"path":"src/click/core.py","symbol_line":1960}`。两种调用的行号含义见[按行定位](named-reads.md#从行号定位实现)。
+
+普通 `grep` 和兼容的 `search` 只在 `content` 模式尝试定位，要求启用 `project_map` 和 `read_file`。只读模式也可使用。提示给出覆盖命中行的最内层已索引声明，同一声明只列一次。按物理行判断，不能据此确定运行时绑定。遇到无法区分的同一行声明、解析失败、涉及配置密钥或正则超时时省略提示。
 
 定位复用扫描得到的文本，最多处理 4 个文件，合计不超过 512 KiB。每个文件只看前 8 个匹配行，先保留实际可见的命中和可用的 `match_reads`，再用剩余空间给出最多 8 条提示，数组上限 1024 字节。不会额外发送方法正文、签发读取标识或批准编辑。
 
 ### 固定源码对照
 
-2026 年 12 月 23 日，Windows、Python 3.13.0。校验 Click 和 Requests 初始快照的 52 和 40 个文件，在两份副本中各做 4 组查询。每次均用 `grep(path="src", glob="*.py", literal=true)`，再读一次文件。对照使用 [71e707e](https://github.com/qinyin233/sprig-agent/commit/71e707e16a3b3715b666b8cc2b65c9de80d270a6) 的 `read_file(offset=max(1, 首次命中行-50), limit=101)`。另一组使用新提示的 `path` 和 `symbol`。两组的检索和后续读取版本均一致。
+2026 年 12 月 23 日，Windows、Python 3.13.0。校验 Click 和 Requests 初始快照的 52 和 40 个文件，在两份副本中各做 4 组查询。每次均用 `grep(path="src", glob="*.py", literal=true)`，再读一次文件。对照使用 [71e707e](https://github.com/qinyin233/sprig-agent/commit/71e707e16a3b3715b666b8cc2b65c9de80d270a6) 的 `read_file(offset=max(1, 首次命中行-50), limit=101)`。另一组使用 [7e44c64](https://github.com/qinyin233/sprig-agent/commit/7e44c6445331e27f452795f10be46085c502ecab) 提示的 `path` 和 `symbol`。两组的检索和后续读取版本均一致。
 
 | 快照 | 固定读取 101 行覆盖完整方法 | 按名称读取覆盖完整方法 | 两步结果 JSON 字节，固定行数 → 按名称 |
 | --- | ---: | ---: | ---: |

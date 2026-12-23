@@ -139,8 +139,14 @@ class SymbolIndex:
                             record.update(start_line=min([node.lineno, *(item.lineno for item in node.decorator_list)]),
                                           end_line=node.end_lineno)
                         symbols.append(record)
-                        if isinstance(node, ast.ClassDef):
-                            pending.append((node.body, name + "."))
+                        pending.append((node.body, name + "."))
+                    else:
+                        # Control-flow blocks do not introduce a new lexical
+                        # name. Walk statement suites, never expression trees.
+                        for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+                            suite = getattr(node, field, None)
+                            if suite:
+                                pending.append((suite, parent))
             return sorted(symbols, key=lambda item: item["line"])
         except IndexUnavailable:
             # Resource limits may change; never cache an incomplete result or

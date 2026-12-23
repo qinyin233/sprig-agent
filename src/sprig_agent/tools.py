@@ -43,7 +43,7 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import PatchFailure, apply as apply_line_patch
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
-                     MAX_WINDOW_MATCHES, RegexBudgetExceeded, RegexMatcher, match_byte_offset, match_symbols,
+                     MAX_WINDOW_MATCHES, RegexBudgetExceeded, RegexMatcher, enclosing_symbol, match_byte_offset, match_symbols,
                      match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
@@ -76,18 +76,19 @@ def schema(name, description, properties, required=()):
 
 STRING = {"type": "string"}
 TOOL_SCHEMAS = [
-    schema("list_files", "List one directory; no links/private paths.",
+    schema("list_files", "One dir, no links/private paths.",
            {"path": STRING}),
-    schema("glob", "Case-sensitive glob relative to path; basename any depth, ** dirs. Check flags.",
+    schema("glob", "Case-sensitive in path. Basename any depth, ** dirs. Check flags.",
            {"pattern": STRING, "path": STRING,
             "hidden": {"type": "boolean"}, "limit": {"type": "integer"}}, ["pattern"]),
-    schema("read_file", "ranges=[[start,end]]; clip_eof=true; range_complete; symbol; cursor=start; image",
+    schema("read_file", "ranges=[[start,end]],clip_eof,range_complete. symbol_line/symbol. cursor=start",
            {"path": STRING, "offset": {"type": "integer", "minimum": 1, "maximum": 1000000},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10000}, "line_numbers": {"type": "boolean"},
             "ranges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
             "clip_eof": {"type": "boolean"},
             "cursor": {"type": "string", "maxLength": 80},
-            "symbol": {"type": "string", "minLength": 1, "maxLength": 1024}, "image": {"type": "boolean"}}, ["path"]),
+            "symbol": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "symbol_line": {"type": "integer", "minimum": 1, "maximum": 1000000}, "image": {"type": "boolean"}}, ["path"]),
     schema("grep", "RE2 ASCII \\w/\\d/\\b; no lookaround/backrefs; simple folding; literal=true; physical CR/LF; timed_out",
            {"pattern": STRING, "path": STRING, "glob": STRING,
             "ignore_case": {"type": "boolean"}, "literal": {"type": "boolean"},
@@ -96,7 +97,7 @@ TOOL_SCHEMAS = [
             "matches_per_file": {"type": "integer", "minimum": 1, "maximum": 1000},
             "cursor": STRING,
             "output_mode": {"enum": ["content", "files", "count", "read", "windows"]}}, ["pattern"]),
-    schema("project_map", "Name/path map. include_calls: syntax. include_source: versioned source.",
+    schema("project_map", "Names/paths. Syntactic calls, versioned source.",
            {"path": STRING, "query": {"type": "string", "minLength": 1, "maxLength": 256},
             "include_calls": {"type": "boolean"}, "include_source": {"type": "boolean"}}),
     schema("edit_file", "Unique old/new (old='' creates) OR <=32 edits in original text. Full diff approval, atomic write, undo. Reread mismatches.",
@@ -113,7 +114,7 @@ TOOL_SCHEMAS = [
                                "end_line": {"type": "integer", "minimum": 0, "maximum": 1000000},
                                "new": STRING, "lines": {"type": "array", "items": STRING}},
                                "required": ["start_line", "end_line"], "additionalProperties": False}}}, ["path", "read_id"]),
-    schema("update_plan", "Plan <=16, <=1 in_progress; [] clears. Not approval/acceptance.",
+    schema("update_plan", "<=1 in_progress. [] clears. No approval or proof.",
            {"plan": {"type": "array", "maxItems": 16, "items": {"type": "object", "properties": {
                "step": {"type": "string", "minLength": 1, "maxLength": 256},
                "status": {"enum": ["pending", "in_progress", "completed"]}},
@@ -857,15 +858,18 @@ class Tools:
         return discover_files(self, parts, matcher, hidden, limit, skip_directory)
 
     def read_file(self, path, offset=1, limit=None, *, line_numbers=_MISSING, cursor=_MISSING, symbol=_MISSING,
-                  ranges=_MISSING, image=False, clip_eof=False):
+                  symbol_line=_MISSING, ranges=_MISSING, image=False, clip_eof=False):
         self._require_tool("read_file")
+        if symbol_line is not _MISSING and (type(symbol_line) is not int or not 1 <= symbol_line <= 1000000):
+            raise ToolError("symbol_line must be an integer from 1 to 1000000")
+        symbol_read = symbol is not _MISSING or symbol_line is not _MISSING
         if type(clip_eof) is not bool or (clip_eof and ranges is _MISSING):
             raise ToolError("clip_eof must be boolean and requires ranges when enabled")
         if type(image) is not bool:
             raise ToolError("image must be a boolean")
         if image:
             if (offset != 1 or type(offset) is not int or limit is not None
-                    or any(value is not _MISSING for value in (line_numbers, cursor, symbol, ranges))):
+                    or symbol_read or any(value is not _MISSING for value in (line_numbers, cursor, ranges))):
                 raise ToolError("image=true cannot be combined with text range, symbol or formatting options")
             return read_image(self, path)
         if type(offset) is not int or not 1 <= offset <= 1000000:
@@ -879,12 +883,12 @@ class Tools:
                     or any(ord(char) < 32 or ord(char) == 127 or 0xd800 <= ord(char) <= 0xdfff for char in symbol)
                     or len(symbol.encode("utf-8")) > 1024):
                 raise ToolError("symbol must be an exact indexed name of at most 1024 UTF-8 bytes without control characters")
-            if offset != 1 or limit is not None or cursor is not _MISSING:
-                raise ToolError("symbol cannot be combined with offset, limit or cursor; continue using ordinary line reads")
+        if symbol_read and (offset != 1 or limit is not None or cursor is not _MISSING):
+            raise ToolError("symbol reads cannot be combined with offset, limit or cursor")
         if cursor is not _MISSING and (offset != 1 or limit is not None or line_numbers is not _MISSING):
             raise ToolError("cursor cannot be combined with line options")
         if ranges is not _MISSING:
-            if offset != 1 or limit is not None or cursor is not _MISSING or symbol is not _MISSING:
+            if offset != 1 or limit is not None or cursor is not _MISSING or symbol_read:
                 raise ToolError("ranges cannot be combined with offset, limit, cursor or symbol; choose one read mode")
             if line_numbers is False:
                 raise ToolError("ranges always returns numbered lines; omit line_numbers or set it to true")
@@ -895,8 +899,8 @@ class Tools:
             self.instructions.register(parts[:-1])
         if ranges is not _MISSING:
             return self._read_ranges(path, parts, ranges, clip_eof=clip_eof)
-        if symbol is not _MISSING:
-            return self._read_result(parts, self._read_symbol(path, symbol,
+        if symbol_read:
+            return self._read_result(parts, self._read_symbol(path, symbol, symbol_line=symbol_line,
                                      line_numbers=True if line_numbers is _MISSING else line_numbers))
         if cursor is not _MISSING:
             return self._read_bytes(path, parts, cursor)
@@ -967,10 +971,14 @@ class Tools:
             lines = list(io.StringIO(value["content"], newline=""))
 
             def page(count):
-                end = value["offset"] + count - 1
-                return {**value, "content": "".join(lines[:count]), "end_line": end, "truncated": True,
-                        "next_offset": end + 1, **{flag: False for flag in ("range_complete", "symbol_complete")
-                                                   if flag in value}}
+                # Keep the requested line even when only one complete line fits.
+                center = value.get("symbol_line", value["offset"]) - value["offset"]
+                first = max(0, min(center - count // 2, len(lines) - count))
+                offset = value["offset"] + first
+                end = offset + count - 1
+                return {**value, "content": "".join(lines[first:first + count]), "offset": offset, "end_line": end,
+                        "truncated": True, "next_offset": end + 1 if end < value["total_lines"] else None,
+                        **{flag: False for flag in ("range_complete", "symbol_complete") if flag in value}}
 
             return self._fit_file_prefix(len(lines) - 1, page)
 
@@ -1291,7 +1299,7 @@ class Tools:
                 parts, result["sha256"], validate=lambda identity: check_output({**result, "read_id": identity}))
         return result
 
-    def _read_symbol(self, path, symbol, *, line_numbers):
+    def _read_symbol(self, path, symbol, *, line_numbers, symbol_line=_MISSING):
         language = language_for(path)
         if language is None:
             raise ToolError("symbol reads require a supported source language; use ordinary line reads")
@@ -1302,6 +1310,13 @@ class Tools:
             raise ToolError("symbol parsing reached a resource limit; use ordinary line reads") from None
         if records is None:
             raise ToolError("file could not be parsed for symbols; use ordinary line reads")
+        budget = self._wire_budget_for("read_file")
+        if symbol is _MISSING:
+            enclosing = enclosing_symbol(records, symbol_line)
+            if (enclosing is None or not enclosing["name"].isprintable()
+                    or redact(enclosing["name"], self.config.secrets) != enclosing["name"]):
+                raise ToolError("no unique indexed declaration at symbol_line; use ordinary offset/limit reads")
+            return self._symbol_page(path, raw, text, enclosing, line_numbers, symbol_line)
         matches = [item for item in records if item["name"] == symbol]
         if not matches:
             result = {"error": "symbol not found; use an exact indexed name or ordinary line reads", "symbol_match_count": 0}
@@ -1322,7 +1337,7 @@ class Tools:
                     hints["symbol_suggestions_truncated"] = True
                     break
                 candidate = {**hints, "symbol_suggestions": [*candidates, suggestion]}
-                if max(encoded_size(candidate), encoded_size(redact(candidate, secrets))) > self.config.max_output:
+                if not self._search_result_fits(candidate, budget):
                     hints["symbol_suggestions_truncated"] = True
                     continue
                 hints = candidate
@@ -1330,23 +1345,42 @@ class Tools:
                 self._parts(path)
                 return hints
             return result
-        if len(matches) != 1:
-            result = {"error": "symbol is ambiguous; use ordinary offset/limit reads", "symbol_match_count": len(matches),
+        choices = matches if symbol_line is _MISSING else [item for item in matches if item["line"] == symbol_line]
+        if len(choices) != 1:
+            error = ("symbol is ambiguous; specify symbol_line or read by offset/limit" if symbol_line is _MISSING
+                     else "symbol_line does not select one declaration; check locations or read by offset/limit")
+            result = {"error": error, "symbol_match_count": len(matches),
                       "symbol_locations": [], "symbol_locations_truncated": True}
             for item in matches[:8]:
                 location = {key: item[key] for key in ("start_line", "end_line")}
+                location["symbol_line"] = item["line"]
                 candidate = {**result, "symbol_locations": [*result["symbol_locations"], location],
                              "symbol_locations_truncated": False}
-                if max(encoded_size(candidate), encoded_size(redact(candidate, self.config.secrets))) > self.config.max_output:
+                if not self._search_result_fits(candidate, budget):
                     break
                 result = candidate
             result["symbol_locations_truncated"] = len(result["symbol_locations"]) < len(matches)
+            self._parts(path)
             return result
-        selected = matches[0]
-        result = self._line_page(path, raw, text, selected["start_line"],
-                                 min(10000, selected["end_line"] - selected["start_line"] + 1), line_numbers=line_numbers)
-        result.update(symbol=selected["name"], symbol_start_line=selected["start_line"], symbol_end_line=selected["end_line"],
-                      symbol_complete=not result["line_truncated"] and result["end_line"] >= selected["end_line"])
+        return self._symbol_page(path, raw, text, choices[0], line_numbers, symbol_line)
+
+    def _symbol_page(self, path, raw, text, selected, line_numbers, symbol_line):
+        start, stop = selected["start_line"], selected["end_line"]
+
+        def page(first):
+            return self._line_page(path, raw, text, first, min(10000, stop - first + 1), line_numbers=line_numbers)
+
+        result = page(start)
+        if symbol_line is not _MISSING and result["end_line"] < symbol_line:
+            # A long declaration can exhaust the output limit before the
+            # requested line. Reuse the validated snapshot, never reopen it.
+            result = page(symbol_line)
+            result["truncated"] = True
+        complete = not result["line_truncated"] and result["offset"] == start and result["end_line"] == stop
+        result.update(symbol=selected["name"], symbol_start_line=start, symbol_end_line=stop, symbol_complete=complete)
+        if symbol_line is not _MISSING:
+            result["symbol_line"] = symbol_line
+        self._parts(path)
         return result
 
     def _line_page(self, path, raw, text, offset, limit, *, line_numbers=False):

@@ -14,6 +14,7 @@ import threading
 import unittest
 
 REPO = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO))
 spec = importlib.util.spec_from_file_location("click_repository_driver", REPO / "scripts/benchmark-repository-task.py")
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
@@ -48,6 +49,10 @@ class ClickRepositoryTests(unittest.TestCase):
         self.assertTrue(report["success"])
         self.assertEqual([(row["collected"], row["checks_passed"], row["skipped"]) for row in report["results"]],
                          [(642, 635, 0), (642, 642, 0)])
+
+    def test_source_navigation_at_every_raise(self):
+        from benchmarks.repositories.navigation_checks import check_raise_sites
+        self.assertEqual(check_raise_sites(self, driver.bench, self.adapter.files), 95)
 
     def test_candidate_zero_exit_and_native_stdout_noise_are_rejected_without_export(self):
         candidates = [b"import os; os._exit(0)\n",
