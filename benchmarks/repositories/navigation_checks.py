@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import io
 
+from sprig_agent.check_sources import locations
 from sprig_agent.config import Config
 from sprig_agent.tools import Tools
 
@@ -50,6 +51,16 @@ def check_raise_sites(test, bench, files):
                         test.assertEqual(result["symbol"], ".".join(n.name for n in reversed(scopes)))
                         test.assertEqual((result["offset"], result["end_line"]), (first, last))
                         test.assertEqual(result["content"], "".join(lines[first - 1:last]))
+                        # Replay a coordinate, not the external acceptance output.
+                        # A small ordinary window can already cover a short function.
+                        observation = {"approved": True, "returncode": 1,
+                                       "output": f'File "{path}", line {line}, in caller'}
+                        (args, _), = locations(tools, (("check",), "."), observation)
+                        suggested = tools.read_file(**args, line_numbers=False)
+                        test.assertEqual(suggested["sha256"], digest)
+                        test.assertLessEqual(suggested["offset"], first)
+                        test.assertGreaterEqual(suggested["end_line"], last)
+                        test.assertIn(result["content"], suggested["content"])
                         checked += 1
         for path, raw in files.items():
             test.assertEqual((root / path).read_bytes(), raw)

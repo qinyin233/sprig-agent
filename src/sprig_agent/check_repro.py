@@ -9,6 +9,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
 import time
+from urllib.parse import quote
 
 from .config import redact, terminal_text
 from .check_failures import failure_delta, failure_list
@@ -102,6 +103,14 @@ def mask_check_paths(content, paths, *, plain_text=False):
     # Also handle source log text being wrapped in a JSON tool result.
     spellings = set(paths) if plain_text else set()
     for path in paths:
+        if "file:///" in content:
+            # Python's Path.as_uri and Node's pathToFileURL disagree about
+            # escaping characters such as parentheses. Mask both on the wire.
+            local = path.replace("\\", "/")
+            if not local.startswith("/"):
+                local = "/" + local
+            for safe in ("/:", "/:;@&=+$,!~*'()"):
+                spellings.add("file://" + quote(local, safe=safe, errors="replace"))
         escaped = {json.dumps(path)[1:-1], json.dumps(path, ensure_ascii=False)[1:-1]}
         spellings.update(escaped)
         if not plain_text:

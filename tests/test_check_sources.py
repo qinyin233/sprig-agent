@@ -1,8 +1,10 @@
 """Current-workspace locations from untrusted, user-configured checks."""
 from contextlib import closing
 from dataclasses import replace
+from itertools import product
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import threading
@@ -15,6 +17,7 @@ from sprig_agent.check_sources import display, locations
 from sprig_agent.config import Config
 from sprig_agent.context import latest_failed_check, prepare_context, request_size
 from sprig_agent.provider import Provider
+from sprig_agent.syntax import IndexUnavailable
 from sprig_agent.tools import MAX_FILE, Tools
 from sprig_agent.tui import ApprovalScreen, TaskInput
 from tests import test_tui as ui
@@ -93,6 +96,97 @@ class CheckSourceTests(unittest.TestCase):
         rows = locations(self.tools, self.command, result(output))
         self.assertEqual([args for args, _ in rows], [{"path": "test_app.py", "symbol": "TestApp.test_total"},
                                                      {"path": "source.py", "offset": 1, "limit": 2}])
+
+    def test_frame_keeps_the_failing_line_and_selects_the_innermost_function(self):
+        self.source.write_bytes(b"class Service:\r\n    def outer(self):\r\n        def inner():\r\n"
+                                + b"            value = 1\r\n" * 42 + b"            raise ValueError(value)\r\n")
+        observed = result('File "source.py", line 2, in outer\nFile "source.py", line 46, in inner')
+        hints = locations(self.tools, self.command, observed)
+        self.assertEqual(hints[0], ({"path": "source.py", "symbol_line": 46}, []))
+        preview = display(self.tools, self.command, observed)
+        self.assertIn("> 46:             raise ValueError(value)", preview)
+        self.assertFalse(self.tools.read_versions.snapshot())
+        read = self.tools.read_file(**hints[0][0])
+        self.assertEqual(read["symbol"], "Service.outer.inner")
+        self.assertTrue(read["symbol_complete"])
+        self.assertEqual((read["offset"], read["end_line"]), (3, 46))
+
+    def test_non_function_or_unavailable_index_preserves_line_reads(self):
+        expected = [({"path": "source.py", "offset": 5, "limit": 7}, [])]
+        observed = result("source.py:8: failure")
+        for first in (b"class A:\n", b"def syntax error:\n", b"if True:\n"):
+            self.source.write_bytes(first + b"    pass\n" * 16)
+            self.assertEqual(locations(self.tools, self.command, observed), expected)
+        self.source.write_bytes(b"def f():\n" + b"    pass\n" * 16)
+        for issue in (IndexUnavailable(), MemoryError(), RecursionError()):
+            with patch.object(self.tools.index, "symbols", side_effect=issue) as parse:
+                outputs = result("source.py:8: failure\nsource.py:9: failure\nsource.py:10: failure")
+                self.assertEqual(locations(self.tools, self.command, outputs), expected)
+                self.assertEqual(parse.call_count, 1)
+        with patch.object(self.tools.index, "symbols", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                locations(self.tools, self.command, observed)
+
+    def test_actual_node_stack_with_spaces_parentheses_and_nested_workdir(self):
+        folder = self.root / "package (local)"
+        folder.mkdir()
+        for extension in ("cjs", "mjs"):
+            name = f"math (test) 1.{extension}"
+            (folder / name).write_bytes(b"function fail() {\n" + b"  // implementation\n" * 9 +
+                                        b"  throw new Error('bad');\n}\nfail();\n")
+            argv = (shutil.which("node"), name)
+            self.assertIsNotNone(argv[0])
+            cfg = replace(self.config, checks=(argv,), check_cwds=(folder.name,))
+            approvals = []
+            with self.subTest(extension=extension), closing(Tools(cfg, lambda p: approvals.append(p) or True)) as tools:
+                observation = tools.run_check(1)
+                self.assertEqual(observation["returncode"], 1)
+                self.assertIn("at fail (", observation["output"])
+                rows = locations(tools, (argv, folder.name), observation)
+                self.assertEqual(rows, [({"path": f"{folder.name}/{name}", "symbol_line": 11}, [])])
+                self.assertFalse(tools.read_versions.snapshot())
+                self.assertEqual(tools.read_file(**rows[0][0])["symbol"], "fail")
+                self.assertEqual(len(approvals), 1)
+
+    def test_runtime_frames_keep_order_and_use_check_cwd(self):
+        folder = self.root / "app"
+        folder.mkdir()
+        fixtures = {"service.go": ("package main\nfunc report() {", "panic(0)"),
+                    "lib.rs": ("fn report() {", 'panic!("bad");'),
+                    "main.ts": ("async function run() {", "throw 1;")}
+        for name, (head, tail) in fixtures.items():
+            (folder / name).write_bytes((head + "\n" + "  // body\n" * 8 + tail + "\n}\n").encode())
+        for frames in ("    at async ./main.ts:10:2\n\t./service.go:11 +0x2a\n    at ./lib.rs:10:1",
+                       "    at run (main.ts:10:2)\n\tservice.go:11 +0x2a\nthread 'main' panicked at lib.rs:10:1:",
+                       "    at main.ts:10:2\n\tservice.go:11 +0x2a\nthread 'main' (21) panicked at lib.rs:10:1:"):
+            rows = locations(self.tools, (CHECK, folder.name), result(frames, 2))
+            self.assertEqual([args for args, _ in rows], [{"path": "app/main.ts", "symbol_line": 10},
+                {"path": "app/service.go", "symbol_line": 11}, {"path": "app/lib.rs", "symbol_line": 10}])
+            self.assertEqual([self.tools.read_file(**args)["symbol"] for args, _ in rows], ["run", "report", "report"])
+
+    def test_file_frames_reject_remote_ambiguous_masked_and_excluded_paths(self):
+        path = self.root / "检查 (1).js"
+        path.write_bytes(b"function run() {}\n")
+        url = path.as_uri()
+        def event(item):
+            return result(f"    at run ({item}:1:2)")
+
+        self.assertEqual(locations(self.tools, self.command, event(url)),
+                         [({"path": path.name, "offset": 1, "limit": 1}, [])])
+        hidden = (*CHECK, str(path))
+        for uri in (url, url.replace("%28", "(").replace("%29", ")")):
+            self.assertEqual(check_repro.hide_check_paths(uri, hidden), "[check path]")
+            self.assertFalse(locations(self.tools, (hidden, "."), event(uri)))
+        base = self.root.as_uri()
+        with patch.object(self.tools, "_read_validated", side_effect=AssertionError("unsafe diagnostic")):
+            for item in ("https://remote/a.js", "node:internal/foo", "file://remote/a.js", "file:source.py",
+                         "file:////remote/foo.js", url + "?key=1", url + "#x", base + "/%2e%2e/source.py",
+                         base + "/%FF.py", base + "/%xx.py", base + "/%00a.py", base + "/a%2Fb.js",
+                         base + "/a%5Cb.js", base + "/%2Egit/config.js", (self.root.parent / path.name).as_uri()):
+                with self.subTest(item=item):
+                    self.assertFalse(locations(self.tools, self.command, event(item)))
+        (self.root / ".sprigignore").write_text("*.js\n", encoding="utf-8")
+        self.assertFalse(locations(self.tools, self.command, event(url)))
 
     def test_recheck_exclusions_after_collecting_last_location(self):
         other = self.root / "second.py"
@@ -189,34 +283,41 @@ class CheckSourceTests(unittest.TestCase):
             self.assertFalse(tools.read_versions.snapshot())
             self.assertEqual(len(approvals), 1)
 
-    def test_actual_unittest_trace_drives_streamed_read_repair_and_acceptance(self):
+    def test_actual_unittest_trace_drives_read_repair_and_acceptance(self):
         (self.root / "test_math.py").write_bytes(
             b"import unittest\nfrom source import broken\nclass Math(unittest.TestCase):\n"
             b"    def test_total(self):\n        self.assertEqual(broken(), 4)\n")
-        for protocol in ("chat_completions", "messages", "responses"):
-            with self.subTest(protocol=protocol):
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
                 captured, approvals = [], []
-                self.source.write_bytes(b"def broken():\n    # local marker\n    raise ValueError('bad')\n")
+                self.source.write_bytes(b"def broken():\n    # local marker\n    total = 0\n"
+                                        + b"    total += 1\n" * 4 + b"    raise ValueError('bad')\n")
 
                 def read(payload):
                     check = next(v for v in values(payload) if "suggested_read_file" in v)
                     self.assertIn("Current workspace", check["source_scope"])
                     self.assertNotIn("local marker", json.dumps(payload))
+                    self.assertFalse(tools.read_versions.snapshot())
                     target = next(args for args in check["suggested_read_file"] if args["path"] == "source.py")
+                    self.assertEqual(target, {"path": "source.py", "symbol_line": 8})
                     self.assertTrue(any(args.get("symbol") == "Math.test_total" for args in check["suggested_read_file"]))
-                    return answer(protocol, True, calls=[("read", "read_file", target)])
+                    return answer(protocol, stream, calls=[("read", "read_file", target)])
 
                 def edit(payload):
                     row = next(v for v in values(payload) if "read_id" in v and v.get("path") == "source.py")
                     self.assertIn("local marker", row["content"])
+                    self.assertTrue(row["symbol_complete"])
+                    self.assertEqual(row["symbol"], "broken")
                     self.assertNotIn("suggested_read_file", json.dumps(payload))
-                    return answer(protocol, True, calls=[("change", "edit_lines", {"path": "source.py",
-                        "read_id": row["read_id"], "edits": [{"start_line": 3, "end_line": 3, "new": "    return 4\n"}]})])
+                    line = row["symbol_line"]
+                    return answer(protocol, stream, calls=[("change", "edit_lines", {"path": row["path"],
+                        "read_id": row["read_id"], "edits": [{"start_line": line, "end_line": line,
+                        "new": "    return total\n"}]})])
 
-                with backend(protocol, [read, edit, answer(protocol, True, text="Done")], captured, stream=True) as url:
-                    cfg = replace(self.config, wire_api=protocol, base_url=url, proxy="direct", stream=True,
+                with backend(protocol, [read, edit, answer(protocol, stream, text="Done")], captured, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, base_url=url, proxy="direct", stream=stream,
                                   checks=((sys.executable, "-I", "-B", "-m", "unittest", "discover", "-q"),),
-                                  check_before_task=True, max_steps=3, max_context_bytes=32768)
+                                  check_before_task=True, max_steps=3, max_context_bytes=16384)
                     with closing(Tools(cfg, lambda prompt: approvals.append(prompt) or True)) as tools:
                         history, complete = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Repair the implementation")
                 self.assertTrue(complete)
@@ -224,7 +325,7 @@ class CheckSourceTests(unittest.TestCase):
                 self.assertEqual(len(approvals), 3)
                 self.assertEqual(len(captured), 3)
                 self.assertTrue(all(item["bytes"] <= cfg.max_context_bytes for item in captured))
-                self.assertIn(b"return 4", self.source.read_bytes())
+                self.assertIn(b"return total", self.source.read_bytes())
 
 
 class CheckSourceTuiTests(unittest.IsolatedAsyncioTestCase):
@@ -251,7 +352,7 @@ class CheckSourceTuiTests(unittest.IsolatedAsyncioTestCase):
             editor.load_text(f"/repro source {position}")
             editor.focus()
             await pilot.press("enter")
-            await self.until(pilot, lambda: not app.busy and "2:     return 2468" in app.transcript)
+            await self.until(pilot, lambda: not app.busy and "> 2:     return 2468" in app.transcript)
             self.assertEqual(json.dumps(app.messages), original)
             self.assertEqual(app.task_status, 2)
             self.assertEqual(provider.calls, [])

@@ -127,9 +127,10 @@ class BaselineChecksTests(unittest.TestCase):
             self.assertEqual(validate_history(history), history)
 
     def test_check_invocations_stay_local_across_all_wire_protocols(self):
-        script = self.parent / "private-check-路径.py"
-        script.write_text("import sys\nsys.stdout.reconfigure(errors='replace')\n"
+        script = self.parent / "private-check-路径 (1).py"
+        script.write_text("import sys\nfrom pathlib import Path\nsys.stdout.reconfigure(errors='replace')\n"
                           "print('CHECK_DIAGNOSTIC', __file__, flush=True)\n"
+                          "print(Path(__file__).as_uri(), flush=True)\n"
                           "sys.stdout.buffer.write(('UTF-8 ' + __file__ + '\\n').encode('utf-8'))\n", encoding="utf-8")
         argv = (sys.executable, "-I", "-B", str(script), "FIXED_LOCAL_ARGUMENT")
         for protocol in ("chat_completions", "messages", "responses"):

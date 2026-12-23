@@ -1,12 +1,16 @@
 """Turn untrusted diagnostics into bounded reads of current workspace files."""
 
 import io
+import os
 from pathlib import Path, PurePosixPath
 import re
+from urllib.parse import unquote
 
 from .check_failures import complete_output, failure_list
 from .check_repro import absolute_check_paths, mask_check_paths
 from .config import redact, terminal_text
+from .search import enclosing_symbol
+from .syntax import IndexUnavailable, language_for
 from .tools import MAX_FILE, ToolError, skip_directory
 
 
@@ -47,7 +51,13 @@ def _line_locations(text):
         if frame:
             frames.append((frame[1], None, int(frame[2])))
             continue
-        match = (re.fullmatch(r"-->\s+(.+):([1-9]\d{0,5}):\d+", line)
+        # V8 and native backtraces print the innermost frame first. Match
+        # the entire location, including parentheses inside a local path.
+        match = (re.fullmatch(r"at [^()]+ \((.+):([1-9]\d{0,5}):\d+\)", line)
+                 or re.fullmatch(r"at (?:async )?(.+):([1-9]\d{0,5}):\d+", line)
+                 or re.fullmatch(r"(.+\.go):([1-9]\d{0,5}) \+0x[\da-fA-F]+", line)
+                 or re.fullmatch(r"thread '.+' (?:\(\d+\) )?panicked at (.+\.rs):([1-9]\d{0,5}):\d+:", line)
+                 or re.fullmatch(r"-->\s+(.+):([1-9]\d{0,5}):\d+", line)
                  or re.fullmatch(r"(.+)\(([1-9]\d{0,5}),\d+\): error TS\d+:.*", line)
                  or re.fullmatch(r"((?:[A-Za-z]:)?[^:]+):([1-9]\d{0,5})(?::\d+)?:\s+.+", line))
         if match:
@@ -57,6 +67,19 @@ def _line_locations(text):
 
 
 def _workspace_path(root, cwd, name):
+    if name.startswith("file:///"):
+        # Node ES modules use a local file URL. Decode once, without
+        # resolving an authority, normalizing dot segments or opening a URL.
+        if name.startswith("file:////") or re.search(r"[?#\\]|%(?![0-9a-fA-F]{2})|%(?:2[fF]|5[cC])", name):
+            return None
+        try:
+            name = unquote(name[7:], errors="strict")
+        except UnicodeError:
+            return None
+        if os.name == "nt":
+            if not re.match(r"/[A-Za-z]:/", name):
+                return None
+            name = name[1:]
     if (not name or len(name) > 512 or not name.isprintable()
             or any(mark in name for mark in ("[REDACTED]", "[check path]", "\ufffd"))):
         return None
@@ -80,24 +103,24 @@ def _workspace_path(root, cwd, name):
     return path.as_posix()
 
 
-def _declarations(tools, source):
-    spans = {}
-    for row in tools.index.symbols(source, "python", tools._check_cancelled, spans=True) or ():
-        name = row["name"]
-        if name in spans or row["kind"] != "function":
-            spans[name] = None
-        else:
-            spans[name] = row["start_line"], row["end_line"]
-    return spans
+def _declarations(tools, path, source):
+    language = language_for(path)
+    if language:
+        try:
+            return tools.index.symbols(source, language, tools._check_cancelled, spans=True) or ()
+        except (IndexUnavailable, RecursionError, MemoryError):
+            pass
+    return ()
 
 
-def _preview(tools, source, start, end):
+def _preview(tools, source, start, end, target):
     window = []
     for i, line in enumerate(io.StringIO(source, newline=""), 1):
         if i % 256 == 0:
             tools._check_cancelled()
         if i >= start:
-            window.append(f"{i}: " + line.rstrip("\r\n")[:min(16384, tools.config.max_output)])
+            marker = "> " if i == target else ""
+            window.append(f"{marker}{i}: " + line.rstrip("\r\n")[:min(16384, tools.config.max_output)])
         if i == end:
             break
         if len(window) == 24:
@@ -144,31 +167,38 @@ def locations(tools, command, result, *, preview=False):
             if files[path] is None:
                 continue
             source, total = files[path]
+            args = {"path": path}
             if symbol:
                 if len(symbol.encode()) > 1024:
                     continue
                 if path not in symbols:
-                    symbols[path] = {}
-                    symbols[path] = _declarations(tools, source)
-                span = symbols[path].get(symbol)
-                if not span:
+                    symbols[path] = _declarations(tools, path, source)
+                matches = [row for row in symbols[path] if row["name"] == symbol]
+                if len(matches) != 1 or matches[0]["kind"] != "function":
                     continue
-                start, end = span
+                start, end = matches[0]["start_line"], matches[0]["end_line"]
+                args["symbol"] = symbol
             elif number <= total:
                 start, end = max(1, number - 3), min(total, number + 3)
+                # Keep the local preview and deduplication centered on the
+                # actual failure, even for a function hundreds of lines long.
+                if (start > 1 or end < total) and path not in symbols:
+                    symbols[path] = _declarations(tools, path, source)
+                inner = enclosing_symbol(symbols.get(path, ()), number)
+                if (inner and inner["kind"] == "function"
+                        and (inner["start_line"] < start or inner["end_line"] > end)
+                        and inner["name"].isprintable() and redact(inner["name"], secrets) == inner["name"]):
+                    args["symbol_line"] = number
+                else:
+                    args.update(offset=start, limit=end - start + 1)
             else:
                 continue
             if any(p == path and lo <= (number or start) <= hi for p, lo, hi in covered):
                 continue
-            window = _preview(tools, source, start, end) if preview else []
+            window = _preview(tools, source, start, end, number) if preview else []
             tools._parts(path)
         except (OSError, ValueError, ToolError):
             continue
-        args = {"path": path}
-        if symbol:
-            args["symbol"] = symbol
-        else:
-            args.update(offset=start, limit=end - start + 1)
         rows.append((args, window))
         covered.append((path, start, end))
         if len(rows) == 4:
