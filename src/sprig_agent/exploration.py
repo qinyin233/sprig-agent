@@ -12,6 +12,7 @@ from .config import TOOL_NAMES, redact
 from .context import request_size
 from .json_budget import encoded_size
 from .provider import Provider, ProviderError, validate_message
+from .read_budget import read_budget, read_cost_cache
 from .tools import TOOL_SCHEMAS, ToolError, Tools, configured_schema, schema
 
 READ_TOOLS = frozenset({"list_files", "glob", "grep", "read_file", "project_map"})
@@ -114,7 +115,7 @@ def _prompt(child, system, offered, *, upcoming=()):
     return prompt if offered else prompt + FINAL_PROMPT
 
 
-def _read_budget(child, system, messages, pending, next_tools, check, upcoming=()):
+def _read_budget(child, system, messages, pending, next_tools, check, upcoming=(), read_costs=None):
     # Keep the entire batch valid for native protocols. Recompute after each
     # result so a short read leaves its unused share for the remaining calls.
     config = child.config
@@ -128,7 +129,10 @@ def _read_budget(child, system, messages, pending, next_tools, check, upcoming=(
         return _read_budget(child, system, messages, pending, next_tools, check)
     if next_tools:
         free -= min(1024, max(0, free - 1024 * len(pending)))
-    return encoded_size(redact(placeholder, config.secrets)) + free // len(pending)
+    size = encoded_size(redact(placeholder, config.secrets))
+    if pending[0]["function"]["name"] == "read_file":
+        return read_budget(free, len(pending), size, upcoming, child.estimate_read_file, read_costs)
+    return size + free // len(pending)
 
 
 def _previous_report(parent, identity):
@@ -293,11 +297,12 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                 messages.append(reply)
                 next_tools = schemas if step + 2 < requests else []
                 parsed = [tool_arguments(call["function"]) for call in calls]
+                read_costs = read_cost_cache(parsed)
                 for index, call in enumerate(calls):
                     check_scope()
                     name, args, error = parsed[index]
                     budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check,
-                                     parsed[index + 1:])
+                                     parsed[index + 1:], read_costs)
                     with child.limit_page(name, budget):
                         result = error if error is not None else _read(child, parts, name, args)
                     check_scope()

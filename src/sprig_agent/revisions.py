@@ -236,6 +236,10 @@ class ReadVersions:
     def snapshot(self):
         return tuple(self._entries.items())
 
+    def projected_id_width(self, ahead):
+        """Each intervening text read can allocate at most one new version."""
+        return len(self._prefix) + len(str(self._sequence + ahead))
+
     def restore_verified(self, entries):
         if not self._entries:
             self._entries.update(entries)

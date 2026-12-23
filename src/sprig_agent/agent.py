@@ -29,6 +29,7 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
 from .work_progress import WorkProgress, request_guidance
+from .read_budget import read_budget, read_cost_cache
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
 from .questions import QUESTION_SCHEMA
 from .skills import SKILL_SCHEMA
@@ -1011,14 +1012,14 @@ class Agent:
                 position=prompt_end)
         return schemas
 
-    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False):
+    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True):
         if not isinstance(self.tools, Tools):
             return self.schemas
         optional = []
         if (self.config.command_log_dir is None and self.config.tool_enabled("read_log")
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
-        if not self.config.read_only and self.config.tool_enabled("patch_files"):
+        if reserve_patch and not self.config.read_only and self.config.tool_enabled("patch_files"):
             paths = chain(resumed_paths, (row["path"] for row in self._visible_edit_reads(messages, include_edit_results=True)))
             first = next(paths, None)
             if first is not None:
@@ -1205,7 +1206,7 @@ class Agent:
         with self.tools.instructions.model_action(), self.tools.guard_patch(superseded):
             return self.tools.execute("patch_files", arguments), pending
 
-    def _page_wire_budget(self, messages, pending_calls, step, errors, *, byte_page=False, upcoming=()):
+    def _page_wire_budget(self, messages, pending_calls, step, errors, *, byte_page=False, upcoming=(), read_costs=None):
         # Complete the protocol batch for sizing only. Existing results count
         # in full unless ordinary request projection can elide them.
         placeholders = {name: json.dumps({"error": error}, ensure_ascii=False) for name, error in errors.items()}
@@ -1222,7 +1223,9 @@ class Agent:
         pending_byte_call = pending_calls[0]["id"] if byte_page else None
         projected, report = self.project_context(request, pending_byte_call=pending_byte_call)
         # The next request can drop optional Git context to fit the actual page.
-        self._request_schemas(projected, report)
+        # Two completed reads can make patch_files newly eligible mid-batch.
+        # Fit that optional schema to the final results in _finalize_request.
+        self._request_schemas(projected, report, reserve_patch=read_costs is None)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
         if scopes and available < 0:
@@ -1233,7 +1236,10 @@ class Agent:
             # Reserve space for a subsequent cursor request or targeted read.
             available -= min(1024, max(0, available - 1024 * page_count))
         content = placeholders[name]
-        return encoded_size(redact(content, self.config.secrets)) + available // page_count
+        placeholder = encoded_size(redact(content, self.config.secrets))
+        if name == "read_file" and read_costs is not None:
+            return read_budget(available, page_count, placeholder, upcoming, self.tools.estimate_read_file, read_costs)
+        return placeholder + available // page_count
 
     def _resume_read_context(self, messages, report, *, refresh):
         pending, self._command_reads = self._command_reads, None
@@ -1878,6 +1884,7 @@ class Agent:
             edited, batch_steered = False, False
             batch_completed = only_passed_checks = True
             requests = [tool_arguments(call["function"]) for call in calls]
+            read_costs = read_cost_cache(requests) if isinstance(self.tools, Tools) else None
             page_errors = {}
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
@@ -1917,7 +1924,7 @@ class Agent:
                             measure = partial(
                                 self._page_wire_budget, messages, calls[index:], min(step + 1, self.config.max_steps), page_errors,
                                 byte_page=name == "read_file" and "cursor" in arguments,
-                                upcoming=requests[index + 1:] if lazy else ())
+                                upcoming=requests[index + 1:] if lazy else (), read_costs=read_costs)
                             result = self._execute_model_tool(name, arguments,
                                                               page_wire_budget=measure if lazy else measure())
                         elif name == "patch_files":

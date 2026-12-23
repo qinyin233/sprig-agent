@@ -32,6 +32,7 @@ from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
 from .command_logs import BackgroundLog, CommandLogs, LogCapture
 from .questions import answer_result, validate_questions
+from .read_budget import ReadBudget
 from .skills import Skills
 from .mcp import McpManager
 from .mcp_process import StdioApprovalExpired, StdioPreparation, finish_session, poll_unreaped
@@ -367,11 +368,15 @@ class Tools:
         finally:
             self._page_wire_budget = previous
 
-    def _wire_budget_for(self, *names):
+    def _wire_limit_for(self, *names):
         scoped_name, budget = self._page_wire_budget
         if scoped_name not in names:
             return None
         return budget(len(self.instructions.scopes)) if callable(budget) else budget
+
+    def _wire_budget_for(self, *names):
+        value = self._wire_limit_for(*names)
+        return value.equal if isinstance(value, ReadBudget) else value
 
     def upcoming_read_scopes(self, requests):
         """Only explicit, in-scope targets of consecutive inspection calls."""
@@ -885,7 +890,42 @@ class Tools:
 
     def read_file(self, path, offset=1, limit=None, *, line_numbers=_MISSING, cursor=_MISSING, symbol=_MISSING,
                   symbol_line=_MISSING, ranges=_MISSING, image=False, clip_eof=False):
-        self._require_tool("read_file")
+        return self._read_file(path, offset, limit, line_numbers=line_numbers, cursor=cursor, symbol=symbol,
+                               symbol_line=symbol_line, ranges=ranges, image=image, clip_eof=clip_eof, measure=False)
+
+    def estimate_read_file(self, arguments, *, ahead):
+        """Measure only an explicit later text read. Its actual call reopens and validates the file."""
+        if "image" in arguments or "cursor" in arguments or "measure" in arguments:
+            return None
+        try:
+            result = self._read_file(**arguments, measure=True)
+            if (not result or "error" in result or result.get("line_truncated")
+                    or "sha256" not in result or redact(result, self.config.secrets) != result):
+                return None
+            # Do not generate, resolve, retain or evict any real version.
+            width = self.read_versions.projected_id_width(ahead)
+            row = {**result, "read_id": ""}
+            if "ranges" in row and encoded_size(row) + width > self.config.max_output:
+                return None
+            return self._result_wire_size(row) + width
+        except (OSError, ToolError, TypeError, ValueError):
+            return None
+
+    def _measure_text(self, path, limit=MAX_FILE):
+        # Do not infer sizes from masked text, even outside a selected range.
+        raw, text = self._read_validated(path, scan_limit=min(MAX_FILE, limit))
+        if any(secret in text for secret in self.config.secrets):
+            raise ToolError("cannot estimate protected text")
+        return raw, text
+
+    def _read_file(self, path, offset=1, limit=None, *, line_numbers=_MISSING, cursor=_MISSING, symbol=_MISSING,
+                   symbol_line=_MISSING, ranges=_MISSING, image=False, clip_eof=False, measure):
+        if measure:
+            self._check_cancelled()
+            if not self.config.tool_enabled("read_file"):
+                return None
+        else:
+            self._require_tool("read_file")
         if symbol_line is not _MISSING and (type(symbol_line) is not int or not 1 <= symbol_line <= 1000000):
             raise ToolError("symbol_line must be an integer from 1 to 1000000")
         symbol_read = symbol is not _MISSING or symbol_line is not _MISSING
@@ -921,17 +961,22 @@ class Tools:
         ranged = offset != 1 or limit is not None
         numbered = ranged if line_numbers is _MISSING else line_numbers
         parts = self._parts(path)
-        if self.config.project_instructions:
+        if not measure and self.config.project_instructions:
             self.instructions.register(parts[:-1])
         if ranges is not _MISSING:
-            return self._read_ranges(path, parts, ranges, clip_eof=clip_eof)
+            return self._read_ranges(path, parts, ranges, clip_eof=clip_eof, measure=measure)
         if symbol_read:
-            return self._read_result(parts, self._read_symbol(path, symbol, symbol_line=symbol_line,
-                                     line_numbers=True if line_numbers is _MISSING else line_numbers))
+            result = self._read_symbol(path, symbol, symbol_line=symbol_line, measure=measure,
+                                       line_numbers=True if line_numbers is _MISSING else line_numbers)
+            return result if measure else self._read_result(parts, result)
         if cursor is not _MISSING:
             return self._read_bytes(path, parts, cursor)
         if ranged or numbered:
-            return self._read_result(parts, self._read_page(path, offset, limit or 2000, line_numbers=numbered))
+            result = self._read_page(path, offset, limit or 2000, line_numbers=numbered, measure=measure)
+            return result if measure else self._read_result(parts, result)
+        if measure:
+            raw, text = self._measure_text(path, self.config.max_output)
+            return {"path": path, "content": text, "truncated": False, "sha256": digest(raw)}
         with self._open_read(path) as handle:
             opened = os.fstat(handle.fileno())
             raw = handle.read(self.config.max_output + 1)
@@ -1018,8 +1063,19 @@ class Tools:
         return fit(result)
 
     def _file_result_fits(self, result):
-        budget = self._wire_budget_for("read_file")
-        return budget is None or self._result_wire_size(result) <= budget
+        budget = self._wire_limit_for("read_file")
+        if budget is None:
+            return True
+        size = self._result_wire_size(result)
+        if isinstance(budget, ReadBudget):
+            if "path" not in result or size <= budget.equal or size > budget.total:
+                return size <= budget.equal
+            budget = budget.expanded
+            # Sizing later files can take time. Recheck the current read before
+            # publishing any bytes or issuing a version, even on fallback.
+            self._check_cancelled()
+            self._parts(result["path"])
+        return size <= budget
 
     def _result_wire_size(self, result):
         self._check_cancelled()
@@ -1249,23 +1305,23 @@ class Tools:
         result = page(len(content))
         return result if self._file_result_fits(result) else self._fit_file_prefix(len(content) - 1, page)
 
-    def _read_page(self, path, offset, limit, *, line_numbers=False):
-        raw, text = self._read_validated(path)
+    def _read_page(self, path, offset, limit, *, line_numbers=False, measure=False):
+        raw, text = self._measure_text(path) if measure else self._read_validated(path)
         result = self._line_page(path, raw, text, offset, limit, line_numbers=line_numbers)
         requested_end = min(result["total_lines"], offset + limit - 1)
         result["range_complete"] = not result["line_truncated"] and result["end_line"] >= requested_end
         return result
 
-    def _read_ranges(self, path, parts, ranges, *, clip_eof):
+    def _read_ranges(self, path, parts, ranges, *, clip_eof, measure=False):
         try:
             ranges = normalize_read_ranges(ranges)
         except ValueError as error:
             raise ToolError(str(error)) from None
-        raw, text = self._read_validated(path)
-        return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof)
+        raw, text = self._measure_text(path) if measure else self._read_validated(path)
+        return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof, measure=measure)
 
     def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, clip_eof=False,
-                       reader=None, **metadata):
+                       reader=None, measure=False, **metadata):
         output_cap = self.config.max_output if output_cap is None else output_cap
         selected, content_bytes, range_index, number = [], 0, 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
@@ -1294,6 +1350,8 @@ class Tools:
             if clip_eof and in_bounds:
                 ranges = in_bounds
                 metadata.update(eof_clipped=True, total_lines=number)
+            elif measure:
+                return None
             else:
                 error = {"error": "a requested range extends beyond the end of the file"}
                 limit = {**error, "total_lines": number}
@@ -1306,6 +1364,8 @@ class Tools:
                 return error
         result = {"path": path, "content": "".join(selected), "ranges": ranges, "line_numbers": True,
                   "range_complete": True, **metadata}
+        if measure:
+            return {**result, "sha256": digest(raw)}
 
         def check_output(value):
             if max(encoded_size(value), encoded_size(redact(value, secrets))) > output_cap:
@@ -1327,18 +1387,19 @@ class Tools:
                 parts, result["sha256"], validate=lambda identity: check_output({**result, "read_id": identity}))
         return result
 
-    def _read_symbol(self, path, symbol, *, line_numbers, symbol_line=_MISSING):
+    def _read_symbol(self, path, symbol, *, line_numbers, symbol_line=_MISSING, measure=False):
         language = language_for(path)
         if language is None:
             raise ToolError("symbol reads require a supported source language; use ordinary line reads")
-        raw, text = self._read_validated(path, scan_limit=MAX_FILE)
+        raw, text = self._measure_text(path) if measure else self._read_validated(path, scan_limit=MAX_FILE)
         try:
-            records = self.index.symbols(text, language, self._check_cancelled, spans=True)
+            index = SymbolIndex() if measure else self.index
+            records = index.symbols(text, language, self._check_cancelled, spans=True)
         except IndexUnavailable:
             raise ToolError("symbol parsing reached a resource limit; use ordinary line reads") from None
         if records is None:
             raise ToolError("file could not be parsed for symbols; use ordinary line reads")
-        budget = self._wire_budget_for("read_file")
+        budget = None if measure else self._wire_budget_for("read_file")
         if symbol is _MISSING:
             enclosing = enclosing_symbol(records, symbol_line)
             if (enclosing is None or not enclosing["name"].isprintable()
