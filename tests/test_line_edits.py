@@ -63,6 +63,56 @@ class LineEditTests(unittest.TestCase):
         self.assertEqual(self.prompts, [])
         self.assertEqual(self.tools.history.summary()["records"], [])
 
+    def test_rejection_names_input_index_and_uniform_ending_without_echoing_text(self):
+        for eol, label in (("\n", "LF"), ("\r\n", "CRLF"), ("\r", "CR")):
+            with self.subTest(eol=eol):
+                original = eol.join(("\ufefffirst", "keep", "tail")).encode()
+                self.path.write_bytes(original)
+                identity = self.tools.read_file("source.txt")["read_id"]
+                rejected = self.tools.execute("edit_lines", {"path": "source.txt", "read_id": identity,
+                    "edits": [{"start_line": 3, "end_line": 3, "new": "last"},
+                              {"start_line": 1, "end_line": 1, "new": "private-proposal"}]})
+                self.assertEqual(rejected["edit_failure"], {"source": "read_id", "reason": "missing_line_ending",
+                                 "index": 2, "edge": "end", "eol": eol})
+                self.assertIn("Edit 2", rejected["error"])
+                self.assertIn(label, rejected["error"])
+                self.assertIn("lines", rejected["error"])
+                self.assertNotIn("private-proposal", json.dumps(rejected))
+                self.assertLessEqual(len(json.dumps(rejected).encode()), 256)
+                self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(self.prompts)
+
+    def test_no_style_guess_for_mixed_endings_or_unterminated_append(self):
+        for body, start, end, edge, eol in (
+                (self.original, 1, 1, "end", None), (b"last", 2, 1, "start", None),
+                (b"first\r\nlast", 3, 2, "start", "\r\n")):
+            with self.subTest(body=body):
+                self.path.write_bytes(body)
+                identity = self.tools.read_file("source.txt")["read_id"]
+                rejected = self.tools.execute("edit_lines", {"path": "source.txt", "read_id": identity,
+                    "edits": [{"start_line": start, "end_line": end, "new": "proposed"}]})
+                info = rejected["edit_failure"]
+                self.assertEqual((info["edge"], info["index"]), (edge, 1))
+                self.assertEqual(info.get("eol"), eol)
+                self.assertNotIn("lines", rejected["error"])
+                if eol is None:
+                    self.assertNotIn("LF", rejected["error"])
+                    self.assertNotIn("CR", rejected["error"])
+                else:
+                    self.assertIn("Start with CRLF", rejected["error"])
+                self.assertEqual(self.path.read_bytes(), body)
+        self.assertFalse(self.prompts)
+
+    def test_patch_boundary_reports_hunk_instead_of_literal_edit_instructions(self):
+        self.path.write_bytes(b"last")
+        identity = self.tools.read_file("source.txt")["read_id"]
+        rejected = self.tools.execute("edit_lines", {"path": "source.txt", "read_id": identity,
+                                                      "patch": "@@ -1,0 +2 @@\n+tail\n"})
+        self.assertEqual(rejected["edit_failure"], {"source": "read_id", "reason": "patch_format", "hunk": 1})
+        self.assertIn("EOF", rejected["error"])
+        self.assertFalse(self.prompts)
+        self.assertEqual(self.path.read_bytes(), b"last")
+
     def test_line_array_repairs_missing_terminator_with_fresh_approval(self):
         for ending in ("\n", "\r\n", "\r"):
             with self.subTest(ending=ending):

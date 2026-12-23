@@ -3,10 +3,36 @@
 import io
 
 
+class LineEndingFailure(ValueError):
+    """Identify the rejected edit without returning any file or proposal text."""
+
+    def __init__(self, index, edge, endings):
+        self.details = {"reason": "missing_line_ending", "index": index, "edge": edge}
+        where = "trailing" if edge == "end" else "leading"
+        message = f"Edit {index} needs a {where} line ending in new."
+        if len(endings) == 1:
+            ending = next(iter(endings))
+            self.details["eol"] = ending
+            label = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}[ending]
+            message += f" Use {label} or lines." if edge == "end" else f" Start with {label}."
+        super().__init__(message)
+
+
 def line_ending(line):
     if line.endswith("\r\n"):
         return "\r\n"
     return line[-1:] if line.endswith(("\r", "\n")) else ""
+
+
+def _source_endings(text):
+    # Count CRLF as one boundary. Avoid classifying every physical line in Python.
+    pairs = text.count("\r\n")
+    endings = {"\r\n"} if pairs else set()
+    if text.count("\r") > pairs:
+        endings.add("\r")
+    if text.count("\n") > pairs:
+        endings.add("\n")
+    return endings
 
 
 def validate_edits(edits, maximum, check_cancelled):
@@ -47,7 +73,6 @@ def replace_lines(text, edits, check_cancelled):
     position = marker
     boundaries = {0: position}
     use_source_endings = any(edit.get("lines") for edit in edits)
-    endings = set()
     total = 0
     for total, line in enumerate(io.StringIO(text[position:], newline=""), 1):
         if total % 256 == 0:
@@ -55,38 +80,34 @@ def replace_lines(text, edits, check_cancelled):
         position += len(line)
         if total in wanted:
             boundaries[total] = position
-        if use_source_endings:
-            ending = line_ending(line)
-            if ending:
-                endings.add(ending)
     check_cancelled()
     if not wanted <= boundaries.keys():
         raise ValueError(f"line edit is beyond the end of the file ({total} physical lines)")
-    if len(endings) > 1:
+    endings = _source_endings(text)
+    if use_source_endings and len(endings) > 1:
         raise ValueError("mixed source line endings require literal new text instead of lines")
     ending = next(iter(endings), "\n")
     spans = []
-    for edit in edits:
+    for index, edit in enumerate(edits, 1):
         if "new" in edit:
             replacement = edit["new"]
         else:
             lines = edit["lines"]
             replacement = ending.join(lines) + ending if lines else ""
-        spans.append((boundaries[edit["start_line"] - 1], boundaries[edit["end_line"]], replacement))
+        spans.append((boundaries[edit["start_line"] - 1], boundaries[edit["end_line"]], replacement, index))
     spans.sort()
     if any(left[1] > right[0] or left[0] == right[0] for left, right in zip(spans, spans[1:])):
         raise ValueError("line edits overlap or share an insertion boundary")
     chunks, end, written, last = [], 0, 0, ""
-    for start, stop, new in spans:
+    for start, stop, new, index in spans:
         prefix = text[end:start]
         prefix_last = prefix[-1] if prefix else last
         prefix_size = written + len(prefix)
         if new and stop < len(text) and not new.endswith(("\r", "\n")):
-            raise ValueError("whole-line replacement before following text requires a line ending in new; "
-                             "provide it explicitly or use lines on a file with uniform line endings")
+            raise LineEndingFailure(index, "end", endings)
         if (new and start == stop == len(text) and prefix_size > marker and prefix_last not in "\r\n"
                 and not new.startswith(("\r", "\n"))):
-            raise ValueError("whole-line append after an unterminated line requires a leading line ending in new; or replace the final line explicitly")
+            raise LineEndingFailure(index, "start", endings)
         chunks.extend((prefix, new))
         written, last = prefix_size + len(new), new[-1] if new else prefix_last
         end = stop

@@ -349,6 +349,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(row["files_read"] == 1 and not row["truncated"] for row in records))
         self.assertNotIn("private-query", json.dumps(report))
 
+    def test_missing_line_ending_diagnostic_records_only_the_known_category_and_source(self):
+        from benchmarks.clients.tool_diagnostics import ToolDiagnostics
+        row = ToolDiagnostics().record("edit_lines", {}, {"error": "private-error", "edit_failure": {
+            "reason": "missing_line_ending", "source": "read_id", "edge": "private", "eol": "private", "index": 3}})
+        self.assertEqual(row["edit_failure_reason"], "missing_line_ending")
+        self.assertEqual(row["revision_source"], "read_id")
+        self.assertNotIn("private", json.dumps(row))
+        self.assertNotIn("index", row)
+
     def test_patch_format_diagnostics_allow_only_known_issues(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics
         tracker = ToolDiagnostics()

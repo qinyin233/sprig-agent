@@ -80,6 +80,69 @@ class RevisionRetryTests(unittest.TestCase):
                 self.assertNotIn("revalidated_read", json.dumps(captured[-1]["body"]))
                 self.assertIn(reason, json.dumps(history))
 
+    def test_missing_ending_allows_a_new_proposal_without_replaying_or_rewriting_it(self):
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(b"old\r\nkeep")
+                other = self.root / "other.txt"
+                other.write_bytes(b"before")
+                captured, approvals = [], []
+
+                def missing_ending(payload):
+                    identity = next(row["read_id"] for row in values(payload) if "read_id" in row and "content" in row)
+                    proposal = {"path": self.path.name, "read_id": identity,
+                                "edits": [{"start_line": 1, "end_line": 1, "new": "bad"}]}
+                    calls = [("edit", "edit_lines", proposal)]
+                    if stream:
+                        calls.insert(0, ("other", "edit_file", {"path": other.name, "old": "before", "new": "after"}))
+                    return answer(protocol, stream, calls=calls)
+
+                def corrected(payload):
+                    rejected = next(row for row in values(payload) if "edit_failure" in row)
+                    self.assertEqual(rejected["edit_failure"]["reason"], "missing_line_ending")
+                    self.assertIn("CRLF", rejected["error"])
+                    self.assertIn("lines", rejected["error"])
+                    if stream:
+                        self.assertEqual(rejected["batch_preflight"], "failed")
+                        self.assertEqual(rejected["batch_writes_completed"], 0)
+                    self.assertEqual(approvals, [])
+                    self.assertEqual(self.path.read_bytes(), b"old\r\nkeep")
+                    proposal = {**EDIT, **rejected["revalidated_read"]}
+                    return answer(protocol, stream, calls=[("retry", "edit_lines", proposal)])
+
+                responses = [answer(protocol, stream, calls=[("read", "read_file", {"path": self.path.name})]),
+                             missing_ending, corrected, answer(protocol, stream, text="Done")]
+                with backend(protocol, responses, captured, stream=stream) as url:
+                    config = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct")
+                    with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        history, complete = Agent(config, Provider(config), tools, lambda _: None).run("Update target")
+                self.assertTrue(complete)
+                self.assertEqual(len(captured), 4)
+                self.assertEqual(len(approvals), 1)
+                self.assertIn("+new", approvals[0])
+                self.assertEqual(self.path.read_bytes(), b"new\r\nkeep")
+                self.assertEqual(other.read_bytes(), b"before")
+                self.assertNotIn("revalidated_read", json.dumps(history))
+                self.assertNotIn("revalidated_read", json.dumps(captured[-1]["body"]))
+
+    def test_missing_ending_keeps_diagnostic_when_retry_is_unavailable(self):
+        self.path.write_bytes(b"old\r\nkeep")
+        read = {"path": self.path.name}
+        observed = self.tools.read_file(**read)
+        proposal = {**read, "read_id": observed["read_id"], "edits": [{"start_line": 1, "end_line": 1, "new": "absent"}]}
+        rejected = self.tools.execute("edit_lines", proposal)
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"},
+                   model_call("read", "read_file", read),
+                   {"role": "tool", "tool_call_id": "read", "content": json.dumps(observed)},
+                   model_call("edit", "edit_lines", proposal),
+                   {"role": "tool", "tool_call_id": "edit", "content": json.dumps(rejected)}]
+        self.tools.read_versions.clear()
+        self.assertEqual(self.project(history, spare=0), rejected)
+        self.path.write_bytes(b"changed\nkeep")
+        self.assertEqual(self.project(history), rejected)
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
     def test_malformed_arguments_never_apply_or_echo_input_even_with_valid_id(self):
         identity = self.tools.read_file(self.path.name)["read_id"]
         base = {"path": self.path.name, "read_id": identity}

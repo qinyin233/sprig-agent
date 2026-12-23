@@ -42,7 +42,7 @@ from .lsp import LanguageServers
 from .lsp_client import LspError
 from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
-from .line_edits import replace_lines, validate_edits
+from .line_edits import LineEndingFailure, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
@@ -111,7 +111,7 @@ TOOL_SCHEMAS = [
             "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
                       "items": {"type": "object", "properties": {"old": STRING, "new": STRING},
                                 "required": ["old", "new"], "additionalProperties": False}}}, ["path"]),
-    schema("edit_lines", "1-based inclusive; insert end=start-1. lines[] adds EOL. patch: @@ exact context or numbered.",
+    schema("edit_lines", "1-based incl. Insert end=start-1. lines[] adds EOL. new needs EOL midfile. @@ exact/numbered.",
            {"path": STRING, "read_id": {"type": "string", "pattern": READ_ID_PATTERN, "maxLength": 64},
             "patch": STRING,
             "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
@@ -2424,7 +2424,11 @@ class Tools:
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
         try:
             result = self.edit_file(path, sha256=digest, line_edits=edits, line_patch=patch)
-        except PatchFailure as failure:
+        except (PatchFailure, LineEndingFailure) as failure:
+            if isinstance(failure, LineEndingFailure) and patch is not _MISSING:
+                # Parsed hunks correspond one-to-one to replacements. A patch has no new/lines fields.
+                failure = PatchFailure("Check the hunk's line ending and EOF marker to avoid joining lines.",
+                                       failure.details["index"], "patch_format")
             result = {"error": str(failure), "changed": False}
             if not self.config.tool_enabled("read_file"):
                 return result

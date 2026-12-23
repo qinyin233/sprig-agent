@@ -144,7 +144,9 @@ def latest_revision_failure(messages):
     failure = result.get("edit_failure")
     if function["name"] == "edit_file" or result.get("skipped") or not isinstance(failure, dict):
         return
-    bad_arguments = function["name"] == "edit_lines" and failure == {"reason": "edit_arguments"}
+    bad_arguments = function["name"] == "edit_lines" and (
+        failure == {"reason": "edit_arguments"}
+        or (failure.get("source") == "read_id" and failure.get("reason") == "missing_line_ending"))
     bad_revision = failure.get("source") == "read_id" and failure.get("reason") in (
         "missing_revision", "invalid_revision", "unknown_read_id", "stale_revision")
     if not (bad_arguments or bad_revision):

@@ -1183,7 +1183,7 @@ class Agent:
         def offer(identity):
             retry = {"path": path, "read_id": identity}
             value = {**result, "revalidated_read": retry}
-            if result["edit_failure"]["reason"] != "edit_arguments":
+            if result["edit_failure"]["reason"] not in ("edit_arguments", "missing_line_ending"):
                 value["error"] = "Rejected. Propose a new edit only for observed lines. Fresh approval required."
                 value.pop("detail", None)  # The original diagnostic may direct a redundant reread.
             if (redact(value, self.config.secrets) != value
