@@ -4,7 +4,7 @@ from collections import deque
 from typing import NamedTuple
 from .command_logs import IDENTIFIER as LOG_IDENTIFIER
 from .config import redact
-from .context_edits import edit_path, fit_edit_bodies
+from .context_edits import combined_edit_path, edit_path, fit_edit_bodies
 from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
@@ -647,10 +647,15 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
             name = function.get("name")
             if name not in {"edit_file", "edit_lines", "patch_files"}:
                 continue
-            if (not _successful(result) or result.get("partial") or result.get("approved") is not True
-                    or result.get("changed") is not True):
+            if name == "edit_lines" and result and "deferred_to_call" in result:
+                path = combined_edit_path(selected, index, result_index - index, ambiguous, check_cancelled,
+                                          cutoff=cutoff)
+                if not path:
+                    continue
+            elif (not _successful(result) or result.get("partial") or result.get("approved") is not True
+                  or result.get("changed") is not True):
                 continue
-            if name == "patch_files":
+            elif name == "patch_files":
                 arguments = _result(function.get("arguments"))
                 if arguments is None or set(arguments) != {"files"}:
                     continue
@@ -665,10 +670,11 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                         "note": "Approved patch set completed. Original patch text is in saved history. Reread sources to edit."})
                     replace_string(function, "arguments", marker, index, identity, ["arguments"])
                 continue
-            path = edit_path(_result(function.get("arguments")), by_line=name == "edit_lines",
-                             check_cancelled=check_cancelled)
-            if path is None or result.get("path") != path:
-                continue
+            else:
+                path = edit_path(_result(function.get("arguments")), by_line=name == "edit_lines",
+                                 check_cancelled=check_cancelled)
+                if path is None or result.get("path") != path:
+                    continue
             marker = json.dumps({"path": path, "context_elided": True,
                 "note": "Approved edit completed. See saved history for omitted text. Read source if needed."}, ensure_ascii=False)
             saved = replace_string(function, "arguments", marker, index, identity, ["arguments"])

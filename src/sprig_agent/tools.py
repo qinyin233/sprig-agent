@@ -42,7 +42,7 @@ from .lsp_client import LspError
 from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
-from .line_patch import PatchFailure, apply as apply_line_patch
+from .line_patch import PatchFailure, parse_edits
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
                      enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
@@ -612,6 +612,10 @@ class Tools:
             self._require_tool(name)
             if not isinstance(arguments, dict):
                 raise ToolError("tool arguments must be an object")
+            if batch is not None:
+                arguments, deferred = batch.route(name, arguments)
+                if deferred is not None:
+                    return deferred
             if name == "patch_files":
                 from .multi_patch import apply
                 if set(arguments) != {"files"}:
@@ -2465,8 +2469,9 @@ class Tools:
                 if hashlib.sha256(before_raw).hexdigest() != sha256:
                     return {"error": "file revision changed; read the file again before proposing line_edits", "changed": False,
                             "edit_failure": {"reason": "stale_revision"}}
-                after = (apply_line_patch(before, line_patch, MAX_FILE, self._check_cancelled) if line_patch is not _MISSING
-                         else replace_lines(before, line_edits, self._check_cancelled))
+                if line_patch is not _MISSING:
+                    line_edits = parse_edits(before, line_patch, MAX_FILE, self._check_cancelled)
+                after = replace_lines(before, line_edits, self._check_cancelled)
             elif before_stat is None:
                 if multiple:
                     raise ToolError("edits require an existing file")
@@ -2502,14 +2507,17 @@ class Tools:
             if any(secret in before or secret in after for secret in self.config.credential_secrets):
                 raise ToolError("configured API key must not appear in change backups")
             if self._edit_preview:
-                return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules)
+                return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
+                                   line_edits if by_line else None)
+            calls = ()
             if self._edit_batch is not None:
-                self._edit_batch.check_proposal(parts, data)
+                calls = self._edit_batch.check_proposal(parts, data)
             if before_stat is not None and before == after:
                 return {"changed": False}
             diff = self._diff(path, before if before_stat else None, after)
             config, version = self.config, self._conversation_version
-            if not self.request_approval(f"WRITE {json.dumps(path)}\n{diff or '(create empty file)'}"):
+            label = f" (combined edit_lines calls {', '.join(map(str, calls))})" if calls else ""
+            if not self.request_approval(f"WRITE {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
             # Parse only the already approved proposal, before side effects.
             # Cancellation and fresh identity checks still precede the write.

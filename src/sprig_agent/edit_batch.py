@@ -1,7 +1,8 @@
-"""Preflight independent edits; individual approvals and backups remain authoritative."""
+"""Preflight file edits and review one complete proposal per pinned target."""
 
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+import copy
+from dataclasses import dataclass, field, replace
 import hashlib
 import os
 from pathlib import PurePosixPath
@@ -21,6 +22,11 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest() if raw is not None else None
 
 
+def deferred_result(destination):
+    return {"changed": False, "deferred_to_call": destination,
+            "note": "No write yet. See that call for the combined edit result."}
+
+
 @dataclass(frozen=True)
 class EditPreview:
     path: str
@@ -29,15 +35,48 @@ class EditPreview:
     before: str | None
     after: str
     rules: dict | None
+    line_edits: list | None = field(default=None, repr=False)
+    calls: tuple = ()
+
+
+def _line_groups(requests):
+    paths = {}
+    for index, (_, arguments, _) in enumerate(requests):
+        if isinstance(arguments, dict) and isinstance(arguments.get("path"), str):
+            key = path_key(PurePosixPath(arguments["path"]).parts)
+            paths.setdefault(key, []).append(index)
+    repeated = [indices for indices in paths.values() if len(indices) > 1]
+    # Text replacements may depend on preceding writes. Never simulate their
+    # intermediate files or treat a new read_id as permission to rebase.
+    if any(requests[i][0] != "edit_lines" for group in repeated for i in group):
+        return None
+    return {i: group for group in repeated for i in group}
 
 
 class EditBatch:
-    def __init__(self, previews, guard=None):
+    def __init__(self, previews, guard=None, *, requests=(), groups=None, combined=None):
         self.pending = {path_key(item.parts): item for item in previews}
+        self.groups = groups
+        self.combined = combined
+        self.order = iter(enumerate(copy.deepcopy(requests))) if groups else None
         self.identity = uuid.uuid4().hex
         self.failed = False
         self.completed = 0
         self.guard = guard or (lambda: None)
+
+    def route(self, name, arguments):
+        """Defer earlier calls so steering can still cancel the whole file."""
+        if self.order is None:
+            return arguments, None
+        index, expected = next(self.order, (None, None))
+        if expected != (name, arguments, None):
+            raise ValueError("calls changed after edit batch preflight; request a fresh batch")
+        group = self.groups.get(index)
+        if group is None:
+            return arguments, None
+        if index != group[-1]:
+            return None, deferred_result(group[-1] + 1)
+        return self.combined[index], None
 
     def backup_label(self):
         return {"id": self.identity, "index": self.completed + 1}
@@ -55,8 +94,10 @@ class EditBatch:
             raise ValueError("file changed after edit batch preflight; request a fresh batch")
 
     def check_proposal(self, parts, after):
-        if self.pending[path_key(parts)].after != digest(after):
+        item = self.pending[path_key(parts)]
+        if item.after != digest(after):
             raise ValueError("proposal changed after edit batch preflight; request a fresh batch")
+        return item.calls
 
     def check_pending(self, tools):
         self.guard()
@@ -91,18 +132,13 @@ def preflight(tools, requests, guard=None, *, model_action=True):
     if (len(requests) < 2 and guard is None) or any(name not in {"edit_file", "edit_lines"} for name, _, _ in requests):
         yield None
         return
-    # Same-file chains may depend on preceding edits. Leave them sequential,
-    # as well as mixed read/command/edit responses; never simulate a virtual FS.
-    keys = []
-    for _, arguments, _ in requests:
-        if isinstance(arguments, dict) and isinstance(arguments.get("path"), str):
-            keys.append(path_key(PurePosixPath(arguments["path"]).parts))
-    if len(keys) != len(set(keys)):
+    groups = _line_groups(requests)
+    if groups is None:
         yield None
         return
     if tools._edit_preview or tools._edit_batch is not None:
         raise RuntimeError("nested edit batch")
-    previews, failure = [], None
+    previews, combined, failure = [], {}, None
     tools._edit_preview = True
     try:
         with (tools.instructions.model_action() if model_action else nullcontext()):
@@ -114,7 +150,24 @@ def preflight(tools, requests, guard=None, *, model_action=True):
                 if not isinstance(result, EditPreview):
                     failure = index, result
                     break
-                previews.append(result)
+                group = groups.get(index)
+                if group:
+                    # Validate each original call first, including its read_id,
+                    # before checking the union for overlaps and aggregate limits.
+                    joined = combined.setdefault(group[-1], {
+                        "path": requests[group[-1]][1]["path"], "read_id": arguments["read_id"], "edits": []})
+                    if arguments["read_id"] != joined["read_id"]:
+                        failure = index, {"error": "Use one current read_id for all edits to a file.", "changed": False}
+                        break
+                    joined["edits"].extend(result.line_edits)
+                    if index != group[-1]:
+                        continue
+                    result = tools.execute(name, joined)
+                    if not isinstance(result, EditPreview):
+                        failure = index, result
+                        break
+                    result = replace(result, calls=tuple(i + 1 for i in group))
+                previews.append(replace(result, line_edits=None))
     finally:
         tools._edit_preview = False
     if failure is not None:
@@ -128,7 +181,7 @@ def preflight(tools, requests, guard=None, *, model_action=True):
             failed = with_edit_failure(tools.config, failed, detail)
         yield [failed if offset == index else dict(skipped) for offset in range(len(requests))]
         return
-    tools._edit_batch = EditBatch(previews, guard)
+    tools._edit_batch = EditBatch(previews, guard, requests=requests, groups=groups, combined=combined)
     try:
         yield None
     finally:

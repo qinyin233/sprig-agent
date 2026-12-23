@@ -88,7 +88,8 @@ def _context_start(source, old_lines, check, hunk, physical):
     return source.count("\n", 0, start)
 
 
-def apply(text, patch, maximum, check):
+def parse_edits(text, patch, maximum, check):
+    """Resolve all hunks against the unchanged source, including context lines."""
     check()
     if not isinstance(patch, str) or not patch or len(patch) > maximum or len(patch.encode('utf-8')) > maximum:
         raise ValueError('patch must be nonempty UTF-8 unified hunks within 512 KiB')
@@ -190,4 +191,8 @@ def apply(text, patch, maximum, check):
         previous_start, previous_end = start, start + old_count
         delta += new_count - old_count
     check()
-    return replace_lines(text, edits, check)
+    return edits
+
+
+def apply(text, patch, maximum, check):
+    return replace_lines(text, parse_edits(text, patch, maximum, check), check)

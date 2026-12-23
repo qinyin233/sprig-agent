@@ -1,8 +1,10 @@
 """Project completed edits on overflow while keeping original receipts and protocol state."""
 import json
+from pathlib import PurePosixPath
 
 from .config import redact
 from .context_folding import historical_object
+from .edit_batch import MAX_BATCH_FILES, deferred_result
 from .json_budget import JSON_OPTIONS
 from .multi_patch import patch_set
 from .revisions import valid_read_id
@@ -103,6 +105,33 @@ def _completed_paths(name, arguments, result, check_cancelled):
     return {"paths": paths}
 
 
+def combined_edit_path(messages, index, position, ambiguous, check_cancelled, *, cutoff=None):
+    """A deferral alone proves nothing. Follow it only inside a closed, ordered tool group."""
+    batch = messages[index]["tool_calls"]
+    end = index + 1 + len(batch)
+    if not 1 <= position < len(batch) <= MAX_BATCH_FILES or end > (len(messages) if cutoff is None else cutoff):
+        return None
+    results = messages[index + 1:end]
+    if any(call["id"] in ambiguous or row.get("role") != "tool" or row.get("tool_call_id") != call["id"]
+           for call, row in zip(batch, results)):
+        return None
+    marker = historical_object(results[position - 1].get("content"), MAX_RECEIPT_CHARS)
+    target = marker.get("deferred_to_call") if marker else None
+    if (type(target) is not int or not position < target <= len(batch)
+            or marker.get("changed") is not False or marker != deferred_result(target)):
+        return None
+    first, last = (batch[i - 1]["function"] for i in (position, target))
+    if first["name"] != "edit_lines" or last["name"] != "edit_lines":
+        return None
+    original = historical_object(first.get("arguments"), MAX_ARGUMENT_CHARS)
+    final = historical_object(last.get("arguments"), MAX_ARGUMENT_CHARS)
+    receipt = historical_object(results[target - 1].get("content"), MAX_RECEIPT_CHARS)
+    path = edit_path(original, by_line=True, check_cancelled=check_cancelled)
+    if (path and _completed_paths("edit_lines", final, receipt, check_cancelled)
+            and original["read_id"] == final["read_id"] and PurePosixPath(path) == PurePosixPath(final["path"])):
+        return path
+
+
 def _project(intent, replacements):
     """Mirror the canonical change into its validated native block, retaining opaque reasoning."""
     calls = []
@@ -139,7 +168,7 @@ def fit_edit_bodies(config, messages, calls, ambiguous, excess, wire_size, check
                 row.get("role") != "tool" or row.get("tool_call_id") != call.get("id")
                 for call, row in zip(batch, results)):
             continue
-        for call, row in zip(batch, results):
+        for position, (call, row) in enumerate(zip(batch, results), 1):
             identity, function = call["id"], call["function"]
             name = function["name"]
             if (identity in ambiguous or identity not in calls
@@ -153,6 +182,9 @@ def fit_edit_bodies(config, messages, calls, ambiguous, excess, wire_size, check
             args = historical_object(raw, MAX_ARGUMENT_CHARS)
             receipt = historical_object(row.get("content"), MAX_RECEIPT_CHARS)
             paths = _completed_paths(name, args, receipt, check_cancelled)
+            if name == "edit_lines" and receipt and "deferred_to_call" in receipt:
+                path = combined_edit_path(messages, index, position, ambiguous, check_cancelled)
+                paths = {"path": path} if path else None
             if not paths or "[REDACTED]" in json.dumps(paths):
                 continue
             marker = {**paths, "context_elided": True, "note": (

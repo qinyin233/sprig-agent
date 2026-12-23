@@ -14,6 +14,7 @@ from sprig_agent import cli
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_body
+from sprig_agent.edit_batch import deferred_result
 from sprig_agent.filesystem import Directory
 from sprig_agent.native_protocols import parse_response
 from sprig_agent.provider import Provider, ProviderError
@@ -58,6 +59,62 @@ class OverflowEdits(unittest.TestCase):
         self.root.mkdir()
         self.config = Config(self.root, "fixture", max_output=100000, max_context_bytes=32768,
                              proxy="direct", compact_context=True, compact_recent_edits=True)
+
+    def test_combined_edit_uses_only_the_same_batch_success_and_keeps_original_bodies(self):
+        base = {"path": PATH, "read_id": "r0123456789ab-1"}
+        first = ("early", "edit_lines", {**base, "edits": [{"start_line": 1, "end_line": 1, "new": LARGE}]})
+        last = ("final", "edit_lines", {**base, "patch": "@@\n-end\n+fixed"})
+        def proposal(api, final):
+            if api != "chat_completions":
+                return parse_response(api, native(api, "Both changes", [first, final]))
+            intent = call(*first)
+            intent["tool_calls"].extend(call(*final)["tool_calls"])
+            return intent
+
+        for protocol in PROTOCOLS:
+            intent = proposal(protocol, last)
+            for recent in (True, False):
+                if not recent and protocol != "chat_completions":
+                    continue  # Native blocks require the explicit overflow projection.
+                cfg = replace(self.config, wire_api=protocol, context_keep_recent_messages=6,
+                              compact_recent_edits=recent)
+                rows = history()[:2] + [intent, result("early", deferred_result(2)), result("final", RECEIPT)]
+                if not recent:
+                    rows += [{"role": "user", "content": "continue"}] * 6
+                original = copy.deepcopy(rows)
+                projected, report = prepare_context(cfg, rows, [], True, force=True)
+                self.assertTrue(report["within_budget"])
+                self.assertEqual(report["after_bytes"], len(request_body(cfg, projected, [])))
+                self.assertTrue(arguments(projected)["context_elided"])
+                self.assertEqual(arguments(projected, number=1), last[2])
+                self.assertEqual(projected[3:], rows[3:])
+                self.assertEqual(rows, original)
+                validate_history(projected)
+                for reason in ("refused", "partial", "wrong-version", "wrong-path", "bad-index", "duplicate",
+                               "out-of-order", "extra-field", "missing"):
+                    failed = copy.deepcopy(rows)
+                    if reason == "refused":
+                        failed[4] = result("final", {"approved": False, "changed": False})
+                    elif reason == "partial":
+                        failed[4] = result("final", {**RECEIPT, "partial": True})
+                    elif reason in ("wrong-version", "wrong-path"):
+                        field = {"read_id": "r0123456789ab-9"} if reason == "wrong-version" else {"path": "other"}
+                        failed[2] = proposal(protocol, (*last[:2], {**last[2], **field}))
+                        failed[4] = result("final", {**RECEIPT, "path": field.get("path", PATH)})
+                    elif reason == "bad-index":
+                        failed[3] = result("early", deferred_result(1))
+                    elif reason == "duplicate":
+                        failed.append(copy.deepcopy(failed[4]))
+                    elif reason == "out-of-order":
+                        failed[3], failed[4] = failed[4], failed[3]
+                    elif reason == "extra-field":
+                        failed[3] = result("early", {**deferred_result(2), "error": "unverified"})
+                    else:
+                        failed.pop(4)
+                    with self.subTest(protocol=protocol, recent=recent, reason=reason):
+                        projected, report = prepare_context(cfg, failed, [], True, force=True)
+                        self.assertEqual(projected, failed)
+                        self.assertFalse(report["within_budget"])
 
     def test_only_explicit_overflow_can_shorten_an_edit_and_size_is_exact(self):
         for protocol in PROTOCOLS:
