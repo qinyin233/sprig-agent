@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from sprig_agent import check_repro, cli
+from sprig_agent import check_repro, check_sources, cli
 from sprig_agent.agent import Agent
 from sprig_agent.check_sources import display, locations
 from sprig_agent.config import Config
@@ -64,6 +64,95 @@ class CheckSourceTests(unittest.TestCase):
         path.write_bytes(b"def test_old(): pass\ndef test_old(): pass\n")
         self.assertEqual(locations(self.tools, command, observation), [])
 
+    def test_parameter_groups_keep_report_positions_and_leave_room_for_late_tests(self):
+        path = self.root / "test_cases.py"
+        path.write_bytes(b"def test_first(): pass\ndef test_last(): pass\n")
+        observation = report(*(f"test_cases.py::test_first[case{i}]" for i in range(100)),
+                             "test_cases.py::test_last")
+        with patch.object(self.tools, "_read_validated", wraps=self.tools._read_validated) as read:
+            hints = locations(self.tools, self.command, observation)
+            self.assertEqual([args["symbol"] for args, _ in hints], ["test_first", "test_last"])
+            self.assertEqual(read.call_count, 1)
+        observation["failure_delta"] = {"first_new_positions_1based": [101, 91]}
+        rows = next(check_sources.suggestions(self.tools, self.command, observation))
+        self.assertEqual(rows["failure_sources"], [
+            {"positions_1based": list(range(1, 101)), "suggestion_1based": 1},
+            {"positions_1based": [101], "suggestion_1based": 2}])
+        observation["failure_delta"] = {"first_new_positions_1based": [101]}
+        rows = next(check_sources.suggestions(self.tools, self.command, observation))
+        self.assertEqual(rows["suggested_read_file"][0]["symbol"], "test_last")
+        self.assertEqual(rows["failure_sources"][0], {"positions_1based": [101], "suggestion_1based": 1})
+        self.assertNotIn("case91", json.dumps(rows))
+        self.assertFalse(self.tools.read_versions.snapshot())
+
+    def test_test_names_only_report_verified_absence_or_ambiguity(self):
+        path = self.root / "test_cases.py"
+        path.write_bytes(b"def test_twice(): pass\ndef test_twice(): pass\n")
+        observation = report("test_cases.py::test_external[private value]", "test_cases.py::test_twice")
+        info = next(check_sources.suggestions(self.tools, self.command, observation))
+        self.assertNotIn("suggested_read_file", info)
+        self.assertEqual(info["failure_sources"], [
+            {"positions_1based": [1], "status": "not_declared_in_file"},
+            {"positions_1based": [2], "status": "ambiguous_in_file"}])
+        self.assertNotIn("private value", json.dumps(info))
+        text = display(self.tools, self.command, observation)
+        self.assertIn("报告第 1 项", text)
+        self.assertIn("同名声明", text)
+        self.assertNotIn("private value", text)
+        self.assertNotIn("def test_twice", text)
+        self.assertFalse(self.tools.read_versions.snapshot())
+        for data in (b"def syntax error:\n", b"\xff", b"x" * (MAX_FILE + 1), b"sk-" + b"a" * 30):
+            path.write_bytes(data)
+            self.assertFalse(list(check_sources.suggestions(self.tools, self.command, observation)))
+        path.write_bytes(b"")
+        self.assertTrue(list(check_sources.suggestions(self.tools, self.command, observation)))
+        for error in (IndexUnavailable(), RecursionError(), MemoryError()):
+            with patch.object(self.tools.index, "symbols", side_effect=error):
+                self.assertFalse(list(check_sources.suggestions(self.tools, self.command, observation)))
+        self.assertFalse(list(check_sources.suggestions(self.tools, ((*CHECK, str(path)), "."), observation)))
+        self.assertFalse(list(check_sources.suggestions(self.tools, self.command,
+                                                       {**observation, "output_truncated": True})))
+        path.unlink()
+        self.assertFalse(list(check_sources.suggestions(self.tools, self.command, observation)))
+
+    def test_discovery_uses_the_failing_method_frame_even_with_a_same_named_file(self):
+        folder = self.root / "component tests"
+        folder.mkdir()
+        shadow = self.root / "test_cases.py"
+        shadow.write_bytes(b"class Cases:\n    def test_value(self): pass  # wrong file\n")
+        actual = folder / shadow.name
+        actual.write_bytes(b"import unittest\nclass Cases(unittest.TestCase):\n    def test_value(self):\n"
+                           + b"        value = 1\n" * 37 + b"        self.fail('broken')\n")
+        argv = (sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", folder.name, "-q")
+        with closing(Tools(replace(self.config, checks=(argv,)), lambda _: True)) as tools:
+            observation = tools.run_check(1)
+            self.assertEqual(observation["returncode"], 1)
+            with patch.object(tools, "_read_validated", wraps=tools._read_validated) as reads:
+                rows = locations(tools, (argv, "."), observation)
+                self.assertEqual([item.args[0] for item in reads.call_args_list], ["component tests/test_cases.py"])
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], {"path": "component tests/test_cases.py", "symbol_line": 41})
+            self.assertEqual(tools.read_file(**rows[0][0])["symbol"], "Cases.test_value")
+            text = display(tools, (argv, "."), observation)
+            self.assertIn("> 41:         self.fail", text)
+            self.assertNotIn("wrong file", text)
+            (self.root / ".sprigignore").write_text("component tests/\n", encoding="utf-8")
+            self.assertFalse(list(check_sources.suggestions(tools, (argv, "."), observation)))
+
+    def test_adjacent_failure_frames_do_not_hide_later_tests(self):
+        names = ("test_a", "test_b", "test_c")
+        (self.root / "test_cases.py").write_text("class Cases:\n" + "".join(
+            f"    def {name}(self): pass\n" for name in names), encoding="utf-8")
+        output = "".join(f'FAIL: {name} (test_cases.Cases.{name})\n'
+                         f'  File "test_cases.py", line {line}, in {name}\nAssertionError\n'
+                         for line, name in enumerate(names, 2)) + 'Ran 3 tests in 0.01s\n\nFAILED (failures=3)'
+        info = next(check_sources.suggestions(self.tools, self.command, result(output)))
+        self.assertEqual(info["failure_sources"], [{"positions_1based": [i], "suggestion_1based": i}
+                                                   for i in (1, 2, 3)])
+        self.assertEqual([row["symbol"] for row in info["suggested_read_file"]], ["Cases." + n for n in names])
+        text = display(self.tools, self.command, result(output))
+        self.assertTrue(all(text.count(f"> {i}:") == 1 for i in (2, 3, 4)))
+
     def test_compiler_coordinates_and_frames_require_actual_lines_in_the_workspace(self):
         for path in ("service.go", "ui.ts", "lib.rs"):
             (self.root / path).write_bytes(b"line\r" * 16)
@@ -96,6 +185,7 @@ class CheckSourceTests(unittest.TestCase):
         rows = locations(self.tools, self.command, result(output))
         self.assertEqual([args for args, _ in rows], [{"path": "test_app.py", "symbol": "TestApp.test_total"},
                                                      {"path": "source.py", "offset": 1, "limit": 2}])
+        self.assertIn("> 3:         pass", display(self.tools, self.command, result(output)))
 
     def test_frame_keeps_the_failing_line_and_selects_the_innermost_function(self):
         self.source.write_bytes(b"class Service:\r\n    def outer(self):\r\n        def inner():\r\n"
@@ -203,6 +293,45 @@ class CheckSourceTests(unittest.TestCase):
         self.assertNotIn("source.py", text)
         self.assertNotIn("broken", text)
 
+    def test_exclusion_recheck_removes_both_kinds_of_finding_and_renumbers_links(self):
+        (self.root / "test_a.py").write_bytes(b"def test_a(): pass\n")
+        (self.root / "test_b.py").write_bytes(b"def test_b(): pass\n")
+        read = self.tools._read_validated
+        def exclude_first(path, **options):
+            contents = read(path, **options)
+            if path == "test_b.py":
+                (self.root / ".sprigignore").write_text("test_a.py\n", encoding="utf-8")
+            return contents
+        output = report("test_a.py::test_a", "test_a.py::test_other", "test_b.py::test_b")
+        with patch.object(self.tools, "_read_validated", side_effect=exclude_first):
+            info = next(check_sources.suggestions(self.tools, self.command, output))
+        self.assertEqual(info["failure_sources"], [{"positions_1based": [3], "suggestion_1based": 1}])
+        self.assertEqual(info["suggested_read_file"], [{"path": "test_b.py", "symbol": "test_b"}])
+        self.assertFalse(self.tools.read_versions.snapshot())
+
+    def test_tight_budget_keeps_usable_reads_without_dangling_report_links(self):
+        data = {**report("source.py::missing", "source.py::broken[one]", "source.py::broken[two]"),
+                "check": 1, "overall_acceptance": False}
+        messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "check"},
+                    call("check", "run_check", {"index": 1}),
+                    {"role": "tool", "tool_call_id": "check", "content": json.dumps(data)}]
+        agent = Agent(self.config, None, self.tools, self.fail)
+        rich, short = check_sources.suggestions(self.tools, self.command, data)
+        self.assertEqual(rich["failure_sources"], [
+            {"positions_1based": [1], "status": "not_declared_in_file"},
+            {"positions_1based": [2, 3], "suggestion_1based": 1}])
+        self.assertNotIn("failure_sources", short)
+        self.assertEqual(short["suggested_read_file"], [{"path": "source.py", "symbol": "broken"}])
+        for extra in (rich, short, {}):
+            expected = {**data, **extra}
+            selected, stats = prepare_context(self.config, messages, agent.schemas)
+            candidate = [*messages[:-1], {**messages[-1], "content": json.dumps(expected)}]
+            stats["budget_bytes"] = request_size(self.config, candidate, agent.schemas)
+            agent._show_check_locations(selected, stats, agent.schemas)
+            self.assertEqual(json.loads(selected[-1]["content"]), expected)
+            self.assertEqual(stats["after_bytes"], stats["budget_bytes"])
+            self.assertEqual(json.loads(messages[-1]["content"]), data)
+
     def test_ignores_incomplete_output_protected_files_and_configured_values(self):
         observation = result("source.py:1: failure")
         with patch.object(self.tools, "_read_validated", side_effect=AssertionError("unexpected read")):
@@ -296,6 +425,7 @@ class CheckSourceTests(unittest.TestCase):
                 def read(payload):
                     check = next(v for v in values(payload) if "suggested_read_file" in v)
                     self.assertIn("Current workspace", check["source_scope"])
+                    self.assertEqual(check["failure_sources"], [{"positions_1based": [1], "suggestion_1based": 1}])
                     self.assertNotIn("local marker", json.dumps(payload))
                     self.assertFalse(tools.read_versions.snapshot())
                     target = next(args for args in check["suggested_read_file"] if args["path"] == "source.py")
@@ -322,6 +452,7 @@ class CheckSourceTests(unittest.TestCase):
                         history, complete = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Repair the implementation")
                 self.assertTrue(complete)
                 self.assertNotIn("suggested_read_file", json.dumps(history))
+                self.assertNotIn("failure_sources", json.dumps(history))
                 self.assertEqual(len(approvals), 3)
                 self.assertEqual(len(captured), 3)
                 self.assertTrue(all(item["bytes"] <= cfg.max_context_bytes for item in captured))
@@ -334,6 +465,28 @@ class CheckSourceTuiTests(unittest.IsolatedAsyncioTestCase):
     app = ui.TuiTests.app
     until = ui.TuiTests.until
     click = ui.TuiTests.click
+
+    async def test_enter_explains_a_report_without_any_local_test_definition(self):
+        data = report("test_local.py::test_external[one]", "test_local.py::test_external[two]")
+        (self.root / "check.py").write_text(f"print({data['output']!r})\nraise SystemExit(1)\n", encoding="utf-8")
+        (self.root / "test_local.py").write_bytes(b"def test_other(): pass\n")
+        self.config = replace(self.config, checks=(CHECK,))
+        provider = ui.ScriptedProvider([])
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await ui.TuiTests.send_text(self, pilot, "/verify")
+            await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen))
+            await self.click(pilot, "#approve")
+            await self.until(pilot, lambda: not app.busy)
+            position = check_repro.catalog(self.config, app.messages, 0)["failures"][0]["message"]
+            original = json.dumps(app.messages)
+            await ui.TuiTests.send_text(self, pilot, f"/repro source {position}")
+            await self.until(pilot, lambda: not app.busy and "当前文件未声明对应的测试函数" in app.transcript)
+            self.assertIn("报告第 1、2 项", app.transcript)
+            self.assertNotIn("test_other", app.transcript)
+            self.assertEqual(json.dumps(app.messages), original)
+            self.assertFalse(app.tools.read_versions.snapshot())
+            self.assertEqual(provider.calls, [])
 
     async def test_enter_previews_source_without_running_or_sending_another_task(self):
         (self.root / "check.py").write_text(SCRIPT, encoding="utf-8")

@@ -91,9 +91,12 @@ class ClickRepositoryTests(unittest.TestCase):
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 index = len(observations)
+                check = next((json.loads(message["content"]) for message in data["messages"]
+                              if message["role"] == "tool" and "failure_sources" in message["content"]), {})
                 observations.append({"model": data["model"], "same_task": any(
                     message.get("content") == case["task"] for message in data["messages"]),
                     "failure_feedback": "Application acceptance checks failed" in json.dumps(data["messages"]),
+                    "links": check.get("failure_sources"), "reads": check.get("suggested_read_file"),
                     "auth_ok": self.headers.get("Authorization") == "Bearer fixture-private-marker"})
                 body = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls" if index == 1 else "stop",
                                                 "message": replies[index]}],
@@ -122,6 +125,14 @@ class ClickRepositoryTests(unittest.TestCase):
         self.assertEqual(len(observations), 3)
         self.assertTrue(all(row["same_task"] and row["auth_ok"] and row["model"] == "fixture" for row in observations))
         self.assertTrue(observations[1]["failure_feedback"])
+        self.assertEqual(observations[1]["links"], [
+            {"positions_1based": [1, 2], "status": "not_declared_in_file"},
+            {"positions_1based": [3, 4, 5], "suggestion_1based": 1},
+            {"positions_1based": [6, 7], "suggestion_1based": 2}])
+        self.assertEqual(observations[1]["reads"], [
+            {"path": "tests/test_options.py", "symbol": "test_suggest_possible_options"},
+            {"path": "tests/test_options.py", "symbol": "test_unknown_options"}])
+        self.assertIsNone(observations[2]["links"])
         self.assertEqual(report["approvals"]["requests"], 6)
         self.assertEqual([text.split()[0] for text in approvals], ["RUN", "WRITE", "WRITE", "WRITE", "WRITE", "RUN"])
         self.assertEqual(report["fixture_sha256"], self.adapter.metadata["base_sha256"])

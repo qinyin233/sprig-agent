@@ -1,5 +1,6 @@
 """Turn untrusted diagnostics into bounded reads of current workspace files."""
 
+from dataclasses import dataclass
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -14,15 +15,37 @@ from .syntax import IndexUnavailable, language_for
 from .tools import MAX_FILE, ToolError, skip_directory
 
 
-def _test_locations(report, delta):
+_FRAME = re.compile(r'File "([^"]+)", line ([1-9]\d{0,5})(?:, in (.+))?')
+_PREVIEW_LINES = 24
+
+
+def _method_frames(text):
+    """A unittest discovery module may be relative to a different import root."""
+    frames = {}
+    case = None
+    for line in text.splitlines():
+        if line.startswith(("FAIL: ", "ERROR: ")):
+            case = line.partition(": ")[2]
+        elif case and line.strip().startswith('File "'):
+            targets = frames.setdefault(case, set())
+            frame = _FRAME.fullmatch(line.strip()) if len(line) <= 2048 else None
+            if frame and frame[3] == case.partition(" ")[0]:
+                targets.add((frame[1], int(frame[2])))
+    return frames
+
+
+def _test_locations(report, delta, text):
     if not report:
-        return
+        return []
     kind, names = report
+    frames = _method_frames(text) if kind == "unittest" else {}
     # A report's own ordering remains authoritative. The advisory comparison
     # only determines which cases to try first when there are many failures.
     positions = delta.get("first_new_positions_1based") if isinstance(delta, dict) else None
     priority = {p for p in positions[:8] if type(p) is int} if isinstance(positions, list) else set()
+    grouped = {}
     for index, name in sorted(enumerate(names, 1), key=lambda pair: pair[0] not in priority):
+        number = None
         if kind == "unittest":
             match = re.fullmatch(r"(\w+) \(([\w.]+)\)", name)
             if not match:
@@ -30,13 +53,30 @@ def _test_locations(report, delta):
             parts = match[2].split(".")
             if parts[-1] == match[1]:
                 parts.pop()
-            if len(parts) < 2 or parts[0] == "__main__" or not all(part.isidentifier() for part in parts):
+            if len(parts) < 2 or not all(part.isidentifier() for part in parts):
                 continue
-            yield "/".join(parts[:-1]) + ".py", parts[-1] + "." + match[1], None
+            if name in frames:
+                # Never fall back to a namesake in cwd when the frame is
+                # ambiguous, outside the workspace, or blocked by policy.
+                if len(frames[name]) != 1:
+                    continue
+                (path, number), = frames[name]
+            elif parts[0] != "__main__":
+                path = "/".join(parts[:-1]) + ".py"
+            else:
+                continue
+            symbol = parts[-1] + "." + match[1]
         else:
-            path, *parts = name.partition("[")[0].split("::")
-            if path.endswith(".py") and parts and all(part.isidentifier() for part in parts):
-                yield path, ".".join(parts), None
+            path, _, node = name.partition("::")
+            base, bracket, parameters = node.partition("[")
+            parts = base.split("::")
+            if (not path.endswith(".py") or not all(part.isidentifier() for part in parts)
+                    or (bracket and not parameters.endswith("]"))):
+                continue
+            symbol = ".".join(parts)
+        # Bound work by distinct locations, not by parameter combinations.
+        grouped.setdefault((path, symbol, number), []).append(index)
+    return [(*key, tuple(sorted(indices))) for key, indices in grouped.items()]
 
 
 def _line_locations(text):
@@ -47,9 +87,9 @@ def _line_locations(text):
         if len(line) > 2048:
             continue
         line = line.strip()
-        frame = re.fullmatch(r'File "([^"]+)", line ([1-9]\d{0,5})(?:, in .+)?', line)
+        frame = _FRAME.fullmatch(line)
         if frame:
-            frames.append((frame[1], None, int(frame[2])))
+            frames.append((frame[1], int(frame[2])))
             continue
         # V8 and native backtraces print the innermost frame first. Match
         # the entire location, including parentheses inside a local path.
@@ -61,9 +101,28 @@ def _line_locations(text):
                  or re.fullmatch(r"(.+)\(([1-9]\d{0,5}),\d+\): error TS\d+:.*", line)
                  or re.fullmatch(r"((?:[A-Za-z]:)?[^:]+):([1-9]\d{0,5})(?::\d+)?:\s+.+", line))
         if match:
-            errors.append((match[1], None, int(match[2])))
+            errors.append((match[1], int(match[2])))
     yield from reversed(frames)
     yield from errors
+
+
+def _candidates(text, report, delta):
+    tests = _test_locations(report, delta, text)
+    # Prefer implementation frames, but give each named test a chance before
+    # a nearby line window in its file can cover several adjacent methods.
+    test_lines = {name: set() for name, *_ in tests}
+    lines, fallback = [], []
+    if not text.startswith("{"):
+        for name, number in _line_locations(text):
+            if name in test_lines:
+                test_lines[name].add(number)
+                fallback.append((name, None, number, ()))
+            else:
+                lines.append((name, None, number, ()))
+            if len(lines) + len(fallback) == 64:
+                break
+    ordered = [*tests[:1], *lines[:8], *tests[1:], *fallback, *lines[8:]]
+    return ordered[:64], test_lines
 
 
 def _workspace_path(root, cwd, name):
@@ -107,13 +166,15 @@ def _declarations(tools, path, source):
     language = language_for(path)
     if language:
         try:
-            return tools.index.symbols(source, language, tools._check_cancelled, spans=True) or ()
+            return tools.index.symbols(source, language, tools._check_cancelled, spans=True)
         except (IndexUnavailable, RecursionError, MemoryError):
             pass
-    return ()
+    return None
 
 
 def _preview(tools, source, start, end, target):
+    if target is not None and end - start >= _PREVIEW_LINES:
+        start = max(start, min(end - _PREVIEW_LINES + 1, target - _PREVIEW_LINES // 2))
     window = []
     for i, line in enumerate(io.StringIO(source, newline=""), 1):
         if i % 256 == 0:
@@ -123,14 +184,23 @@ def _preview(tools, source, start, end, target):
             window.append(f"{marker}{i}: " + line.rstrip("\r\n")[:min(16384, tools.config.max_output)])
         if i == end:
             break
-        if len(window) == 24:
+        if len(window) == _PREVIEW_LINES:
             window.append("...")
             break
     return window
 
 
-def locations(tools, command, result, *, preview=False):
-    """At most four files and four locations. No read ID, source upload or execution."""
+@dataclass
+class _Finding:
+    path: str
+    positions: tuple
+    args: dict | None = None
+    window: list | None = None
+    status: str | None = None
+
+
+def _inspect(tools, command, result, *, preview=False):
+    """At most four files, four reads and four verified name discrepancies."""
     argv, cwd = command
     if not tools.config.tool_enabled("read_file") or not result.get("returncode"):
         return []
@@ -142,11 +212,10 @@ def locations(tools, command, result, *, preview=False):
     hidden = absolute_check_paths(argv)
     text = mask_check_paths(redact(text, secrets), hidden, plain_text=True)
     report = failure_list({**result, "output": text})
-    tests = list(_test_locations(report, result.get("failure_delta")))
-    lines = [] if text.startswith("{") else list(_line_locations(text))
-    candidates = [*tests[:1], *lines[:8], *tests[1:], *lines[8:]]
+    candidates, test_lines = _candidates(text, report, result.get("failure_delta"))
     files, symbols, rows, covered = {}, {}, [], []
-    for name, symbol, number in candidates[:64]:
+    discrepancies = 0
+    for name, symbol, number, positions in candidates:
         tools._check_cancelled()
         path = _workspace_path(tools.root.path, cwd, name)
         if (not path or (path not in files and len(files) >= 4)
@@ -173,18 +242,35 @@ def locations(tools, command, result, *, preview=False):
                     continue
                 if path not in symbols:
                     symbols[path] = _declarations(tools, path, source)
+                if symbols[path] is None:
+                    continue  # Parse failure is not evidence of an absent definition.
                 matches = [row for row in symbols[path] if row["name"] == symbol]
                 if len(matches) != 1 or matches[0]["kind"] != "function":
+                    if number is None and discrepancies < 4:
+                        tools._parts(path)
+                        status = "ambiguous_in_file" if len(matches) > 1 else "not_declared_in_file"
+                        rows.append(_Finding(path, positions, status=status))
+                        discrepancies += 1
                     continue
                 start, end = matches[0]["start_line"], matches[0]["end_line"]
-                args["symbol"] = symbol
+                if number is not None and not start <= number <= end:
+                    continue
+                if number is None:
+                    targets = [n for n in test_lines[name] if start <= n <= end]
+                    if len(targets) == 1:
+                        number = targets[0]
+                if (number is not None and end - start >= _PREVIEW_LINES
+                        and enclosing_symbol(symbols[path], number) == matches[0]):
+                    args["symbol_line"] = number
+                else:
+                    args["symbol"] = symbol
             elif number <= total:
                 start, end = max(1, number - 3), min(total, number + 3)
                 # Keep the local preview and deduplication centered on the
                 # actual failure, even for a function hundreds of lines long.
                 if (start > 1 or end < total) and path not in symbols:
                     symbols[path] = _declarations(tools, path, source)
-                inner = enclosing_symbol(symbols.get(path, ()), number)
+                inner = enclosing_symbol(symbols.get(path) or (), number)
                 if (inner and inner["kind"] == "function"
                         and (inner["start_line"] < start or inner["end_line"] > end)
                         and inner["name"].isprintable() and redact(inner["name"], secrets) == inner["name"]):
@@ -199,28 +285,64 @@ def locations(tools, command, result, *, preview=False):
             tools._parts(path)
         except (OSError, ValueError, ToolError):
             continue
-        rows.append((args, window))
+        rows.append(_Finding(path, positions, args, window))
         covered.append((path, start, end))
-        if len(rows) == 4:
+        if len(covered) == 4:
             break
     tools._check_cancelled()
     try:
         tools.policy.reload()
     except (OSError, ValueError):
         return []
-    return [row for row in rows if not tools.policy.excluded(PurePosixPath(row[0]["path"]).parts)]
+    return [row for row in rows if not tools.policy.excluded(PurePosixPath(row.path).parts)]
+
+
+def locations(tools, command, result, *, preview=False):
+    """Only directly usable read_file arguments. No read ID or execution."""
+    return [(row.args, row.window) for row in _inspect(tools, command, result, preview=preview) if row.args]
+
+
+def suggestions(tools, command, result):
+    """Try full report links first. Never link to a suggestion removed for space."""
+    reads, links = [], []
+    for row in _inspect(tools, command, result):
+        if row.args:
+            reads.append(row.args)
+        if row.positions:
+            link = {"status": row.status} if row.status else {"suggestion_1based": len(reads)}
+            links.append({"positions_1based": list(row.positions), **link})
+    scope = {"source_scope": "Current workspace only. External tests or earlier versions may differ."}
+    if links:
+        if not reads:
+            for count in range(len(links), 0, -1):
+                yield {**scope, "failure_sources": links[:count]}
+            return
+        yield {**scope, "suggested_read_file": reads, "failure_sources": links}
+    for count in range(len(reads), 0, -1):
+        yield {**scope, "suggested_read_file": reads[:count]}
 
 
 def display(tools, command, result):
     if not tools.config.tool_enabled("read_file"):
         raise ValueError("read_file is disabled")
-    rows = locations(tools, command, result, preview=True)
+    rows = _inspect(tools, command, result, preview=True)
     if not rows:
         raise ValueError("没有可定位的工作区源码，请用 /repro show 查看检查输出。")
     parts = ["当前工作区源码 · 仅本地预览，外部测试或历史版本可能不同"]
-    for args, window in rows:
-        parts.append("\n" + args["path"] + (" · " + args["symbol"] if "symbol" in args else ""))
-        parts.extend(window)
+    for row in rows:
+        heading = row.path
+        if row.positions:
+            numbers = "、".join(map(str, row.positions[:8]))
+            label = f"报告第 {numbers} 项"
+            if len(row.positions) > 8:
+                label += f" 等共 {len(row.positions)} 项"
+            heading = f"{label} · {heading}"
+        if row.status:
+            note = "当前文件中存在多个同名声明" if row.status == "ambiguous_in_file" else "当前文件未声明对应的测试函数"
+            parts.append("\n" + heading + " · " + note)
+        else:
+            parts.append("\n" + heading + (" · " + row.args["symbol"] if "symbol" in row.args else ""))
+            parts.extend(row.window)
     value = terminal_text(redact("\n".join(parts), tools.config.secrets)).encode()
     cap = min(16384, tools.config.max_output)
     if len(value) > cap:

@@ -84,11 +84,27 @@ Sprig 在整组检查开始前、每条检查前后和最终确认时比较所�
 
 当第 42 行位于一个可唯一定位的函数内，而前后三行不足以看全实现时，第二条建议会让 `read_file` [按报错行读取所在函数](named-reads.md#从行号定位实现)。长函数可能只有一部分能放进请求，需检查 `symbol_complete`。短片段已覆盖函数、没有可识别的函数或解析失败时，仍建议按行读取，例如 `{"path":"src/calc.py","offset":39,"limit":7}`。本地预览在行号前用 `>` 标出报错行，仍只展示附近的片段。
 
-这些建议只出现在本次请求里，不自动附上源码。模型主动读取时仍会重新校验文件和隐私规则。请求空间不足时，先减少建议数量，必要时全部省略。模型按编号请求的 `run_check` 可获得同样的提示。普通 `run` 不参与，验收要求和每次操作的审批不变。
+这些建议只出现在本次请求里，不自动附上源码。模型主动读取时仍会重新校验文件和隐私规则。请求空间不足时，优先保留能直接使用的读取建议，必要时全部省略。模型按编号请求的 `run_check` 可获得同样的提示。普通 `run` 不参与，验收要求和每次操作的审批不变。
 
 定位支持 pytest 用例名、含 pytest 用例名的 JSON 失败列表、标准 unittest 用例名、Python 异常栈、Node.js 的 CommonJS 和 ES 模块异常栈、Go 与 Rust 的 panic 位置，以及常见的编译错误行号。相对路径从该检查的工作目录起算。本机绝对路径和 `file:///` 地址只用于确定工作区相对位置。带主机名、查询参数、片段、编码分隔符或越界路径的地址会被忽略。单次最多检查四个文件，每个不超过 512 KiB。禁用 `read_file`、受保护的路径、链接、凭据、无法验证的位置、超时或输出不完整时，相关位置会省略。可用 `/repro show 12` 查看检查证据。
 
 [离线定位测试](../benchmarks/repositories/navigation_checks.py)从固定的 Click 和 Requests 源码提取每条 `raise` 的行号，构造单帧异常栈，直接按第一条建议读取，再对照 Python 语法树检查是否包含完整函数。使用默认输出上限，原有七行窗口分别覆盖 5/95 和 4/63 处，按行定位后覆盖 95/95 和 63/63 处。该测试衡量一次读取的覆盖范围。Click 外部验收的 JSON 列出失败用例名，不提供这些模拟栈帧，因此这组数据不能用于推算模型能修好多少项测试。
+
+### 只有用例名时如何看失败报告
+
+`/repro source` 按失败列表中的原始序号标注测试。参数化用例先按文件和测试名分组，各组共用一次定位。即使某组有几十个参数，后面的测试仍有机会显示。序号从 1 开始，按新增失败优先展示时也不会重新编号。
+
+例如 [Click 任务](repository-task-benchmark.md)的初始代码通过 635 项，外部检查报告 7 项失败。下面的对应关系由[固定验收回归](../benchmarks/repositories/click/tests/test_repository.py)在 Sprig 的下一次 HTTP 请求中核对。
+
+| 失败列表序号 | 当前工作区中的声明 | 模型收到的 `failure_sources` |
+| --- | --- | --- |
+| 1、2 | `tests/test_commands.py` 中没有 `test_suggest_possible_commands` | `{"positions_1based":[1,2],"status":"not_declared_in_file"}` |
+| 3、4、5 | `tests/test_options.py` 的 `test_suggest_possible_options` | `{"positions_1based":[3,4,5],"suggestion_1based":1}` |
+| 6、7 | 同文件的 `test_unknown_options` | `{"positions_1based":[6,7],"suggestion_1based":2}` |
+
+`suggestion_1based` 指向同一结果中 `suggested_read_file` 的第几条建议。只在成功读取并解析对应文件后，才会标记缺少该函数或存在多个同名声明（`ambiguous_in_file`）。两类提示合计最多四组。未列出的用例状态未知。即使名称相同，本地断言也可能与外部检查有差异，请结合任务要求和原始检查输出判断。
+
+`unittest discover` 从子目录发现测试时，模块名可能没有目录前缀。Sprig 优先使用该项失败栈中明确指向测试方法的文件，并核对行号是否仍在方法内。如果栈指向受保护文件，不会改读当前目录的同名文件。
 
 ## 验证范围
 

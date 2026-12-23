@@ -50,7 +50,7 @@ from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, rep
 from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
                           model_check_message, retry_check)
 from .check_failures import failure_delta, failure_list
-from .check_sources import locations as check_locations
+from .check_sources import suggestions as check_suggestions
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -1184,15 +1184,10 @@ class Agent:
         if not failed:
             return
         index, command, result = failed
-        rows = check_locations(self.tools, command, result)
-        if not rows:
-            return
         # Annotate the tool observation for this request only. Source text
         # still requires the model to make its own normal read_file call.
-        for count in range(len(rows), 0, -1):
-            value = {**result, "suggested_read_file": [args for args, _ in rows[:count]],
-                     "source_scope": "Current workspace only. External tests or earlier versions may differ."}
-            if self._fit_tool_observation(messages, report, schemas, index, value):
+        for extra in check_suggestions(self.tools, command, result):
+            if self._fit_tool_observation(messages, report, schemas, index, {**result, **extra}):
                 return
 
     def _apply_patch_files(self, arguments):
