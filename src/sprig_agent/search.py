@@ -18,6 +18,7 @@ MAX_SEARCH_WINDOW_FILES = 8
 MAX_WINDOW_MATCHES = 8
 MAX_MATCH_SYMBOLS = 8
 MAX_MATCH_SYMBOL_BYTES = 1024
+WINDOW_MODES = ("windows", "symbols")
 
 
 def normalize_read_ranges(ranges):
@@ -46,8 +47,8 @@ def ranges_before_eof(ranges, total_lines):
 def source_window_mode(name, arguments):
     if name == "project_map" and arguments.get("include_source") is True:
         return "symbol_windows"
-    if name in {"grep", "search"} and arguments.get("output_mode") == "windows":
-        return "windows"
+    if name in {"grep", "search"} and arguments.get("output_mode") in WINDOW_MODES:
+        return arguments["output_mode"]
     return None
 
 
@@ -88,37 +89,129 @@ def enclosing_symbol(records, line):
     return selected
 
 
+def declarations_for_hits(text, language, lines, index, secrets, check_cancelled):
+    """Correlate physical lines with unique, readable declarations of this snapshot."""
+    check_cancelled()
+    try:
+        records = index.symbols(text, language, check_cancelled, spans=True)
+    except (IndexUnavailable, RecursionError, MemoryError):
+        return {}
+    check_cancelled()
+    if not records:
+        return {}
+    counts = Counter(item["name"] for item in records)
+    locations = Counter((item["name"], item["line"]) for item in records)
+    declarations = {}
+    for line in lines:
+        check_cancelled()
+        inner = enclosing_symbol(records, line)
+        if inner is None:
+            continue
+        name, definition = inner["name"], inner["line"]
+        if locations[name, definition] != 1 or not name.isprintable() or redact(name, secrets) != name:
+            continue
+        row = {"symbol": name, "start_line": inner["start_line"], "end_line": inner["end_line"]}
+        if counts[name] > 1:
+            row["symbol_line"] = definition
+        declarations[line] = row
+    return declarations
+
+
 def match_symbols(sources, hits, index, secrets, check_cancelled):
     """Key each optional navigation hint to a hit that must survive final paging."""
     hints = {}
     for path, (language, text) in sources.items():
-        check_cancelled()
-        try:
-            records = index.symbols(text, language, check_cancelled, spans=True)
-        except (IndexUnavailable, RecursionError, MemoryError):
-            continue
-        check_cancelled()
-        if not records:
-            continue
-        counts = Counter(item["name"] for item in records)
-        locations = Counter((item["name"], item["line"]) for item in records)
-        lines = [hit["line"] for hit in hits if hit["path"] == path]
+        lines = [hit["line"] for hit in hits if hit["path"] == path][:MAX_MATCH_SYMBOLS]
         seen = set()
-        for line in lines[:MAX_MATCH_SYMBOLS]:
-            check_cancelled()
-            inner = enclosing_symbol(records, line)
-            if inner is None:
-                continue
-            name, definition = inner["name"], inner["line"]
-            key = (name, definition)
-            if key in seen or locations[key] != 1 or not name.isprintable() or redact(name, secrets) != name:
-                continue
-            seen.add(key)
-            hint = {"path": path, "symbol": name, "start_line": inner["start_line"], "end_line": inner["end_line"]}
-            if counts[name] > 1:
-                hint["symbol_line"] = definition
-            hints[path, line] = hint
+        for line, row in declarations_for_hits(text, language, lines, index, secrets, check_cancelled).items():
+            key = row["symbol"], row.get("symbol_line")
+            if key not in seen:
+                seen.add(key)
+                hints[path, line] = {"path": path, **row}
     return hints
+
+
+def _expanded_windows(prefixes, declarations):
+    """Keep the requested hit windows, adding whole declarations while they fit."""
+    base = prefixes[-1][1]
+    groups = {}
+    for line, _ in prefixes:
+        row = declarations.get(line, {})
+        span = (row["start_line"], row["end_line"]) if row else None
+        groups.setdefault(span, {**row, "lines": []})["lines"].append(line)
+    # Every expansion overlaps a base range, so the union still has at most
+    # eight ranges. Remove the longest expansions first on budget pressure.
+    spans = sorted((span for span in groups if span), key=lambda pair: pair[1] - pair[0])
+    previous = None
+    while True:
+        ranges = []
+        for start, end in sorted([*base, *map(list, spans)]):
+            if ranges and start <= ranges[-1][1] + 1:
+                ranges[-1][1] = max(ranges[-1][1], end)
+            else:
+                ranges.append([start, end])
+        if ranges != previous and sum(b - a + 1 for a, b in ranges) <= MAX_RANGE_LINES:
+            hits = []
+            for span, group in groups.items():
+                if span:
+                    complete = any(a <= span[0] and span[1] <= b for a, b in ranges)
+                    group = {**group, "symbol_complete": complete}
+                hits.append(group)
+            yield ranges, hits
+            previous = ranges
+        if not spans:
+            break
+        spans.pop()
+    if any(span is not None for span in groups):
+        # Even the symbol names may be too large. Retain all hit coordinates.
+        yield base, [{"lines": [line for line, _ in prefixes]}]
+
+
+def search_pages(prefixes, *, single_file, declarations):
+    """Prefer a complete declaration over extra hits that displace its body."""
+    count = len(prefixes)
+    if declarations is None:
+        while True:
+            yield count, prefixes[count - 1][1] if count else [], None
+            if count <= 1:
+                return
+            count = count // 2 if single_file else count - 1
+
+    partial = []
+    for kept in range(count, 0, -1):
+        for ranges, hits in _expanded_windows(prefixes[:kept], declarations):
+            known = [hit["symbol_complete"] for hit in hits if "symbol_complete" in hit]
+            if known and all(known):
+                yield kept, ranges, hits
+            else:
+                partial.append((kept, ranges, hits))
+    yield from partial
+
+
+def window_reader(text, check_cancelled):
+    """Reuse physical line boundaries across budget retries on one snapshot."""
+    source = io.StringIO(text, newline="")
+    # Only range boundaries are retained, never one entry per file line.
+    offsets = {1: 0}
+
+    def read(ranges):
+        for start, end in ranges:
+            nearest = max(line for line in offsets if line <= start)
+            source.seek(offsets[nearest])
+            for line in range(nearest, start):
+                if line % 256 == 0:
+                    check_cancelled()
+                if not source.readline():
+                    return
+            offsets[start] = source.tell()
+            for number in range(start, end + 1):
+                line = source.readline()
+                if not line:
+                    return
+                yield number, line
+            offsets[end + 1] = source.tell()
+
+    return read
 
 
 def _scoped_rows(arguments, rows):

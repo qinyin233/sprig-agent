@@ -139,6 +139,12 @@ class LinePatchProtocolTests(unittest.TestCase):
 
     def test_default_schema_stays_within_the_original_request_footprint_gate(self):
         self.assertLessEqual(len(json.dumps(TOOL_SCHEMAS,ensure_ascii=False,separators=(',',':')).encode()),4932)
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Config(Path(temp), "fixture")
+            with closing(Tools(cfg, self.fail)) as tools:
+                agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                size = len(json.dumps(agent.schemas, ensure_ascii=False, separators=(",", ":")).encode())
+                self.assertLessEqual(size, 4932)
 
 
 class LinePatchTuiTests(unittest.IsolatedAsyncioTestCase):

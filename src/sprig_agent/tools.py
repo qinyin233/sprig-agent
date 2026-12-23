@@ -1,6 +1,7 @@
 """Bounded, approval-first workspace tools."""
 
 from contextlib import ExitStack, contextmanager, nullcontext
+import copy
 import difflib
 from functools import lru_cache
 import hashlib
@@ -43,8 +44,9 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import replace_lines, validate_edits
 from .line_patch import PatchFailure, apply as apply_line_patch
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
-                     MAX_WINDOW_MATCHES, RegexBudgetExceeded, RegexMatcher, enclosing_symbol, match_byte_offset, match_symbols,
-                     match_window_prefixes, matching_lines, normalize_read_ranges, ranges_before_eof)
+                     MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
+                     enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
+                     normalize_read_ranges, ranges_before_eof, search_pages, window_reader)
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -53,6 +55,7 @@ MAX_FILE = 512 * 1024
 MAX_READ = 8 * 1024 * 1024
 MAX_EDITS = 32
 MAX_SEARCH_WINDOW_BYTES = 4096
+MAX_SYMBOL_WINDOW_BYTES = 16384
 MAX_MAP_SOURCE_FILES = 4
 MAX_CHECK_READ_VERSIONS = 16
 DIRECTORY_GUIDANCE = "For optional directory arguments, omit the field or use '.' for the selected workspace; paths in argv do not define cwd."
@@ -75,13 +78,14 @@ def schema(name, description, properties, required=()):
 
 
 STRING = {"type": "string"}
+GREP_SYMBOL_HELP = ". symbols: enclosing code"
 TOOL_SCHEMAS = [
     schema("list_files", "One dir, no links/private paths.",
            {"path": STRING}),
     schema("glob", "Case-sensitive in path. Basename any depth, ** dirs. Check flags.",
            {"pattern": STRING, "path": STRING,
             "hidden": {"type": "boolean"}, "limit": {"type": "integer"}}, ["pattern"]),
-    schema("read_file", "ranges=[[start,end]],clip_eof,range_complete. symbol_line/symbol. cursor=start",
+    schema("read_file", "ranges=[[start,end]],clip_eof,range_complete. cursor=start",
            {"path": STRING, "offset": {"type": "integer", "minimum": 1, "maximum": 1000000},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10000}, "line_numbers": {"type": "boolean"},
             "ranges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
@@ -89,15 +93,16 @@ TOOL_SCHEMAS = [
             "cursor": {"type": "string", "maxLength": 80},
             "symbol": {"type": "string", "minLength": 1, "maxLength": 1024},
             "symbol_line": {"type": "integer", "minimum": 1, "maximum": 1000000}, "image": {"type": "boolean"}}, ["path"]),
-    schema("grep", "RE2 ASCII \\w/\\d/\\b; no lookaround/backrefs; simple folding; literal=true; physical CR/LF; timed_out",
+    schema("grep", "RE2 ASCII \\w/\\d/\\b; no lookaround/backrefs; simple folding; literal=true; physical CR/LF; timed_out"
+           + GREP_SYMBOL_HELP,
            {"pattern": STRING, "path": STRING, "glob": STRING,
             "ignore_case": {"type": "boolean"}, "literal": {"type": "boolean"},
             "context": {"type": "integer", "minimum": 0, "maximum": MAX_SEARCH_CONTEXT},
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
             "matches_per_file": {"type": "integer", "minimum": 1, "maximum": 1000},
             "cursor": STRING,
-            "output_mode": {"enum": ["content", "files", "count", "read", "windows"]}}, ["pattern"]),
-    schema("project_map", "Names/paths. Syntactic calls, versioned source.",
+            "output_mode": {"enum": ["content", "files", "count", "read", *WINDOW_MODES]}}, ["pattern"]),
+    schema("project_map", "Syntactic calls, versioned source.",
            {"path": STRING, "query": {"type": "string", "minLength": 1, "maxLength": 256},
             "include_calls": {"type": "boolean"}, "include_source": {"type": "boolean"}}),
     schema("edit_file", "Unique old/new (old='' creates) OR <=32 edits in original text. Full diff approval, atomic write, undo. Reread mismatches.",
@@ -139,6 +144,21 @@ PATCH_FILES_SCHEMA = schema("patch_files", "Preflight each file with its read_id
                             {"files": {"type": "array", "minItems": 2, "maxItems": MAX_BATCH_FILES, "items": {
                                 "type": "object", "properties": {"path": STRING, "read_id": STRING, "patch": STRING},
                                 "required": ["path", "read_id", "patch"], "additionalProperties": False}}}, ["files"])
+
+
+def configured_schema(config, template):
+    """Keep the main agent and scoped investigations on the same search modes."""
+    result = copy.deepcopy(template)
+    function = result["function"]
+    if function["name"] == "grep":
+        modes = function["parameters"]["properties"]["output_mode"]["enum"]
+        if not config.tool_enabled("read_file"):
+            modes[:] = ["content", "files", "count"]
+        elif not config.tool_enabled("project_map"):
+            modes.remove("symbols")
+        if "symbols" not in modes:
+            function["description"] = function["description"].removesuffix(GREP_SYMBOL_HELP)
+    return result
 
 
 class ToolError(Exception):
@@ -370,10 +390,12 @@ class Tools:
             single = name == "read_file"
             if name in {"search", "grep"}:
                 mode = args.get("output_mode", "content")
-                if mode not in ("read", "windows") and not (mode == "content" and not self.config.read_only
+                if mode not in ("read", *WINDOW_MODES) and not (mode == "content" and not self.config.read_only
                                                             and self.config.tool_enabled("edit_lines")):
                     continue
-                single = mode == "read"
+                if mode == "symbols" and not self.config.tool_enabled("project_map"):
+                    continue
+                single = mode == "read" or mode == "symbols" and "cursor" in args
             if not args.get("path"):
                 continue
             try:
@@ -1238,12 +1260,14 @@ class Tools:
         raw, text = self._read_validated(path)
         return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof)
 
-    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, clip_eof=False, **metadata):
+    def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, clip_eof=False,
+                       reader=None, **metadata):
         output_cap = self.config.max_output if output_cap is None else output_cap
         selected, content_bytes, range_index, number = [], 0, 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
         if ranges:
-            for number, line in enumerate(io.StringIO(text, newline=""), 1):
+            lines = reader(ranges) if reader else enumerate(io.StringIO(text, newline=""), 1)
+            for number, line in lines:
                 if number % 256 == 0:
                     self._check_cancelled()
                 start, end = ranges[range_index]
@@ -1465,20 +1489,31 @@ class Tools:
         return (self._search_result_size(value) <= self.config.max_output
                 and (wire_cap is None or self._result_wire_size(value) <= wire_cap))
 
+    @staticmethod
+    def _search_position(cursor):
+        if cursor is _MISSING or cursor == "start":
+            return None
+        invalid = "read cursor must be 'start' or a returned next_cursor"
+        if not isinstance(cursor, str) or len(cursor) > 73:
+            raise ToolError(invalid)
+        signature, separator, position = cursor.rpartition(":")
+        if (not separator or len(signature) != 65 or not signature.startswith("s")
+                or any(char not in "0123456789abcdef" for char in signature[1:])
+                or not position.isascii() or not position.isdecimal() or not 1 <= int(position) <= MAX_READ):
+            raise ToolError(invalid)
+        return int(position)
+
+    def _search_start(self, cursor, position, text, parts, raw, query, ignore_case, context, regex):
+        if position is None:
+            return 1
+        if (any(secret in text for secret in self.config.secrets)
+                or cursor != self._search_cursor(parts, raw, query, ignore_case, context, regex, position)):
+            raise ToolError("file or search settings changed; restart with cursor='start'")
+        return position
+
     def _search_read(self, query, path, ignore_case, context, limit, matcher, cursor):
         self._require_tool("read_file")
-        start_line = 1
-        resume = cursor is not _MISSING and cursor != "start"
-        if resume:
-            invalid = "read cursor must be 'start' or a returned next_cursor"
-            if not isinstance(cursor, str) or len(cursor) > 73:
-                raise ToolError(invalid)
-            signature, separator, position = cursor.rpartition(":")
-            if (not separator or len(signature) != 65 or not signature.startswith("s")
-                    or any(char not in "0123456789abcdef" for char in signature[1:])
-                    or not position.isascii() or not position.isdecimal() or not 1 <= int(position) <= MAX_READ):
-                raise ToolError(invalid)
-            start_line = int(position)
+        position = self._search_position(cursor)
         parts = self._parts(path)
         if self.config.project_instructions:
             self.instructions.register(parts[:-1])
@@ -1486,8 +1521,7 @@ class Tools:
         def page_cursor(line):
             return self._search_cursor(parts, raw, query, ignore_case, context, matcher is not None, line)
 
-        if resume and (cursor != page_cursor(start_line) or any(secret in text for secret in self.config.secrets)):
-            raise ToolError("file or search settings changed; restart with cursor='start'")
+        start_line = self._search_start(cursor, position, text, parts, raw, query, ignore_case, context, matcher is not None)
         matches = matching_lines(text, query, ignore_case, context, self._check_cancelled, matcher,
                                  start_line=start_line)
         try:
@@ -1517,24 +1551,25 @@ class Tools:
             return {"error": "read mode reached the regex work budget; no source window returned",
                     "truncated": True, "timed_out": True}
 
-    def _render_search_page(self, path, parts, raw, text, prefixes, following, cursor, *, window_cap=None, wire_cap=None):
-        count = len(prefixes)
-        while True:
-            ranges = prefixes[count - 1][1] if count else []
+    def _render_search_page(self, path, parts, raw, text, prefixes, following, cursor, *,
+                            window_cap=None, wire_cap=None, declarations=None, reader=None):
+        pages = search_pages(prefixes, single_file=window_cap is None, declarations=declarations)
+        reason = SEARCH_RESULT_BUDGET_ERROR
+        for count, ranges, hits in pages:
             next_line = prefixes[count][0] if count < len(prefixes) else following
             metadata = {"matched_lines": count, "truncated": next_line is not None}
             if window_cap is None:
                 metadata.update(output_mode="read", timed_out=False)
             if next_line is not None:
                 metadata["next_cursor"] = cursor(next_line)
+            if hits is not None:
+                metadata["hits"] = hits
             try:
-                return self._render_ranges(path, parts, ranges, raw, text, output_cap=window_cap, wire_cap=wire_cap, **metadata)
-            except _RangeOutputLimit:
-                if count <= 1:
-                    raise
-                # Retry rendering smaller complete prefixes without repeating
-                # matching or creating a read_id for rejected output.
-                count = count - 1 if window_cap is not None else count // 2
+                return self._render_ranges(path, parts, ranges, raw, text, output_cap=window_cap,
+                                           wire_cap=wire_cap, reader=reader, **metadata)
+            except _RangeOutputLimit as error:
+                reason = str(error)
+        raise _RangeOutputLimit(reason)
 
     def _attach_match_reads(self, result, digests, wire_budget):
         """Spend only leftover space on versions of files whose lines survived paging."""
@@ -1589,17 +1624,20 @@ class Tools:
                             "Use read_file offset/limit or symbol for more surrounding code.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ToolError("limit must be an integer between 1 and 1000")
-        if not isinstance(output_mode, str) or output_mode not in ("content", "files", "count", "read", "windows"):
-            raise ToolError("output_mode must be content, files, count, read or windows")
+        window_mode = output_mode in WINDOW_MODES
+        if not isinstance(output_mode, str) or output_mode not in ("content", "files", "count", "read", *WINDOW_MODES):
+            raise ToolError("output_mode must be content, files, count, read, windows or symbols")
         if output_mode in ("files", "count") and context:
             raise ToolError("files/count output requires context=0; use content or read for surrounding lines")
-        if cursor is not _MISSING and output_mode != "read":
-            raise ToolError("cursor requires output_mode='read'")
+        if cursor is not _MISSING and output_mode not in ("read", "symbols"):
+            raise ToolError("cursor requires output_mode='read' or 'symbols'")
+        if cursor is not _MISSING and glob is not _MISSING:
+            raise ToolError("cursor requires a single explicit file path; omit glob")
         if matches_per_file is not _MISSING:
-            if output_mode not in ("content", "windows"):
+            if output_mode != "content" and not window_mode:
                 raise ToolError("omit matches_per_file for this mode, or use output_mode='content' (1-1000) "
-                                "or output_mode='windows' (1-8)")
-            maximum = MAX_WINDOW_MATCHES if output_mode == "windows" else 1000
+                                "or output_mode='windows' or 'symbols' (1-8)")
+            maximum = MAX_WINDOW_MATCHES if window_mode else 1000
             if type(matches_per_file) is not int or not 1 <= matches_per_file <= maximum:
                 raise ToolError(f"matches_per_file must be an integer from 1 to {maximum} for {output_mode} mode")
         if output_mode == "read":
@@ -1607,11 +1645,14 @@ class Tools:
                 raise ToolError("read mode requires a single explicit file path; omit glob")
             matcher = RegexMatcher(query, ignore_case, self._check_cancelled) if regex else None
             return self._search_read(query, path, ignore_case, context, limit, matcher, cursor)
-        if output_mode == "windows":
+        if window_mode:
             self._require_tool("read_file")
+            if output_mode == "symbols":
+                self._require_tool("project_map")
             limit = min(limit, MAX_SEARCH_WINDOW_FILES)
             if matches_per_file is _MISSING:
                 matches_per_file = 1
+        position = self._search_position(cursor)
         file_glob = FileGlob(glob) if glob is not _MISSING else None
         matcher = RegexMatcher(query, ignore_case, self._check_cancelled) if regex else None
         parts = self._parts(path)
@@ -1634,8 +1675,8 @@ class Tools:
         remaining = self.config.max_output - self._search_result_size(envelope)
         # Hold at most eight already scanned windows (one scan budget in
         # total) until their combined instruction scopes are known.
-        windows = []
-        wire_budget = None if output_mode == "windows" else self._wire_budget_for("search", "grep")
+        windows, upgrades = [], []
+        wire_budget = None if window_mode else self._wire_budget_for("search", "grep")
         wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
         budget, stopped, oversized = MAX_READ, False, 0
         collect_versions = (output_mode == "content" and not self.config.read_only
@@ -1644,7 +1685,7 @@ class Tools:
         # Reuse validated text locally. Bound the extra indexing work across
         # the entire search to one ordinary file's byte budget.
         symbol_sources = {}
-        symbol_budget = MAX_FILE if (output_mode == "content" and self.config.tool_enabled("project_map")
+        symbol_budget = MAX_FILE if (output_mode in ("content", "symbols") and self.config.tool_enabled("project_map")
                                      and self.config.tool_enabled("read_file")) else 0
 
         def add_record(record):
@@ -1667,34 +1708,80 @@ class Tools:
             prefixes, following = match_window_prefixes(matches, matches_per_file)
             if not prefixes:
                 return
+            if output_mode == "symbols" and any(s in path or s in text for s in self.config.secrets):
+                raise ToolError("source contains a configured credential")
             if len(windows) >= limit:
                 result["truncated"] = stopped = True
                 return
             if self.config.project_instructions:
                 self.instructions.register(file_parts[:-1])
+            if output_mode == "symbols":
+                collect_match_source(path, raw, text)
             windows.append((path, file_parts, raw, text, prefixes, following))
 
         def add_window(path, file_parts, raw, text, prefixes, following):
+            @lru_cache(maxsize=MAX_WINDOW_MATCHES)
             def page_cursor(line):
                 return self._search_cursor(file_parts, raw, query, ignore_case, context, regex, line)
-            window_cap = min(MAX_SEARCH_WINDOW_BYTES, remaining - 2)
-            def render(wire_cap):
+
+            declarations = None
+            reader = None
+            if output_mode == "symbols":
+                declarations = {}
+                reader = window_reader(text, self._check_cancelled)
+                if path in symbol_sources:
+                    self._parts(path)
+                    language, _ = symbol_sources[path]
+                    declarations = declarations_for_hits(text, language, [line for line, _ in prefixes], self.index,
+                                                         self.config.secrets, self._check_cancelled)
+            cap = MAX_SYMBOL_WINDOW_BYTES if declarations else MAX_SEARCH_WINDOW_BYTES
+
+            def render(window_cap, wire_cap):
                 return self._render_search_page(path, file_parts, raw, text, prefixes, following, page_cursor,
-                                                window_cap=window_cap, wire_cap=wire_cap)
+                                                window_cap=window_cap, wire_cap=wire_cap, declarations=declarations,
+                                                reader=reader)
+
             try:
-                share = None if wire_remaining is None else wire_remaining // (len(windows) - len(result[field]))
+                left = len(windows) - len(result[field])
+                share = None if wire_remaining is None else wire_remaining // left
+                window_cap = min(cap, remaining - 2)
+                fair_cap = min(window_cap, remaining // left - 2) if declarations else window_cap
                 try:
-                    record = render(share)
+                    record = render(fair_cap, share)
                 except _RangeOutputLimit:
-                    if share == wire_remaining:
+                    if share == wire_remaining and fair_cap == window_cap:
                         raise
-                    record = render(wire_remaining)  # A single useful window can exceed its share.
+                    record = render(window_cap, wire_remaining)  # A single useful window can exceed its share.
             except _RangeOutputLimit:
                 # Keep a location even when one complete window cannot fit.
                 result["truncated"] = True
                 self._parts(path)
                 record = {"path": path, "line": prefixes[0][0], "window_omitted": True}
-            return add_record(record)
+            if not add_record(record):
+                return False
+            if declarations and left > 1 and record.get("read_id"):
+                complete = sum(len(hit["lines"]) for hit in record["hits"] if hit.get("symbol_complete"))
+                if complete < len(declarations) or record["matched_lines"] < len(prefixes):
+                    upgrades.append((len(result[field]) - 1, render))
+            return True
+
+        def expand_windows():
+            # Later files can use less than their share. Try earlier incomplete
+            # declarations again using the same snapshots and visible IDs.
+            nonlocal remaining, wire_remaining
+            for position, render in upgrades:
+                self._check_cancelled()
+                previous = result[field][position]
+                available = remaining + self._search_result_size(previous)
+                wire = None if wire_remaining is None else wire_remaining + self._result_wire_size(previous)
+                try:
+                    expanded = render(min(MAX_SYMBOL_WINDOW_BYTES, available), wire)
+                except (OSError, ToolError, ValueError):
+                    continue  # The final privacy check still covers the first result.
+                result[field][position] = expanded
+                remaining = available - self._search_result_size(expanded)
+                if wire is not None:
+                    wire_remaining = wire - self._result_wire_size(expanded)
 
         def collect_match_source(path, raw, text):
             nonlocal symbol_budget
@@ -1740,8 +1827,9 @@ class Tools:
             if not large:
                 text = self._decode(raw)  # Check all contents before returning even one hit.
             try:
-                matched = matching_lines(text, query, ignore_case, context, self._check_cancelled, matcher)
-                if output_mode == "windows":
+                start = self._search_start(cursor, position, text, parts, raw, query, ignore_case, context, regex)
+                matched = matching_lines(text, query, ignore_case, context, self._check_cancelled, matcher, start_line=start)
+                if window_mode:
                     collect_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
                     for number, hit in enumerate(matched, 1):
@@ -1811,15 +1899,19 @@ class Tools:
             if info is not None and stat.S_ISREG(info.st_mode):
                 scan_file(parent, parts[-1], parts[:-1], explicit=info)
             else:
+                if cursor is not _MISSING:
+                    raise ToolError("cursor requires a single explicit file path")
                 with self._directory(parts) as fd:
                     walk(fd, parts, 0)
         self._check_cancelled()
         prior_ids = set()
-        if output_mode == "windows":
+        if window_mode:
             wire_budget = self._wire_budget_for("search", "grep")
             if wire_budget is not None:
                 wire_remaining = wire_budget - self._result_wire_size(envelope)
                 prior_ids = {identity for identity, _ in self.read_versions.snapshot()}
+            if output_mode == "symbols" and result.get("timed_out"):
+                windows.clear()
             for window in windows:
                 self._check_cancelled()
                 try:
@@ -1830,6 +1922,7 @@ class Tools:
                         raise
                     result["skipped_files"] += 1
                     result["truncated"] = True
+            expand_windows()
         if oversized:
             candidate = {**result, "over_file_limit": oversized, "file_limit_bytes": MAX_FILE}
             if self.config.tool_enabled("read_file"):
@@ -1837,7 +1930,7 @@ class Tools:
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
         hints = {}
-        if (digests or symbol_sources) and not result.get("timed_out"):
+        if output_mode == "content" and (digests or symbol_sources) and not result.get("timed_out"):
             # Register eligible hit paths together, before measuring the final
             # budget. The policy check below still covers this extra work.
             self.policy.reload()
@@ -1856,7 +1949,7 @@ class Tools:
                     del digests[source]
             wire_budget = self._wire_budget_for("search", "grep")
             hints = match_symbols(symbol_sources, result["matches"], self.index, self.config.secrets, self._check_cancelled)
-        if output_mode in ("windows", "content") and result[field]:
+        if (window_mode or output_mode == "content") and result[field]:
             self.policy.reload()
             excluded = set()
             for source in dict.fromkeys(record["path"] for record in result[field]):

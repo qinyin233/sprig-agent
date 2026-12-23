@@ -10,9 +10,30 @@ from sprig_agent.config import Config
 from sprig_agent.tools import Tools
 
 
+def _find_source(test, tools, path, query, cache, target):
+    """Only the test oracle uses target. The search sees the literal and file."""
+    cursor = "start"
+    seen = set()
+    while True:
+        test.assertNotIn(cursor, seen)
+        seen.add(cursor)
+        key = query, cursor
+        if key not in cache:
+            result = tools.grep(query, path, literal=True, output_mode="symbols", matches_per_file=8, cursor=cursor)
+            test.assertFalse(result["truncated"])
+            row, = result["files"]
+            cache[key] = row
+        row = cache[key]
+        for hit in row["hits"]:
+            if target in hit["lines"]:
+                return row, hit, len(seen)
+        test.assertTrue(row["truncated"])
+        cursor = row["next_cursor"]
+
+
 def check_raise_sites(test, bench, files):
     """Compare physical-line reads with the enclosing declaration from AST parents."""
-    checked = 0
+    checked = first_page = 0
     with bench.disposable() as root:
         bench.suite.seed(root, files)
         with closing(Tools(Config(root, "offline"), lambda _: test.fail("unexpected approval"))) as tools:
@@ -23,7 +44,7 @@ def check_raise_sites(test, bench, files):
                 parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
                 lines = list(io.StringIO(raw.decode("utf-8"), newline=""))
                 digest = hashlib.sha256(raw).hexdigest()
-                searches = {}
+                searches, pages = {}, {}
                 for statement in ast.walk(tree):
                     if not isinstance(statement, ast.Raise):
                         continue
@@ -51,6 +72,15 @@ def check_raise_sites(test, bench, files):
                         test.assertEqual(result["symbol"], ".".join(n.name for n in reversed(scopes)))
                         test.assertEqual((result["offset"], result["end_line"]), (first, last))
                         test.assertEqual(result["content"], "".join(lines[first - 1:last]))
+                        row, hit, page = _find_source(test, tools, path, query, pages, line)
+                        test.assertEqual(row["sha256"], digest)
+                        test.assertEqual(row["read_id"], result["read_id"])
+                        test.assertTrue(hit["symbol_complete"])
+                        test.assertEqual(hit["symbol"], result["symbol"])
+                        test.assertEqual((hit["start_line"], hit["end_line"]), (first, last))
+                        numbered = "".join(f"{n}: {lines[n - 1]}" for n in range(first, last + 1))
+                        test.assertIn(numbered, row["content"])
+                        first_page += page == 1
                         # Replay a coordinate, not the external acceptance output.
                         # A small ordinary window can already cover a short function.
                         observation = {"approved": True, "returncode": 1,
@@ -64,4 +94,4 @@ def check_raise_sites(test, bench, files):
                         checked += 1
         for path, raw in files.items():
             test.assertEqual((root / path).read_bytes(), raw)
-    return checked
+    return checked, first_page

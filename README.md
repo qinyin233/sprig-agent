@@ -295,7 +295,7 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 | --- | --- |
 | `list_files(path=".")` | 列出目录内容 |
 | `read_file(path, offset=1, limit=..., line_numbers=..., cursor=...)` | UTF-8 行范围或版本绑定的字节页；范围默认显示行号，cursor 模式用于超长单行 |
-| `grep(pattern, path=".", glob=..., ignore_case=False, literal=False, context=0, limit=100)` | 搜索指定文件或目录，默认 RE2 正则；`output_mode="windows"` 一次返回多个命中文件的编号源码窗口和读取版本 |
+| `grep(pattern, path=".", glob=..., ignore_case=False, literal=False, context=0, limit=100)` | 在文件或目录中用 RE2 正则检索。`output_mode="windows"` 按行返回多文件片段，[`output_mode="symbols"`](docs/grep.md#一次搜索读到完整实现) 尝试读全命中所在的函数或类 |
 | `project_map(path=".", query=...)` | 映射目录或单个文件，返回有界路径及九种语言的声明名称与行号；支持字面筛选，优先保留精确匹配；不支持的语言只列路径 |
 | `edit_file(path, old, new)` 或 `edit_file(path, edits=[...])` | 单片段或同文件多片段替换，展示合并 diff，经确认后一次写入 |
 | `edit_lines(path, read_id, edits=[...])` 或 `patch="@@ ..."` | 读取绑定的整行替换或[紧凑补丁](docs/line-patches.md)；内部核对完整摘要，仍需完整 diff 和新批准 |
@@ -306,7 +306,7 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 模型内容检索使用 [grep](docs/grep.md)，默认解释 RE2 正则，`literal=true` 搜索原文。旧 `search(query, regex=false, ...)` 仍供历史会话和嵌入调用使用，字面默认不变；下文的 `search`/`regex` 示例描述该兼容入口。禁用任一名称同时禁用两者。
 
-从搜索结果或报错行定位实现时，用 [`read_file(path, symbol_line=行号)`](docs/named-reads.md#从行号定位实现) 读取该行所在的函数或类。也可以使用 [`match_symbols`](docs/grep.md#从命中行读到所在方法) 中的限定名。如果有重名，连同提示里的 `symbol_line` 一起传入。
+知道报错文本时，可以用 `grep(pattern="No such command", literal=true, output_mode="symbols")` 一次搜索并读取相关实现。查看 `files[].hits[]` 中的 `symbol_complete` 确认是否读全。已经知道报错行时，用 [`read_file(path, symbol_line=行号)`](docs/named-reads.md#从行号定位实现) 读取该行所在的函数或类。也可以使用 [`match_symbols`](docs/grep.md#从命中行读到所在方法) 中的限定名。如果有重名，连同提示里的 `symbol_line` 一起传入。
 
 大文本使用[文件与传输说明](docs/text-transfer.md)：超长单行可用 `read_file(cursor="start")`，随后传回 `next_cursor` 续读；页面绑定路径与内容版本，按 UTF-8 码点边界截取。TUI 超限输入保留草稿，待处理引导有数量和字节限额，显示裁剪与模型历史分开。
 

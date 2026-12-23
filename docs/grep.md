@@ -1,12 +1,12 @@
 # 默认正则的内容检索
 
-更新：2026-10-22。模型使用 `grep(pattern, path=".", literal=false, ...)`，默认按 RE2 正则解释表达式。例如 `pattern="NoSuchCommand|NoSuchOption"` 查找任意一类异常，`literal=true` 则搜索包含竖线的原文。`glob`、`ignore_case`、`context`、`limit` 和 `output_mode` 延用既有搜索参数；不静默修正表达式、扩大范围或自动补一次搜索。
+模型使用 `grep(pattern, path=".", literal=false, ...)`，默认按 RE2 正则解释表达式。例如 `pattern="NoSuchCommand|NoSuchOption"` 查找任意一类异常，`literal=true` 则搜索包含竖线的原文。Sprig 不静默修正表达式、扩大范围或自动补一次搜索。
 
 ```json
 {"pattern":"^def (?:load|save)_item\\(","path":"src","glob":"*.py","context":1}
 ```
 
-`output_mode` 可选 `content`、`files`、`count`、`read` 和 `windows`。在返回源码的模式中，`context` 接受 0 至 50，表示每个命中前后各取多少行。文件与计数模式要求 `context=0`。普通检索返回覆盖、跳过、截断和超时信息。
+`output_mode` 可选 `content`、`files`、`count`、`read`、`windows` 和 [`symbols`](#一次搜索读到完整实现)。在返回源码的模式中，`context` 接受 0 至 50，表示每个命中前后各取多少行。文件与计数模式要求 `context=0`。普通检索返回覆盖、跳过、截断和超时信息。
 
 有下一轮模型请求时，`grep` 和兼容的 `search` 还按请求剩余字节选择结果。预算紧张时，普通模式少返回几条完整记录，`read` 模式少返回几个完整命中。`windows` 尽量给后续文件也留出空间，先缩短各文件的完整匹配前缀，再使用路径与行号作为定位提示。返回的源码窗口与 `read_id` 仍来自同一次校验。
 
@@ -20,9 +20,48 @@
 
 `content` 模式下，`matches_per_file` 可设为 1 至 1000，省略时不单独限制每个文件。单文件上限按匹配的物理行计，同一行的多次命中只算一次。前后文仍由 `context` 决定。确认一个文件还有更多匹配后，Sprig 会转到下一个文件，保留所有全局扫描、条数、超时和输出限制。
 
-使用这个选项时，`limited_files` 表示已确认因单文件上限省略匹配行的文件数。只要发生这种省略就会标记 `truncated=true`。恰好达到上限且没有更多匹配的文件不计入。即使 `limited_files=0`，仍要检查全局截断和跳过信息。`windows` 模式的单文件上限仍为 1 至 8。文件名、计数和单文件 `read` 模式不接受该参数。
+使用这个选项时，`limited_files` 表示已确认因单文件上限省略匹配行的文件数。只要发生这种省略就会标记 `truncated=true`。恰好达到上限且没有更多匹配的文件不计入。即使 `limited_files=0`，仍要检查全局截断和跳过信息。`windows` 和 `symbols` 模式的单文件上限为 1 至 8。文件名、计数和单文件 `read` 模式不接受该参数。
 
 在 Windows 上对固定 Click 初始快照运行上述查询，两种方式都返回 6 条匹配。省略单文件限制时覆盖 3 个文件，扫描了 194607 字节。每文件限 1 条时覆盖 6 个文件，扫描了 737939 字节。两次结果均有截断。遍历顺序会影响具体结果。该选项适合先定位多个文件，可能增加扫描量。
+
+## 一次搜索读到完整实现
+
+已知错误提示、常量或调用文本，想看所在函数时，可以在 `grep` 中指定 `output_mode="symbols"`。例如从 Click 的报错文本出发，模型可以在同一次工具调用里看到命令解析逻辑。
+
+```json
+{"pattern":"No such command","literal":true,"path":"src","glob":"*.py","output_mode":"symbols"}
+```
+
+在 [Click 初始快照](repository-task-benchmark.md)中，结果的 `files[0].content` 包含 `src/click/core.py` 第 1936 至 1961 行的编号源码。对应的 `hits` 如下。
+
+```json
+[{"lines":[1960],"symbol":"Group.resolve_command","start_line":1936,"end_line":1961,"symbol_complete":true}]
+```
+
+- `lines` 给出本页选中的命中行。相同声明里的命中归为一组，重叠范围只发送一次。同名声明可用返回的 `symbol_line` 区分。解析依据是命中行所在的最内层可唯一定位的声明，运行时绑定仍需核对。
+- 只有 `symbol_complete=true` 才表示该声明已完整展示。`false` 表示已定位但只返回部分源码。没有 `symbol` 时只能确认命中行。可用 [`read_file(path, symbol_line=命中行)`](named-reads.md#从行号定位实现) 继续读取。`range_complete` 只说明 `ranges` 中列出的物理行完整。
+- 默认每个文件选择首个命中行。`matches_per_file` 可设为 1 至 8，`limit` 限制文件数，最多 8 个。文件内有 `next_cursor` 时，将它作为 `cursor` 传给同一查询，指定该文件的 `path` 并去掉 `glob`。沿用 `symbols` 可继续按声明读取，也可切换到 `read` 只读行窗口。文件版本、查询、匹配设置或 `context` 变化后需重新搜索。外层 `truncated` 和 `skipped_files` 描述整个检索范围。
+- 需要启用 `read_file` 和 `project_map`。搜索和展开复用同一份已校验的内容。一次最多解析 4 个文件，合计不超过 512 KiB。语言不支持、声明位置歧义或超出解析上限时保留普通行窗口。正则超时不返回本次 `symbols` 源码。包含已配置凭据的文件会被排除。
+- 适用目录规则计入请求大小。每文件最多返回 8 段、合计 10,000 行，有可用声明时单文件结果最多 16,384 字节。还受总输出和实际请求大小限制。空间不足时优先留住完整声明，后续文件未用完的空间可补给先前的文件。连首个行窗口也放不下时只给出位置和 `window_omitted=true`。只能对实际看到的代码提议修改，`read_id` 仍需通过版本校验和逐次审批。
+
+### 固定源码与协议对照
+
+2026 年 12 月 23 日在 Windows 上，分别对下文列出的 8 个检索词使用普通 `grep` 后接 `read_file(symbol=...)`，以及一次 `grep(output_mode="symbols", matches_per_file=8)`。两种方法均在 `src` 下按字面值搜索 `*.py`。逐次核对发给本地服务的文件、摘要、函数名和编号源码。
+
+| 固定快照 | 每种方式读全的目标 | 工具调用次数 | 单组工具结果 JSON 字节 | 六种协议组合的 HTTP 请求体总字节 |
+| --- | ---: | ---: | ---: | ---: |
+| Click | 4/4 | 8 → 4 | 7,429 → 5,814 | 679,330 → 441,728 |
+| Requests | 4/4 | 8 → 4 | 14,111 → 12,401 | 722,368 → 483,248 |
+
+每个检索词各开独立会话。Chat Completions、Messages、Responses 分别用 JSON 和流式固定回复，合计 48 组对照。包含最后一次确认已读的请求，HTTP 请求数从 144 降到 96，请求体合计从 1,401,698 字节降到 924,976 字节。这里测量的是固定调用序列的传输量，无法推断模型会选择哪种方式、真实任务通过率或费用。
+
+使用已校验的 [Click](repository-task-benchmark.md) 和 [Requests](requests-task-benchmark.md) 快照目录运行[离线对照](../benchmarks/repositories/search_comparison.py)，无需模型凭据。
+
+```sh
+uv run --locked python -m benchmarks.repositories.search_comparison --click /path/to/click-pinned --requests /path/to/requests-pinned
+```
+
+[逐行回归](../benchmarks/repositories/navigation_checks.py)另用这两个快照中的每条 `raise` 所在文件和该行去掉首尾空白后的文本搜索，每文件最多选 8 个命中。按 Python 语法树独立核对所在函数的范围和全文。Click 首批覆盖 87/95，Requests 首批覆盖 62/63。使用搜索游标继续读取后分别覆盖 95/95 和 63/63。该回归给定了文件与语句，未测试从任务描述找出文件的能力。
 
 ## 从命中行读到所在方法
 

@@ -52,7 +52,9 @@ class ClickRepositoryTests(unittest.TestCase):
 
     def test_source_navigation_at_every_raise(self):
         from benchmarks.repositories.navigation_checks import check_raise_sites
-        self.assertEqual(check_raise_sites(self, driver.bench, self.adapter.files), 95)
+        checked, first_page = check_raise_sites(self, driver.bench, self.adapter.files)
+        self.assertEqual(checked, 95)
+        self.assertGreaterEqual(first_page, 87)
 
     def test_candidate_zero_exit_and_native_stdout_noise_are_rejected_without_export(self):
         candidates = [b"import os; os._exit(0)\n",

@@ -45,6 +45,7 @@ class ScopedReadBudgetTests(unittest.TestCase):
         cases = [
             ("grep", {"path": "lib/a0.py", "pattern": "load", "output_mode": "read"}),
             ("grep", {"path": "lib", "pattern": "load", "output_mode": "windows", "limit": 3, "matches_per_file": 8}),
+            ("grep", {"path": "lib", "pattern": "load", "output_mode": "symbols", "limit": 3, "matches_per_file": 8}),
             ("grep", {"path": "lib", "pattern": "load", "matches_per_file": 5}),
             ("project_map", {"path": "lib", "query": "load", "include_calls": True, "include_source": True}),
         ]
@@ -74,10 +75,14 @@ class ScopedReadBudgetTests(unittest.TestCase):
                             if name == "project_map":
                                 self.assertTrue(result["source_limited"])
                                 self.assertIn("1: def load(x):", result["files"][0]["content"])
-                            elif args.get("output_mode") == "windows":
+                            elif args.get("output_mode") in ("windows", "symbols"):
                                 self.assertEqual(len(visible), 3)
                                 self.assertTrue(all(row["range_complete"] and row["next_cursor"]
                                                     for row in result["files"]))
+                                if args["output_mode"] == "symbols":
+                                    found = next(row for row in result["files"] if row["path"] == "lib/a0.py")
+                                    self.assertTrue(found["hits"][0]["symbol_complete"])
+                                    self.assertIn("2:     return x + 1", found["content"])
                             elif args.get("output_mode") == "read":
                                 self.assertTrue(result["range_complete"] and result["next_cursor"])
                                 self.assertIn("1: def load(x):", result["content"])
@@ -133,6 +138,9 @@ class ScopedReadBudgetTests(unittest.TestCase):
                 return tools.instructions.context(upcoming=tools.upcoming_read_scopes(requests))
 
             future = ("read_file", {"path": "lib/a0.py"}, None)
+            symbols = ("grep", {"path": "lib", "output_mode": "symbols"}, None)
+            self.assertEqual([item["path"] for item in preview(symbols)], ["lib/AGENTS.md"])
+            self.assertEqual(tools.instructions.scopes, {()})
             with patch.object(tools.instructions, "read", wraps=tools.instructions.read) as read:
                 self.assertFalse(preview(("run", {"argv": ["x"]}, None), future))
                 self.assertFalse(preview(("read_file", {"path": "first.py", "image": True}, None), future))
@@ -140,6 +148,8 @@ class ScopedReadBudgetTests(unittest.TestCase):
                 self.assertFalse(preview(("project_map", {"path": "lib", "query": "load"}, None)))
                 self.assertFalse(preview(("read_file", {"path": "lib/missing.py"}, None)))
                 self.assertFalse(preview(("read_file", {"path": "lib/../first.py"}, None)))
+                tools.config = replace(self.cfg, disabled_tools=("project_map",))
+                self.assertFalse(preview(symbols))
                 tools.config = replace(self.cfg, disabled_tools=("read_file",))
                 self.assertFalse(preview(future))
                 tools.config = self.cfg

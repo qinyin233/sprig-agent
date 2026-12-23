@@ -38,7 +38,7 @@ from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
 from .tools import (DISCOVERY_RESULT_BUDGET_ERROR, DISCOVERY_RESULT_FIELDS, FILE_PAGE_BUDGET_ERROR,
                     GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
-                    SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools)
+                    SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools, configured_schema)
 from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .line_patch import patch_format_hint
@@ -78,7 +78,8 @@ Use glob for filenames and project_map for declarations. To inspect callers, giv
 with include_calls and include_source true. Check bindings and truncation. Use targeted reads for gaps.
 read_file takes symbol_line alone for a hit, or with symbol for a definition. Check symbol_complete.
 Use edit_lines with read_id from grep match_reads, reads or edits. Only edit observed lines. Omit display prefixes.
-Grep matches_per_file: content 1-1000, windows 1-8 only. Page via grep read.
+Grep output_mode=symbols reads enclosing code. Check hits[].symbol_complete.
+Grep matches_per_file: content 1-1000, windows/symbols 1-8. Page via read/symbols on one file.
 Use update_plan when available for tasks with multiple stages; skip it for trivial requests.
 Keep the plan current after new guidance. Plan completion is your report, not approval or test evidence.
 For implementation requests, locate the relevant code, reproduce or establish a baseline when useful,
@@ -131,7 +132,7 @@ class Agent:
         self._current_history = None
         self.references = FileReferences(config, tools, self._check_cancelled)
         self._prepared_reference_observations = []
-        self.schemas = [copy.deepcopy(schema) for schema in TOOL_SCHEMAS
+        self.schemas = [configured_schema(config, schema) for schema in TOOL_SCHEMAS
                         if config.tool_enabled(schema["function"]["name"])
                         and (not config.read_only or schema["function"]["name"] not in {"edit_file", "edit_lines", "file_action", "run"})]
         background_jobs = isinstance(tools, Tools) and tools.jobs.enabled()

@@ -105,7 +105,9 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
 
     def test_source_navigation_at_every_raise(self):
         from benchmarks.repositories.navigation_checks import check_raise_sites
-        self.assertEqual(check_raise_sites(self, entry.bench, self.adapter.files), 63)
+        checked, first_page = check_raise_sites(self, entry.bench, self.adapter.files)
+        self.assertEqual(checked, 63)
+        self.assertGreaterEqual(first_page, 62)
 
     def test_three_protocols_json_and_sse_repair_and_run_the_real_external_acceptance(self):
         for protocol in ("chat_completions", "messages", "responses"):

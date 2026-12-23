@@ -1,7 +1,6 @@
 """A fresh, approved and bounded workspace investigation."""
 
 from contextlib import closing, contextmanager
-import copy
 from dataclasses import replace
 from functools import partial
 import json
@@ -13,7 +12,7 @@ from .config import TOOL_NAMES, redact
 from .context import request_size
 from .json_budget import encoded_size
 from .provider import Provider, ProviderError, validate_message
-from .tools import TOOL_SCHEMAS, ToolError, Tools, schema
+from .tools import TOOL_SCHEMAS, ToolError, Tools, configured_schema, schema
 
 READ_TOOLS = frozenset({"list_files", "glob", "grep", "read_file", "project_map"})
 MAX_REQUESTS = 3
@@ -232,7 +231,7 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                            disabled_tools=tuple(name for name in TOOL_NAMES
                                                 if name not in dependencies or not config.tool_enabled(name)))
     object.__setattr__(child_config, "_runtime_credentials", config._runtime_credentials)
-    schemas = [copy.deepcopy(row) for row in TOOL_SCHEMAS
+    schemas = [configured_schema(child_config, row) for row in TOOL_SCHEMAS
                if row["function"]["name"] in READ_TOOLS and child_config.tool_enabled(row["function"]["name"])]
     for row in schemas:
         if row["function"]["name"] == "read_file":

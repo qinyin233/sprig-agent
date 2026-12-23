@@ -328,7 +328,7 @@ class GrepTests(unittest.TestCase):
             self.assertTrue(partial["matches"] and partial["timed_out"])
             self.assertNotIn("match_reads", partial)
             self.assertFalse(tools.read_versions.snapshot())
-        for mode in ("read", "windows"):
+        for mode in ("read", "windows", "symbols"):
             with self.subTest(mode=mode), patch.object(RegexMatcher, "_search", limited):
                 result = self.tools.grep("alpha", "source.py", output_mode=mode)
             self.assertTrue(result["timed_out"] and result["truncated"])

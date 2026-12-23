@@ -517,6 +517,36 @@ class ReadRetentionTests(unittest.TestCase):
         self.assertEqual((self.root / "b.txt").read_bytes(), b"changed\r\n")
         self.assertEqual(json.loads(saved[3]["content"]), result)
 
+    def test_grep_symbols_retain_the_displayed_range_and_revalidate_only_unchanged_content(self):
+        source = self.root / "service.py"
+        source.write_bytes(b"def load():\n    return target()\n\ndef other(): return target()\n")
+        args = {"pattern": "target", "output_mode": "symbols"}
+        with closing(Tools(self.config, self.fail)) as tools:
+            result = tools.execute("grep", args)
+        original, = result["files"]
+        self.assertIn("next_cursor", original)
+        history = self.history()[:2] + [call("find", "grep", args),
+                  {"role": "tool", "tool_call_id": "find", "content": json.dumps(result)}]
+        history.extend({"role": "assistant", "content": "Inspected."} for _ in range(7))
+        visible = (source.name, original["sha256"], original["read_id"])
+        self.assertEqual(list(recent_visible_reads(history, lambda: None)), [visible])
+        compacted, _ = self.compact(history)
+        snapshot, = json.loads(compacted[3]["content"])["files"]
+        self.assertEqual(snapshot["hits"], original["hits"])
+        self.assertEqual(snapshot["content"], "1: def load():\n2:     return target()\n")
+        self.assertNotIn("read_id", snapshot)
+        self.assertNotIn("next_cursor", snapshot)
+        retained = list(recent_visible_reads(compacted, lambda: None, retained={"find"}))
+        self.assertEqual(retained, [(source.name, original["sha256"], None)])
+        with closing(Tools(self.config, self.fail)) as tools:
+            refreshed = tools.revalidate_resume_reads(retained)
+            self.assertNotEqual(refreshed[visible[:2]], original["read_id"])
+            source.write_bytes(source.read_bytes() + b"# changed outside the returned window\n")
+            self.assertFalse(tools.revalidate_resume_reads(retained))
+        for wrong in ({"output_mode": "windows"}, {"path": "other"}):
+            history[2] = call("find", "grep", {**args, **wrong})
+            self.assertEqual(list(recent_visible_reads(history, lambda: None)), [])
+
     def test_map_source_windows_are_scoped_observations_and_compact_without_old_handles(self):
         source = self.root / "source.py"
         source.write_text("def target():\n return 1\n", encoding="utf-8")
