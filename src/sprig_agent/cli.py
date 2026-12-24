@@ -845,7 +845,7 @@ def main(argv=None):
         if change_dir:
             emit("Exact edit backups persist locally (not encrypted). Only file-tool edits can be undone; commands are not tracked.")
         ask = (lambda questions: terminal_questions(questions, budget=config.max_output, secrets=key)) if sys.stdin.isatty() else None
-        tools = Tools(config, confirm, emit_output=emit_delta, history=history, ask=ask)
+        tools = Tools(config, confirm, emit_output=emit_delta, history=history, ask=ask, review_line_endings=True)
         provider = Provider(config)
         def runtime_event(event):
             if event.phase in {"model", "check", "finished"}:

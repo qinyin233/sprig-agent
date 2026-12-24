@@ -223,7 +223,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                     return {"error": "benchmark verifier changed; run is invalid"}
                 return result
 
-        tools = MeasuredTools(config, fresh_approval)
+        tools = MeasuredTools(config, fresh_approval, review_line_endings=True)
         argument_errors = []
 
         def record_rejection(event):

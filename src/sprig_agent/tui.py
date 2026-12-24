@@ -455,7 +455,8 @@ class SprigApp(App[int]):
         history = None
         try:
             history = ChangeHistory(config, change_dir)
-            self.tools = UiTools(config, self.confirm, self.cancel_event, self.emit_command, history=history, ask=self.ask_questions)
+            self.tools = UiTools(config, self.confirm, self.cancel_event, self.emit_command, history=history,
+                                 ask=self.ask_questions, review_line_endings=True)
         except BaseException:
             if history:
                 history.close()

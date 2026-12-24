@@ -49,6 +49,13 @@ class ToolDiagnostics:
             summary["read_id_available"] = (isinstance(read_id, str) and len(read_id) <= 64
                                             and re.fullmatch(r"r[0-9a-f]{12}-[1-9][0-9]*", read_id) is not None)
         failure = result.get("edit_failure")
+        if (name == "edit_lines" and result.get("approved") is True and result.get("changed") is True
+                and not summary["error"]):
+            detail = result.get("added_line_endings")
+            indices = detail.get("edits") if isinstance(detail, dict) else None
+            if (isinstance(indices, list) and 1 <= len(indices) <= 32
+                    and all(type(i) is int and 1 <= i <= 32 for i in indices)):
+                summary["added_line_endings"] = len(indices)
         if name == "patch_files":
             for key in ("requested_files", "changed_files", "unchanged_files", "stopped_file"):
                 if type(result.get(key)) is int and 0 <= result[key] <= 16:

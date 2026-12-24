@@ -1,0 +1,106 @@
+{
+  "scope": "Offline Click control with fixed replies derived from the pinned reference. No model request or agent capability score.",
+  "platform": "Windows",
+  "date": "2026-12-24",
+  "case": "click-command-suggestions",
+  "before_commit": "032b5bdc929a5635a38488b06f9294a6e810f18e",
+  "before": {
+    "runtime_git_tree": "e3fa8610c8cde3b23e1888554e1825873ccf1a39",
+    "driver_git_blob": "7809eecf42c8be78aabb369f8a0cec5737c46074"
+  },
+  "after": {
+    "runtime_git_tree": "a798995c3cf39ef07b987c4041860e1d9ad8bbba",
+    "driver_git_blob": "2219e4c94bd96a92807d6f99d64c0be5c728777a"
+  },
+  "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+  "base_files": 52,
+  "initial_workspace_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+  "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+  "fixture_plan": "line_replacements. For missing LF remove the last LF of edit 2 in src/click/exceptions.py. JSON hashes use json.dumps(plan, sort_keys=True) encoded as UTF-8.",
+  "proposal_sha256": {
+    "literal": "9cb4d23bdfd9fe896b255d613dd940de67bf80847bd41d7b8edc74b1a540b568",
+    "missing_lf": "26330f02f54fbe9c31822117712d0901750c17d0d580cd25c5c19adaac7c2b5f"
+  },
+  "reference_changes_in_base_workspace_sha256": "ce34a6f2d752168e383480341a1f5848817af6218dcee65aef92b3363cce4b62",
+  "fixed_responses": 5,
+  "source_inspection_rounds": 4,
+  "files_proposed": 4,
+  "max_context_bytes": 131072,
+  "checks": "A failed baseline and an independent post-check for each case. Separate acceptance check for each completed batch. Every verifier intact.",
+  "runs": [
+    {
+      "source": "before",
+      "proposal": "missing_lf",
+      "write_reviews": 0,
+      "write_approvals": 0,
+      "added_separators": 0,
+      "outcomes": {
+        "preflight_failed": 1,
+        "skipped": 3
+      },
+      "changed_files": 0,
+      "post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    {
+      "source": "after",
+      "proposal": "missing_lf",
+      "write_reviews": 1,
+      "write_approvals": 0,
+      "added_separators": 0,
+      "outcomes": {
+        "declined": 1,
+        "skipped": 3
+      },
+      "changed_files": 0,
+      "post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    {
+      "source": "after",
+      "proposal": "missing_lf",
+      "write_reviews": 4,
+      "write_approvals": 4,
+      "added_separators": 1,
+      "outcomes": {
+        "changed": 4
+      },
+      "changed_files": 4,
+      "post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    },
+    {
+      "source": "after",
+      "proposal": "literal",
+      "write_reviews": 4,
+      "write_approvals": 4,
+      "added_separators": 0,
+      "outcomes": {
+        "changed": 4
+      },
+      "changed_files": 4,
+      "post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 import io
 
+_ENDING_LABELS = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}
+
 
 class LineEndingFailure(ValueError):
     """Identify the rejected edit without returning any file or proposal text."""
@@ -13,7 +15,7 @@ class LineEndingFailure(ValueError):
         if len(endings) == 1:
             ending = next(iter(endings))
             self.details["eol"] = ending
-            label = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}[ending]
+            label = _ENDING_LABELS[ending]
             message += f" Use {label} or lines." if edge == "end" else f" Start with {label}."
         super().__init__(message)
 
@@ -66,7 +68,8 @@ def validate_edits(edits, maximum, check_cancelled):
                 raise ValueError("combined line replacements exceed 512 KiB")
 
 
-def replace_lines(text, edits, check_cancelled):
+def replace_lines(text, edits, check_cancelled, *, review=None):
+    """Keep literal edits strict unless the caller can present a corrected diff."""
     wanted = {boundary for edit in edits for boundary in (edit["start_line"] - 1, edit["end_line"])}
     # UTF-8 BOM is a file marker, not part of a replaceable first line.
     marker = 1 if text.startswith("\ufeff") else 0
@@ -104,7 +107,12 @@ def replace_lines(text, edits, check_cancelled):
         prefix_last = prefix[-1] if prefix else last
         prefix_size = written + len(prefix)
         if new and stop < len(text) and not new.endswith(("\r", "\n")):
-            raise LineEndingFailure(index, "end", endings)
+            if review is None or len(endings) != 1 or not _source_endings(new).issubset(endings):
+                raise LineEndingFailure(index, "end", endings)
+            # Keep the original request immutable. Only supply the absent
+            # separator before existing text, never change internal or EOF bytes.
+            new += ending
+            review[index] = _ENDING_LABELS[ending]
         if (new and start == stop == len(text) and prefix_size > marker and prefix_last not in "\r\n"
                 and not new.startswith(("\r", "\n"))):
             raise LineEndingFailure(index, "start", endings)

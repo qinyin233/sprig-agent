@@ -183,8 +183,10 @@ def protected(name):
 
 
 class Tools:
-    def __init__(self, config, approve, cancel_event=None, emit_output=None, history=None, *, ask=None):
+    def __init__(self, config, approve, cancel_event=None, emit_output=None, history=None, *, ask=None,
+                 review_line_endings=False):
         self.config, self.approve = config, approve
+        self.review_line_endings = review_line_endings is True
         self._conversation_version = 0
         self.cancel_event = cancel_event
         self.ask = ask
@@ -2291,10 +2293,21 @@ class Tools:
 
     @staticmethod
     def _diff(path, before, after):
-        return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
-                       for line in difflib.unified_diff((before or "").splitlines(True), (after or "").splitlines(True),
-                                                       fromfile=path if before is not None else "/dev/null",
-                                                       tofile=path if after is not None else "/dev/null"))
+        # Use the same CR/LF/CRLF coordinates as read_file and edit_lines.
+        def physical_lines(text):
+            return io.StringIO(text or "", newline="").readlines()
+
+        def display(line):
+            if line.endswith("\n"):
+                return line
+            # A display LF alone would make CR look like a literal CRLF.
+            marker = "CR line ending" if line.endswith("\r") else "No newline at end of file"
+            return f"{line}\n\\ {marker}\n"
+
+        diff = difflib.unified_diff(physical_lines(before), physical_lines(after),
+                                    fromfile=path if before is not None else "/dev/null",
+                                    tofile=path if after is not None else "/dev/null")
+        return "".join(map(display, diff))
 
     def _snapshot(self, fd, name):
         try:
@@ -2475,7 +2488,7 @@ class Tools:
             return {"error": "read_id is not valid for this file/current run; read_file again", "changed": False,
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
         try:
-            result = self.edit_file(path, sha256=digest, line_edits=edits, line_patch=patch)
+            result = self._edit_file(path, sha256=digest, line_edits=edits, line_patch=patch, read_id=read_id)
         except (PatchFailure, LineEndingFailure) as failure:
             if isinstance(failure, LineEndingFailure) and patch is not _MISSING:
                 # Parsed hunks correspond one-to-one to replacements. A patch has no new/lines fields.
@@ -2519,7 +2532,7 @@ class Tools:
         return self._edit_file(path, old, new, edits=edits, sha256=sha256, line_edits=line_edits, line_patch=line_patch)
 
     def _edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING,
-                   line_edits=_MISSING, line_patch=_MISSING, repair=None):
+                   line_edits=_MISSING, line_patch=_MISSING, repair=None, read_id=None):
         self._require_tool("edit_file")
         if self.config.read_only:
             return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
@@ -2569,6 +2582,7 @@ class Tools:
                 raise ToolError("combined edits exceed 512 KiB")
         parts = self._parts(path)
         rules = self.instructions.prepare_action(parts[:-1])
+        added_endings = None
         with self._parent(path) as (fd, name):
             before_raw, before_stat = self._snapshot(fd, name)
             before = self._decode(before_raw or b"")
@@ -2586,7 +2600,9 @@ class Tools:
                             "edit_failure": {"reason": "stale_revision"}}
                 if line_patch is not _MISSING:
                     line_edits = parse_edits(before, line_patch, MAX_FILE, self._check_cancelled)
-                after = replace_lines(before, line_edits, self._check_cancelled)
+                elif read_id is not None and self.review_line_endings and self.instructions.model_action_active:
+                    added_endings = {}
+                after = replace_lines(before, line_edits, self._check_cancelled, review=added_endings)
             elif before_stat is None:
                 if multiple:
                     raise ToolError("edits require an existing file")
@@ -2632,6 +2648,13 @@ class Tools:
             diff = self._diff(path, before if before_stat else None, after)
             config, version = self.config, self._conversation_version
             label = f" (combined edit_lines calls {', '.join(map(str, calls))})" if calls else ""
+            adjustment = None
+            if added_endings:
+                ending = next(iter(added_endings.values()))
+                adjustment = {"eol": ending, "edits": sorted(added_endings)}
+                noun = "edit" if len(added_endings) == 1 else "edits"
+                indices = ", ".join(map(str, adjustment["edits"]))
+                label += f"\nPreview adds {ending} after {noun} {indices} to keep the following text on a separate line."
             operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
             if not self.request_approval(f"{operation} {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
@@ -2651,6 +2674,12 @@ class Tools:
             if self._edit_batch is not None:
                 self._edit_batch.check_pending(self)
             self._check_cancelled()
+            if self.config is not config or self._conversation_version != version:
+                raise ToolError("edit owner or policy changed during approval; request a fresh diff")
+            if read_id is not None:
+                self._require_tool("edit_lines")
+                if self.read_versions.resolve(read_id, parts) != sha256:
+                    raise ToolError("read_id expired during approval; read the file again and request a fresh diff")
             self.read_versions.discard(parts)
             mode = stat.S_IMODE(before_stat.st_mode) & 0o777 if before_stat else 0o600
             self.history.begin_edit(path, before_raw, data, mode, self._revision(before_stat),
@@ -2688,6 +2717,10 @@ class Tools:
                 result["read_id"] = new_id
                 if not by_line and fits({**result, "sha256": written_digest}):
                     result["sha256"] = written_digest
+        if adjustment:
+            candidate = {**result, "added_line_endings": adjustment}
+            if len(json.dumps(redact(candidate, config.secrets), ensure_ascii=False).encode()) <= config.max_output:
+                result = candidate
         return result
 
     def mcp(self, action="status", **arguments):

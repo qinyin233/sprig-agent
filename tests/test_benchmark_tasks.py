@@ -384,6 +384,36 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(row["files_read"] == 1 and not row["truncated"] for row in records))
         self.assertNotIn("private-query", json.dumps(report))
 
+    def test_fixed_router_proposal_can_be_reviewed_and_checked_in_two_rounds(self):
+        from tests.test_tui import call
+        case = suite.cases()["py-late-router"]
+        offset = case["padding_lines"]
+        prompts = []
+
+        class Router:
+            def __init__(self, config):
+                self.first = True
+
+            def complete(self, messages, tools, on_text=None):
+                if self.first:
+                    self.first = False
+                    return call("read", "read_file", {"path": "routing.py", "offset": offset + 1})
+                source = json.loads(messages[-1]["content"])
+                replacement = ("    for prefix, handler in sorted(routes, key=lambda item: -len(item[0])):\n"
+                               "        if path == prefix or path.startswith(prefix.rstrip('/') + '/'):")
+                return call("edit", "edit_lines", {"path": "routing.py", "read_id": source["read_id"],
+                            "edits": [{"start_line": offset + 2, "end_line": offset + 3, "new": replacement}]})
+
+        report = benchmark.run_case(case, {"model": "offline", "max_steps": 2, "check_after_edit": True},
+                                    provider_factory=Router, confirm=lambda prompt: prompts.append(prompt) or True)
+        self.assertTrue(report["acceptance_passed"])
+        self.assertTrue(report["verifier_intact"])
+        self.assertEqual([prompt.split()[0] for prompt in prompts], ["WRITE", "RUN"])
+        self.assertIn("Preview adds LF after edit 1", prompts[0])
+        self.assertEqual(report["work"]["first_change_step"], 2)
+        self.assertEqual(report["tools"][1]["diagnostics"]["added_line_endings"], 1)
+        self.assertNotIn("sorted(routes", json.dumps(report))
+
     def test_missing_line_ending_diagnostic_records_only_the_known_category_and_source(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics
         row = ToolDiagnostics().record("edit_lines", {}, {"error": "private-error", "edit_failure": {
@@ -392,6 +422,20 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(row["revision_source"], "read_id")
         self.assertNotIn("private", json.dumps(row))
         self.assertNotIn("index", row)
+
+    def test_line_ending_review_diagnostics_report_only_a_bounded_count_on_success(self):
+        from benchmarks.clients.tool_diagnostics import ToolDiagnostics
+        tracker = ToolDiagnostics()
+        result = {"approved": True, "changed": True,
+                  "added_line_endings": {"eol": "private", "edits": [1, 3]}}
+        self.assertEqual(tracker.record("edit_lines", {}, result),
+                         {"approved": True, "error": False, "added_line_endings": 2})
+        for field in ({"error": "private"}, {"approved": False}, {"changed": False},
+                      {"added_line_endings": {"edits": [True]}},
+                      {"added_line_endings": {"edits": [1] * 33}}):
+            row = tracker.record("edit_lines", {}, {**result, **field})
+            self.assertNotIn("added_line_endings", row)
+            self.assertNotIn("private", json.dumps(row))
 
     def test_patch_format_diagnostics_allow_only_known_issues(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics
