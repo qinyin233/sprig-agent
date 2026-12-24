@@ -1165,7 +1165,7 @@ class SprigApp(App[int]):
                     if "error" in catalog or page and "error" in page:
                         result["error"] = catalog.get("error") or page["error"]
                     message = "历史文件差异审阅；主草稿保留，未重新验收"
-                elif name in {"changes", "undo", "redo", "undo-batch", "redo-batch", "undo-to", "redo-to",
+                elif name in {"changes", "repair", "undo", "redo", "undo-batch", "redo-batch", "undo-to", "redo-to",
                               "discard-history", "requirement-revert"}:
                     if name == "requirement-revert":
                         result = self.agent.revert_requirement(self.messages, **arguments)
@@ -1176,6 +1176,8 @@ class SprigApp(App[int]):
                         # make a successful file restoration appear verified.
                         self.ui_call(self.invalidate_task)
                         status, message = 2, "本地文件已变更；先前验收失效，请检查并重新验收"
+                        if name == "repair" and result.get("changed"):
+                            message = "已写入修复。用 /verify 重新验收，或用 /undo 单独撤销修复。"
                     self.agent.record_workspace_change(self.messages, result)
                 elif name == "attach":
                     self.messages, result = self.agent.attach_files(arguments["paths"], self.messages)
@@ -2144,6 +2146,7 @@ class SprigApp(App[int]):
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
                         "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
+                        "/repair 从最近一次 Python 编辑恢复误删的导入或末尾返回行。逐次批准，用 /verify 复验。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"
                         "/save [名称] /restore [名称] /delete [名称]\n"
@@ -2438,6 +2441,7 @@ class SprigApp(App[int]):
             (self.action_cancel if command == "/cancel" else self.action_quit)()
             return
         actions = {"/continue": "continue", "/new": "new", "/map": "map", "/git": "git", "/diff": "diff",
+                   "/repair": "repair",
                    "/context": "context-budget", "/usage": "usage", "/compact": "compact",
                    "/changes": "changes", "/undo": "undo", "/redo": "redo", "/undo-batch": "undo-batch", "/redo-batch": "redo-batch", "/discard-history": "discard-history",
                    "/undo-to": "undo-to", "/redo-to": "redo-to",
@@ -2508,7 +2512,7 @@ class SprigApp(App[int]):
         self.local_control(event.button.id)
 
     def local_control(self, identity):
-        if self.config.read_only and identity in {"diff", "git", "undo", "redo", "undo-batch", "redo-batch"}:
+        if self.config.read_only and identity in {"diff", "git", "repair", "undo", "redo", "undo-batch", "redo-batch"}:
             self.append("\n只读模式禁止命令和文件修改。\n")
             return
         if identity == "send":
@@ -2547,7 +2551,7 @@ class SprigApp(App[int]):
                 self.restore()
             elif identity == "sessions":
                 self.start(local=("sessions", {}))
-            elif identity in {"changes", "undo", "redo", "undo-batch", "redo-batch", "discard-history"}:
+            elif identity in {"changes", "repair", "undo", "redo", "undo-batch", "redo-batch", "discard-history"}:
                 self.start(local=(identity, {}))
             elif identity == "review-changes":
                 self.choose_change_review()

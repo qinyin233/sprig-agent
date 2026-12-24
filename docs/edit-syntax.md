@@ -50,13 +50,25 @@ CLI 和 TUI 共用 `[syntax; parser observations, not acceptance]` 输出。诊�
 [Click 的一次改动](live-evaluation-click-regressions-20261224.md)修复了 7 个原始用例，却删除了一行导入和正常路径的返回语句。新文件能解析，函数签名也没变。用相同文件回放时，终端给出以下提示。
 
 ```text
-[Python API review] "src/click/core.py" L769 uses import removed from old L29 | L1962 method may fall through (old return L1961)
+[Python API review] "src/click/core.py" L769 uses import removed from old L29 | L1962 method may fall through (old return L1961) | try /repair to review the latest edit locally
 ```
 
 - `still_referenced` 指向新文件中仍使用该名字的第一行和旧文件中的导入行。先确认是否有替代绑定，再决定是否恢复导入。只比较模块顶层直接导入，识别别名、点号导入和常见局部绑定。跳过注解和直接的 `if TYPE_CHECKING` 分支。遇到星号导入、超过 512 个导入名或扫描超出 10 万个节点时放弃这类判断，保留独立的签名检查。
 - `final_return_removed` 指向新函数末尾和旧文件中的返回行。如果公开函数或方法原先以返回值结束，现在以无 `else` 的条件分支、赋值、调用或 `pass` 等结束，正常路径可能隐式返回 `None`。建议同时测试正常路径和错误路径。明确返回 `None`、直接抛错及不能简单判断的循环、异常处理等结尾不触发该提示。
 
 这些观察不能确认错误。动态绑定、条件赋值、生成器和不会返回的调用都可能影响结论。Sprig 不会自动放回删除的内容。下一次修复仍显示单独的差异，用户可以拒绝。
+
+### 本地修复最近一次编辑
+
+在 TUI 或 CLI 连续对话中，等当前任务停止后操作。即使模型已用完本轮步数，也可以使用这些命令。
+
+1. 用 `/changes` 确认最后一条记录是目标文件，必要时用 `/changes show latest` 复查差异。
+2. 输入 `/repair` 并按 Enter。Sprig 比较最后一次编辑的前后备份，只提出插行。检查 `REPAIR` 差异，尤其留意重新引入的依赖和旧变量在新函数中是否仍然有效。可以拒绝整份差异。
+3. 批准写入后，原验收结论失效。已配置检查时输入 `/verify`，单独批准执行。需要退回时用 `/undo`，只撤销本次修复。
+
+模型无法调用 `/repair`。命令不请求模型，也不运行项目代码。它只检查最近一条记录，不会跨过无关修改寻找旧补丁。必须是现有 Python 文件的编辑，当前内容和文件身份都要匹配备份。刚撤销后仍有可重做记录时不允许修复，以免清空重做历史。只读、禁用相关文件工具、隐私限制、未结束的后台任务和未决备份都会阻止操作。批准后重新检查路径、规则、备份和当前文件，候选无法解析时不写入。
+
+仅处理完整的单行导入或带值的末尾 `return`。导入行之前、返回行之后的对应内容需要分别保持一致。遇到多名称导入、行内注释、分号、超过 256 个字符的行、超过 16,384 行的文件、提示有省略或位置冲突时放弃提案。看到风险提示不保证一定能生成差异。详见 [Click 回放结果](live-evaluation-click-regressions-20261224.md#最后一轮模型选择和本地修复)。
 
 ### 提示的范围
 
@@ -66,7 +78,7 @@ CLI 和 TUI 共用 `[syntax; parser observations, not acceptance]` 输出。诊�
 
 ### 如何复核
 
-在仓库根目录运行 `uv run --locked python -m unittest tests.test_python_api -v`。本地回环测试覆盖 Chat Completions、Messages 和 Responses 的流式与非流式请求。脚本模型先改错关键字，通过独立编译检查后收到风险提示，再申请第二次编辑。这验证了反馈和审批流程，真实模型是否采纳还需单独评估。
+在仓库根目录运行 `uv run --locked python -m unittest tests.test_python_api tests.test_changes -v`。本地回环测试覆盖 Chat Completions、Messages 和 Responses 的流式与非流式请求。脚本模型先改错关键字，通过独立编译检查后收到风险提示，再申请第二次编辑。这验证了反馈和审批流程，真实模型是否采纳还需单独评估。
 
 另一个用例在首次编辑中删除三个旧定义、一个仍需使用的导入和正常返回语句。编辑后检查失败，最后一次请求仍收到两类位置提示。固定回复用写入后的版本标识提出修复，第二次批准和最终行为检查分别进行。TUI 用例另行验证拒绝修复后保留上次获批的内容。
 

@@ -1,0 +1,60 @@
+"""Suggest only single-line insertions from the user's latest exact edit backup."""
+import ast
+import warnings
+
+
+def _physical_lines(text):
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.split("\n") if normalized.count("\n") < 16384 else None
+
+
+def _single_statement(line, is_import):
+    if not line or len(line) > 256 or ";" in line or "#" in line:
+        return False
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        statements = ast.parse(line.lstrip()).body
+    if len(statements) != 1:
+        return False
+    node = statements[0]
+    if is_import:
+        return (line == line.lstrip() and isinstance(node, (ast.Import, ast.ImportFrom))
+                and len(node.names) == 1)
+    return line != line.lstrip() and isinstance(node, ast.Return) and node.value is not None
+
+
+def repair_edits(before, after, review):
+    """Return one set of insertions in current line coordinates, or no proposal."""
+    changes = [item for item in (review or {}).get("changes", ())
+               if item["kind"] == "import" or item["change"] == "final_return_removed"]
+    if not changes or review["omitted"]:
+        return []
+    old, new = _physical_lines(before), _physical_lines(after)
+    if not old or not new:
+        return []
+    sites = {}
+    for item in changes:
+        previous = item["before_line"]
+        if not 1 <= previous <= len(old):
+            return []
+        line = old[previous - 1]
+        is_import = item["kind"] == "import"
+        try:
+            if not _single_statement(line, is_import):
+                return []
+        except (MemoryError, RecursionError, SyntaxError, ValueError, Warning):
+            return []
+        # The prefix before an import and the suffix after a return must still
+        # match the backup. Do not guess new positions by searching for text.
+        if is_import:
+            start = previous
+            if old[:start - 1] != new[:start - 1] or start > len(new):
+                return []
+        else:
+            start = item["line"] + 1
+            if start > len(new) or new[start - 1:] != old[previous:]:
+                return []
+        if start in sites:
+            return []
+        sites[start] = line
+    return [{"start_line": start, "end_line": start - 1, "lines": [sites[start]]} for start in sorted(sites)]

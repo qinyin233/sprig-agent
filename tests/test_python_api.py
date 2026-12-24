@@ -538,6 +538,41 @@ class ApiReviewTuiTests(unittest.IsolatedAsyncioTestCase):
     click = ui.TuiTests.click
     send_text = ui.TuiTests.send_text
 
+    async def test_enter_repairs_a_dropped_return_without_spending_another_reply(self):
+        original = "def get(value):\n    if not value: raise ValueError\n    return value\n"
+        edited = original.removesuffix("    return value\n")
+        path = self.root / "lib.py"
+        path.write_bytes(original.encode())
+        check = (sys.executable, "-I", "-B", "-c",
+                 "import runpy; assert runpy.run_path('lib.py')['get'](5) == 5")
+        self.config = replace(self.config, checks=(check,), max_steps=1)
+        provider = ScriptedProvider([call("edit", "edit_file", {"path": path.name, "old": original, "new": edited})])
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.send_text(pilot, "Simplify get")
+            for _ in range(2):
+                await self.until(pilot, lambda: isinstance(app.screen, ui.ApprovalScreen))
+                previous = app.screen
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: app.screen is not previous)
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual(app.last_status, 2)
+            for choice in ("reject", "approve"):
+                await self.send_text(pilot, "/repair")
+                await self.until(pilot, lambda: isinstance(app.screen, ui.ApprovalScreen))
+                self.assertIn("+    return value", app.screen.description)
+                await self.click(pilot, "#" + choice)
+                await self.until(pilot, lambda: not app.busy)
+                self.assertEqual(path.read_bytes(), (edited if choice == "reject" else original).encode())
+                self.assertEqual(app.last_status, 2)
+            self.assertIn("repair of", app.messages[-1]["content"])
+            await self.send_text(pilot, "/verify")
+            await self.until(pilot, lambda: isinstance(app.screen, ui.ApprovalScreen))
+            await self.click(pilot, "#approve")
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual(app.last_status, 0)
+            self.assertEqual(len(provider.calls), 1)
+
     async def test_return_warning_leaves_the_repair_as_a_separate_rejectable_diff(self):
         original = "def get(value):\n    if not value: raise ValueError\n    return value\n"
         proposal = original.replace("    return value\n", "")

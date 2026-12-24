@@ -2342,6 +2342,8 @@ class Tools:
             self._check_cancelled()
             if action == "changes":
                 result = self.history.summary()
+            elif action == "repair":
+                result = self._repair_latest()
             elif action == "discard-history":
                 description = "DISCARD exact edit backups (workspace files unchanged). Undo/redo will no longer be available.\n" + json.dumps(self.history.summary(), ensure_ascii=False)
                 if not self.request_approval(description):
@@ -2358,6 +2360,48 @@ class Tools:
             return redact(result, self.config.secrets)
         except (OSError, ToolError, ChangeError, ValueError) as exc:
             return {"error": redact(str(exc), self.config.secrets)}
+
+    def _repair_latest(self):
+        """Local command only. Create a new, undoable edit from the latest backup."""
+        for tool in ("read_file", "edit_file", "edit_lines"):
+            self._require_tool(tool)
+        if self.config.read_only:
+            return {"approved": False, "changed": False, "error": "read-only mode blocks repairs"}
+        if self.jobs.unsettled() or self._edit_batch or self._edit_preview or getattr(self, "_restoring_batch", False):
+            raise ToolError("wait for other operations before requesting a repair")
+        record, revision = self.history.plan("undo")
+        path = record["path"]
+        if self.history.state["cursor"] != len(self.history.state["records"]):
+            raise ToolError("repair would discard redo history; review /changes first")
+        if (language_for(path) != "python" or record.get("origin") or record.get("reverts")
+                or record["before"] is None or record["after"] is None):
+            raise ToolError("repair needs an edit of an existing Python file at the top of /changes")
+        try:
+            result = self._edit_file(path, repair=(record, revision, self.jobs.revision))
+        except (ChangeError, OSError) as exc:
+            if not self.history.state["pending"]:
+                raise
+            return {"action": "repair", "approved": True, "changed": False, "path": path,
+                    "outcome": "uncertain", "error": "Inspect the file and pending backup before continuing: " + str(exc)}
+        if not result["changed"]:
+            return result
+        return {"action": "repair", "path": path, "approved": True, "changed": True,
+                "note": "Use /verify to recheck, or /undo to revert just this repair."}
+
+    def _repair_lines(self, path, repair, raw, info):
+        from .python_repair import repair_edits
+        record, revision, _ = repair
+        if info is None or self._revision(info) != revision or raw != unpack(record["after"]):
+            raise ToolError("file changed outside the recorded edit; repair blocked")
+        old, current = self._decode(unpack(record["before"])), self._decode(raw)
+        if any(secret in old or secret in current for secret in self.config.secrets):
+            raise ToolError("repair unavailable for protected content")
+        with self.collect_api_reviews():
+            _, review = self._edit_syntax(path, old, current, raw)
+        edits = repair_edits(old, current, review)
+        if not edits:
+            raise ToolError("no unambiguous single-line repair for the latest edit")
+        return edits
 
     def _restore_change(self, action, *, before_write=None, description_prefix=""):
         self._require_tool("edit_file")
@@ -2464,12 +2508,18 @@ class Tools:
         return report, review.report if review else None
 
     def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING, line_edits=_MISSING, line_patch=_MISSING):
+        return self._edit_file(path, old, new, edits=edits, sha256=sha256, line_edits=line_edits, line_patch=line_patch)
+
+    def _edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING,
+                   line_edits=_MISSING, line_patch=_MISSING, repair=None):
         self._require_tool("edit_file")
         if self.config.read_only:
             return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
         multiple = edits is not _MISSING
         by_line = line_edits is not _MISSING or line_patch is not _MISSING
-        if by_line:
+        if repair:
+            replacements = []
+        elif by_line:
             if multiple or old is not _MISSING or new is not _MISSING:
                 raise ToolError("choose old/new, edits, or sha256 plus line_edits")
             if sha256 is _MISSING:
@@ -2516,7 +2566,11 @@ class Tools:
             before = self._decode(before_raw or b"")
             if self._edit_batch is not None:
                 self._edit_batch.check_source(self, parts, before_raw, before_stat)
-            if by_line:
+            if repair:
+                line_edits = self._repair_lines(path, repair, before_raw, before_stat)
+                validate_edits(line_edits, MAX_FILE, self._check_cancelled)
+                after = replace_lines(before, line_edits, self._check_cancelled)
+            elif by_line:
                 if before_stat is None:
                     raise ToolError("line_edits require an existing file")
                 if hashlib.sha256(before_raw).hexdigest() != sha256:
@@ -2570,11 +2624,18 @@ class Tools:
             diff = self._diff(path, before if before_stat else None, after)
             config, version = self.config, self._conversation_version
             label = f" (combined edit_lines calls {', '.join(map(str, calls))})" if calls else ""
-            if not self.request_approval(f"WRITE {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
+            operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
+            if not self.request_approval(f"{operation} {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
             # Parse only the already approved proposal, before side effects.
             # Cancellation and fresh identity checks still precede the write.
             syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
+            if repair:
+                if (self.config is not config or self._conversation_version != version or self.jobs.unsettled()
+                        or self.jobs.revision != repair[2] or self.history.plan("undo") != repair[:2]):
+                    raise ToolError("repair context changed; request a new diff")
+                if not syntax or syntax["after"]["status"] != "parsed":
+                    raise ToolError("could not validate Python syntax; repair was not written")
             # Recheck after approval: an editor may have changed the file while the user read the diff.
             self._parts(path)
             self.instructions.recheck_action(parts[:-1], rules)

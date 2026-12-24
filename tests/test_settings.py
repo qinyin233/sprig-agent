@@ -33,7 +33,10 @@ class SettingsTests(unittest.TestCase):
         self.root.mkdir()
         self.path = self.parent / "config.toml"
         self.secret = "fixture-key-never-a-real-credential"
-        self.environment = patch.dict(os.environ, {}, clear=True)
+        # A cold TLS context can fail on Windows without SystemRoot, even
+        # when urllib builds a handler for a loopback HTTP fixture.
+        system = {"SystemRoot": os.environ["SystemRoot"]} if os.name == "nt" and "SystemRoot" in os.environ else {}
+        self.environment = patch.dict(os.environ, system, clear=True)
         self.environment.start()
         self.addCleanup(self.environment.stop)
         home = patch("pathlib.Path.home", return_value=self.parent)

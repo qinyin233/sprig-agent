@@ -273,6 +273,9 @@ def summary(review):
         labels.append(label)
     if review["omitted"]:
         labels.append(f"+{review['omitted']} more")
+    elif any(change["kind"] == "import" or change["change"] == "final_return_removed"
+             for change in review["changes"]):
+        labels.append("try /repair to review the latest edit locally")
     return " | ".join(labels)
 
 

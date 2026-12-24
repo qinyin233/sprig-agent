@@ -295,6 +295,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/repro [OFFSET] lists fixed-check failures. Use show, source, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
+                emit("/repair proposes missing imports or a final return from the latest Python edit. Check the diff, then use /verify.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
@@ -486,7 +487,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     emit("Change review cancelled; conversation and workspace retained. No model request sent.")
                 except ValueError as error:
                     emit(redact(str(error), agent.config.secrets))
-            elif (task in {"/changes", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
+            elif (task in {"/changes", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
                   or task.split(None, 1)[0] in {"/undo-to", "/redo-to"}):
                 command, *target = task.split(None, 1)
                 result = agent.tools.change_action(command[1:], **({"target": target[0]} if target else {}))

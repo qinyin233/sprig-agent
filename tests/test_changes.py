@@ -64,6 +64,134 @@ class ChangeTests(unittest.TestCase):
         self.assertNotIn("second", json.dumps(summary))
         self.assertIn("error", tools.execute("undo", {}))
 
+    def test_local_repair_keeps_requested_work_and_is_independently_undoable(self):
+        original = ("from os import getcwd\r\n"
+                    "def cwd(ok):\r\n    if not ok: raise KeyError\r\n    return getcwd()\r\n")
+        edited = ("import sys\r\n"
+                  "def cwd(ok):\r\n    if not ok:\r\n        raise ValueError(sys.version, getcwd())\r\n")
+        fixed = "from os import getcwd\r\n" + edited + "    return getcwd()\r\n"
+        path = self.root / "cwd.py"
+        path.write_bytes(original.encode())
+        tools = self.tools()
+        self.edit(tools, path.name, original, edited)
+        self.assertIn("error", tools.execute("repair", {}))
+        self.assertEqual(len(self.prompts), 1)
+        result = tools.change_action("repair")
+        self.assertTrue(result.get("changed"), result)
+        self.assertEqual(result["action"], "repair")
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn("REPAIR", self.prompts[-1])
+        self.assertIn("+from os import getcwd", self.prompts[-1])
+        self.assertIn("+    return getcwd()", self.prompts[-1])
+        self.assertEqual(path.read_bytes(), fixed.encode())
+        self.assertNotIn("getcwd", json.dumps(result))
+        self.assertIn("error", tools.change_action("repair"))
+        self.assertEqual(len(self.prompts), 2)
+        self.assertTrue(tools.change_action("undo")["changed"])
+        self.assertEqual(path.read_bytes(), edited.encode())
+        self.assertTrue(tools.change_action("redo")["changed"])
+        self.assertEqual(path.read_bytes(), fixed.encode())
+
+    def test_chat_repair_only_contacts_the_user_and_leaves_acceptance_stale(self):
+        from sprig_agent.cli import chat
+        path = self.root / "lib.py"
+        path.write_bytes(b"import os\ndef cwd(): return os.getcwd()\n")
+        tools = self.tools()
+        self.edit(tools, path.name, "import os\n", "")
+        provider, output = Mock(), []
+        messages = [{"role": "system", "content": "fixture"}, {"role": "user", "content": "Update imports"}]
+        agent = Agent(self.config, provider, tools, output.append)
+        with patch("builtins.input", side_effect=["/repair", "/exit"]):
+            status = chat(agent, None, messages, output.append, autostart=False)
+        provider.complete.assert_not_called()
+        self.assertEqual(status, 2)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertEqual(path.read_bytes(), b"import os\ndef cwd(): return os.getcwd()\n")
+        self.assertIn("repair of", messages[-1]["content"])
+        self.assertNotIn("getcwd", json.dumps(messages))
+        self.assertEqual(messages, validate_history(messages))
+
+    def test_repair_blocks_ambiguous_deletions_without_searching_older_edits(self):
+        for old, current in (
+            ("from os import (\n    getcwd,\n)\n", ""),
+            ("import os, sys\n", ""),
+            ("import os  # keep\n", ""),
+            ("# first\nimport os\n", "# rewritten\n"),
+            ("def value(x):\n    x += 1\n    return (\n        x\n    )\n", "def value(x):\n    x += 1\n"),
+            ("def value(x):\n    x += 1\n    return x\n# end\n", "def value(x):\n    x += 1\n# other\n"),
+        ):
+            with self.subTest(old=old):
+                tools = self.tools()
+                path = self.root / "lib.py"
+                body = "def cwd(): return os.getcwd(), getcwd()\n"
+                path.write_bytes(("import os\n" + body).encode())
+                self.edit(tools, path.name, "import os\n", "")
+                path.write_bytes((old + body).encode())
+                self.edit(tools, path.name, old, current)
+                tools.approve = Mock(return_value=True)
+                self.assertIn("error", tools.change_action("repair"))
+                tools.approve.assert_not_called()
+                self.assertEqual(path.read_bytes(), (current + body).encode())
+
+    def test_repair_rechecks_permissions_approval_identity_and_cancellation(self):
+        import threading
+        path = self.root / "lib.py"
+        ignored = self.root / ".sprigignore"
+        after = b"def cwd(): return os.getcwd()\n"
+        for mode in ("read-only", "read_file", "edit_file", "edit_lines", "replaced", "ignored", "busy",
+                     "refused", "external", "policy", "cancel", "journal", "interrupted"):
+            with self.subTest(mode=mode):
+                ignored.unlink(missing_ok=True)
+                path.write_bytes(b"import os\n" + after)
+                tools = self.tools()
+                self.edit(tools, path.name, "import os\n", "")
+                if mode in ("read-only", "read_file", "edit_file", "edit_lines"):
+                    other = self.tools(config=Config(self.root, "test", read_only=mode == "read-only",
+                                                      disabled_tools=() if mode == "read-only" else (mode,)))
+                    other.history.state = copy.deepcopy(tools.history.state)
+                    tools = other
+                if mode == "replaced":
+                    replacement = self.root / "replacement"
+                    replacement.write_bytes(after)
+                    os.replace(replacement, path)
+                if mode == "ignored":
+                    ignored.write_bytes(b"lib.py\n")
+                if mode == "busy":
+                    tools.jobs.unsettled = Mock(return_value=True)
+                if mode == "interrupted":
+                    tools._replace = Mock(side_effect=OSError("test failure"))
+                tools.cancel_event = threading.Event()
+
+                def approve(prompt):
+                    if mode == "external":
+                        path.write_bytes(b"external")
+                    if mode == "policy":
+                        ignored.write_bytes(b"lib.py\n")
+                    if mode == "cancel":
+                        tools.cancel_event.set()
+                    if mode == "journal":
+                        tools.history.discard()
+                    return mode != "refused"
+
+                tools.approve = Mock(side_effect=approve)
+                if mode == "cancel":
+                    with self.assertRaises(KeyboardInterrupt):
+                        tools.change_action("repair")
+                    tools.cancel_event.clear()
+                else:
+                    result = tools.change_action("repair")
+                    self.assertFalse(result.get("changed"), result)
+                    if mode == "refused":
+                        self.assertFalse(result["approved"])
+                    else:
+                        self.assertIn("error", result)
+                    if mode == "interrupted":
+                        self.assertEqual(result["outcome"], "uncertain")
+                        self.assertIn("error", tools.change_action("repair"))
+                self.assertEqual(tools.approve.call_count, int(mode in {
+                    "refused", "external", "policy", "cancel", "journal", "interrupted"}))
+                self.assertEqual(path.read_bytes(), b"external" if mode == "external" else after)
+
     def test_new_and_empty_files_delete_only_after_approval_then_redo(self):
         tools = self.tools()
         for path, content in (("new.txt", "new content"), ("empty.txt", "")):
