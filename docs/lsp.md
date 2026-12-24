@@ -30,6 +30,9 @@ TUI 和 `--chat` 均提供本地入口，不请求模型：
 /lsp definition cpp "src/main.cpp" 12 8
 /lsp references cpp "src/main.cpp" 12 8
 /lsp implementation cpp "src/main.cpp" 12 8
+/lsp call_hierarchy cpp "src/main.cpp" 12 8
+/lsp incoming_calls cpp "src/main.cpp" 12 8
+/lsp outgoing_calls cpp "src/main.cpp" 12 8
 /lsp hover cpp "src/main.cpp" 12 8
 /lsp symbols cpp "src/main.cpp"
 /lsp workspace_symbols cpp "choose"
@@ -43,6 +46,39 @@ TUI 和 `--chat` 均提供本地入口，不请求模型：
 ```
 
 行、列均从 1 开始，列按 Unicode 字符计算；内部协商 UTF-16 并处理代理对和 CR/LF 换行。模型工具 `lsp` 提供相同操作，三种模型协议共用后端；文件查询可以省略 server，只有后缀恰好匹配一个启用服务器时才自动选择。工作区查询必须明确 server 和 query，不接受 path 或行列。默认无服务器时不向模型提供该工具。
+
+## 追踪一次调用
+
+假设 `api.hpp` 中有两个同名函数 `left::choose` 和 `right::choose`。改动第一个函数前，想知道有哪些调用点受影响。用上面的 clangd 配置，按以下顺序在 TUI 或 `--chat` 里逐行输入并按 Enter。每次对外查询均会请求批准。
+
+```text
+/lsp symbols cpp main.cpp
+/lsp incoming_calls cpp api.hpp 1 29
+/lsp outgoing_calls cpp main.cpp 2 5
+```
+
+第一行让服务器看到调用方文件。第二行从函数定义查调用方。第三行从调用方查被调用方。在[两文件示例](../scripts/verify-lsp-calls.py)里，两次查询都指向 `drive` 中的 `main.cpp:2:34` 和 `main.cpp:2:52`。调用 `right::choose` 的 `other` 没有出现。文件名含空格时用双引号包住，例如 `"src/main file.cpp"`。
+
+| 操作 | 如何使用结果 |
+| --- | --- |
+| `call_hierarchy` | 在指定行列预览候选，查看名称、声明位置和 `target_id`。 |
+| `incoming_calls` | 结果中的 `caller` 是调用方。`sites` 指向调用方文件 `site_path` 中的具体调用位置。 |
+| `outgoing_calls` | `callee` 给出被调用符号的位置。`sites` 仍指向发起调用的文件，可能与被调用方文件不同。 |
+
+**多个候选时需要明确选择。** 将所选 `call-…` 编号追加到原方向查询末尾，保留相同的服务器、路径和行列，再次批准。模型工具使用同名 `action` 和可选 `target_id`。Sprig 重新向服务器解析当前位置，按查询位置、服务器、符号位置和文件摘要匹配，候选排序变化不会改选其他符号。文件已变或多个候选无法区分时，重新选择更具体的源码位置。单个可见候选之外还有被过滤的候选时，也不会自动选择。
+
+审批框会标明目标文件、从 1 开始的行列以及将要同步的文件。一次方向查询的批准覆盖符号准备和至多一次同服务器的方向查询。完整的本地结果显示可导航的位置和 `/lsp result` 命令。多页结果按 `next_offset` 继续读取，历史页不会重新调用服务器。编辑前需要重新读取源码。设置 `model_commands = "checks-only"` 会关闭模型的 LSP 入口，用户仍可本地发起查询。只读模式禁止启动或查询服务器。
+
+### 范围与验证
+
+- 需要服务器声明 `callHierarchyProvider` 并支持所选方向。Sprig 每次只查询一层，不自动展开整个项目。服务器未索引的文件、动态调用和工作区外依赖可能缺失。无结果时可用[语法调用搜索](call-sites.md)交叉检查。
+- 每次最多解析 32 个候选、64 份文档、512 条调用关系和总计 512 个位置。每份文档最多 512 KiB。越界位置、非本地或无权读取的路径会被过滤，`omitted` 记录略过项数。超出候选、关系或调用位置总数限制时拒绝整次查询。服务器回复中的私有 `data` 只随选中项发回原连接，模型和本地报告都不包含它。Sprig 在查询期间复核读到的文件摘要，无法保证服务器索引与磁盘完全同步。
+- 对照 [OpenCode v1.18.34 的工具入口](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/tool/lsp.ts#L80-L101)和[方向查询](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/lsp/lsp.ts#L443-L478)，该版本会将准备结果的第一项用于方向查询。Sprig 在这里增加了显式选择。位置换算遵循 [LSP 3.17 调用层次规范](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/callHierarchy.md)。两个方向的调用点都在调用方文档内。
+- 在 Windows 的 clangd 20.1.8 上验证了同名符号、跨文件双向位置、CRLF、表情符号和只读查询后的文件内容。已安装 clangd 时可在项目根目录运行下方命令复测，逐次审阅四个请求。脚本使用临时目录，无需模型凭据。[运行记录](benchmarks/lsp-calls-20261224.json)将真实语言服务器与固定协议测试分开记录。
+
+```powershell
+uv run --locked python scripts/verify-lsp-calls.py --clangd (Get-Command clangd).Source
+```
 
 ## 跨工作区查找符号
 

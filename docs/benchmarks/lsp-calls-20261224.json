@@ -1,0 +1,39 @@
+{
+  "platform": "Windows x86_64",
+  "model_requests": 0,
+  "real_server": {
+    "engine": "clangd 20.1.8",
+    "executable_sha256": "695b84de39702b15f1ba10ae2db7ed67d287d235c78796ed22e8d5c4af4e6edb",
+    "script": "scripts/verify-lsp-calls.py",
+    "scope": "Two disposable C++ files. Project-wide index coverage was not evaluated.",
+    "passed": true,
+    "approved_queries": 4,
+    "target": "left::choose",
+    "caller": "drive",
+    "site_path": "main.cpp",
+    "sites_in_both_directions": [
+      {"start_line": 2, "start_column": 34, "end_line": 2, "end_column": 40},
+      {"start_line": 2, "start_column": 52, "end_line": 2, "end_column": 58}
+    ],
+    "other_namespace_excluded": true,
+    "source_unchanged": true
+  },
+  "fixed_server_scale_probe": {
+    "scope": "Development comparison within this feature. Measures the time until the first result page from a fixed stdio peer. No model, real index or user wait.",
+    "peer": "tests/fixtures/lsp_server.py",
+    "source_bytes": 483609,
+    "caller_count": 1,
+    "sites": 512,
+    "pages": 3,
+    "all_positions_verified": true,
+    "method": "One LF file with f on line 1, g on line 2, 512 calls to f starting at column 3, a closing brace, then 60000 comment lines. Three consecutive queries per implementation. Each first query includes starting the peer. Fetch and verify all pages after stopping each timer.",
+    "split_per_range_ms": [3515.6, 3242.7, 3151.2],
+    "split_per_range_median_ms": 3242.7,
+    "reuse_within_query_ms": [377.0, 127.4, 166.7],
+    "reuse_within_query_median_ms": 166.7,
+    "additional_two_second_idle_limit": {
+      "split_per_range": "timeout",
+      "reuse_within_query": "passed"
+    }
+  }
+}

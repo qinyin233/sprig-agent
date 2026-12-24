@@ -100,6 +100,8 @@ while True:
             capabilities.pop("renameProvider")
         if active == 'no_code_actions':
             capabilities.pop('codeActionProvider')
+        if (state / "hierarchy.json").exists() and active != "no_hierarchy":
+            capabilities["callHierarchyProvider"] = {}
         result = {"capabilities": capabilities}
     elif method in {"textDocument/didOpen", "textDocument/didChange"}:
         doc = params["textDocument"]
@@ -112,6 +114,13 @@ while True:
     elif method == "textDocument/didClose":
         documents.pop(params["textDocument"]["uri"], None)
         continue
+    elif method in {"textDocument/prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls"}:
+        hierarchy = json.loads((state / "hierarchy.json").read_text(encoding="utf8"))
+        if active == "pause_calls" and method.startswith("callHierarchy/"):
+            (state / "at_call").touch()
+            while not (state / "release").exists():
+                time.sleep(.005)
+        result = hierarchy[method.split("/")[1]]
     elif method == "workspace/symbol":
         if active == "waiting":
             continue

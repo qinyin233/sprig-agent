@@ -1,6 +1,7 @@
 """Approved semantic queries with private paths, current source snapshots and pages."""
 from collections import OrderedDict
 from contextlib import ExitStack
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -12,18 +13,24 @@ import urllib.request
 import uuid
 
 from .config import redact
+from .lsp_calls import CALL_ACTIONS, call_approval, call_hierarchy
 from .lsp_client import Budget, Client, LspError, MAX_FRAME, encode
 
 METHODS = {"definition": ("textDocument/definition", "definitionProvider"),
            "references": ("textDocument/references", "referencesProvider"),
            "implementation": ("textDocument/implementation", "implementationProvider"),
            "hover": ("textDocument/hover", "hoverProvider"),
-           "symbols": ("textDocument/documentSymbol", "documentSymbolProvider")}
+           "symbols": ("textDocument/documentSymbol", "documentSymbolProvider"),
+           **{action: ("textDocument/prepareCallHierarchy", "callHierarchyProvider") for action in CALL_ACTIONS}}
 LSP_SCHEMA = {"type": "function", "function": {"name": "lsp",
     "description": "Approved configured language servers; 1-based Unicode positions. rename and apply_code_action require separate per-file diff approvals, versions and undo. code_actions lists proposals for path/position or end_line/end_column range; apply_code_action uses action_id only, never server commands. workspace_symbols: server+query. result_id+offset pages observations, never replays edits.",
     "parameters": {"type": "object", "properties": {
-        "action": {"enum": ["status", "definition", "references", "implementation", "hover", "symbols", "workspace_symbols", "diagnostics", "rename", "code_actions", "apply_code_action", "disconnect", "result"]},
+        "action": {"enum": ["status", "definition", "references", "implementation", "hover", *CALL_ACTIONS,
+                            "symbols", "workspace_symbols", "diagnostics", "rename", "code_actions",
+                            "apply_code_action", "disconnect", "result"]},
         "server": {"type": "string", "maxLength": 64}, "path": {"type": "string", "maxLength": 4096},
+        "target_id": {"type": "string", "pattern": "^call-[a-f0-9]{24}$",
+                      "description": "incoming_calls/outgoing_calls use path, line, column. If ambiguous, repeat with target_id from candidates. call_hierarchy previews targets."},
         "query": {"type": "string", "maxLength": 256},
         "new_name": {"type": "string", "minLength": 1, "maxLength": 256},
         "line": {"type": "integer", "minimum": 1, "maximum": 1000000},
@@ -35,17 +42,31 @@ LSP_SCHEMA = {"type": "function", "function": {"name": "lsp",
         "required": ["action"], "additionalProperties": False}}}
 
 
+def _lines(text):
+    return re.split(r"\r\n|\r|\n", text)
+
+
 def position(text, line, column):
-    lines = re.split(r"\r\n|\r|\n", text)
+    lines = _lines(text)
     if type(line) is not int or type(column) is not int or not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]) + 1:
         raise LspError("LSP line/column must identify a 1-based Unicode position in the current document")
     return {"line": line - 1, "character": len(lines[line - 1][:column - 1].encode("utf-16-le")) // 2}
 
 
 def location_range(text, value):
+    return _range_on_lines(_lines(text), value)
+
+
+def _range_reader():
+    # One RPC result can contain hundreds of positions in the same file.
+    # Keep the caller and most recent neighbor only, never a global source cache.
+    split = lru_cache(maxsize=2)(_lines)
+    return lambda text, value: _range_on_lines(split(text), value)
+
+
+def _range_on_lines(lines, value):
     if not isinstance(value, dict) or set(value) != {"start", "end"}:
         raise LspError("invalid LSP range")
-    lines = re.split(r"\r\n|\r|\n", text)
     result = {}
     previous = None
     for label in ("start", "end"):
@@ -120,7 +141,7 @@ class LanguageServers:
         raise LspError('LSP file URI is outside the workspace')
 
     def control(self, action="status", server=None, path=None, line=None, column=None, query=None, result_id=None, offset=0, new_name=None,
-                end_line=None, end_column=None, action_id=None):
+                end_line=None, end_column=None, action_id=None, target_id=None):
         if not self.operation.acquire(blocking=False):
             raise LspError("another LSP operation is active; wait or cancel it")
         epoch = self.epoch
@@ -134,6 +155,9 @@ class LanguageServers:
             check()
             if not self.config.tool_enabled("lsp"):
                 raise LspError("LSP tool is disabled")
+            if target_id is not None and (not CALL_ACTIONS.get(action) or not isinstance(target_id, str)
+                                          or not re.fullmatch(r"call-[a-f0-9]{24}", target_id)):
+                raise LspError("target_id requires incoming_calls or outgoing_calls and a returned call target")
             if action == 'apply_code_action':
                 if any(value is not None for value in (server, path, line, column, query, result_id, new_name, end_line, end_column)) or offset:
                     raise LspError('apply_code_action accepts only action_id')
@@ -203,7 +227,8 @@ class LanguageServers:
             if not workspace and Path(path).suffix.lower() not in suffixes:
                 raise LspError("file suffix is not declared for the selected language server")
             primary = None if workspace else self.document(path)
-            point = position(primary["text"], line, column) if action in {"definition", "references", "implementation", "hover", "rename", "code_actions"} else None
+            positioned = action in {"definition", "references", "implementation", "hover", "rename", "code_actions", *CALL_ACTIONS}
+            point = position(primary["text"], line, column) if positioned else None
             selection = None
             if action == 'code_actions':
                 if (end_line is None) != (end_column is None):
@@ -240,16 +265,26 @@ class LanguageServers:
                     "uri": document["uri"], "languageId": suffixes.get(Path(document["path"]).suffix.lower(), "plaintext"),
                     "version": 1, "text": document["text"]}}})
             listing = [{"path": row["path"], "sha256": row["sha256"], "bytes": row["bytes"]} for row in prepared.values()]
+            if workspace:
+                subject = "\nQuery: " + json.dumps(query, ensure_ascii=False)
+            else:
+                subject = "\nQuery target: " + json.dumps(primary["path"], ensure_ascii=False)
+                if point is not None:
+                    subject += f" at line {line}, column {column} (1-based Unicode)"
+                    if end_line is not None:
+                        subject += f" to line {end_line}, column {end_column} (exclusive)"
+                    subject += "\nPosition (zero-based UTF-16): " + json.dumps(point)
             text = (f"LSP {action} via {selected.name}\n" + ("START " if client is None else "REUSE ") + json.dumps(list(selected.command))
                     + "\ncwd: " + json.dumps(str(preparation.directory)) + "\nEnvironment names: " + json.dumps([key for key, _ in (*selected.env, *selected.env_from)])
+                    + subject
                     + "\nSynchronize current UTF-8 source snapshots: " + json.dumps(listing, ensure_ascii=False)
-                    + ("\nQuery: " + json.dumps(query, ensure_ascii=False) if workspace else "\nPosition: " + json.dumps(point))
                     + f"; idle {selected.timeout:g}s; total {selected.deadline:g}s."
                     + "\nExternal server has current-user filesystem/network authority; NOT an OS sandbox and may act before queries or while idle."
                     + ("\nRename new_name: "+json.dumps(new_name,ensure_ascii=False)+". Compute a text-edit proposal; each file needs a separate full-diff approval. Unversioned targets bind current bytes after the response, not a proven server-index snapshot. Server closes before file approvals."
                        if action=='rename' else
                        '\nSelection: '+json.dumps(selection)+'. Refresh bounded file diagnostics and list plain-edit proposals. Optional resolve needs later fresh selection approval; no writes or commands now.'
-                       if action=='code_actions' else "\nSemantic observations only.")
+                       if action=='code_actions' else
+                       call_approval(action, target_id) if action in CALL_ACTIONS else "\nSemantic observations only.")
                     + "\nServer-driven edits/commands are denied, configuration replies are empty. No installation, automatic restart or replay. Server results grant no write approval, read_id or fixed acceptance.")
             if self.approve(redact(text, self.config.secrets)) is not True:
                 return {"approved": False, "server_contacted": False}
@@ -305,6 +340,9 @@ class LanguageServers:
                                 raise LspError('invalid LSP prepareRename result')
                         params['newName']=new_name
                     raw = client.exchange(method, params, budget)
+                if action in CALL_ACTIONS:
+                    value, paths = call_hierarchy(self, client, budget, action, raw, primary=primary, point=point,
+                                                  target_id=target_id, location=_range_reader())
                 budget.check()
                 for document in prepared.values():
                     if self.document(document["path"])["sha256"] != document["sha256"]:
@@ -327,7 +365,7 @@ class LanguageServers:
                 if action == 'code_actions':
                     value, paths = self.code_actions.catalog(raw, selected, client, prepared, budget.check)
                     value['diagnostics_context'] = diagnostic_context
-                else:
+                elif action not in CALL_ACTIONS:
                     value, paths = self._normalize(action, raw, primary, check=budget.check)
                 budget.check()
                 value.update(server=selected.name, action=action, not_authorization=True, not_acceptance=True)
@@ -366,12 +404,13 @@ class LanguageServers:
         start = (selection['start']['line'], selection['start']['character'])
         stop = (selection['end']['line'], selection['end']['character'])
         result = []
+        locate = _range_reader()
         for row in report['items']:
             budget.check()
             try:
                 if not isinstance(row, dict) or not isinstance(row.get('message'), str):
                     raise LspError('invalid diagnostic context')
-                location_range(primary['text'], row.get('range'))
+                locate(primary['text'], row.get('range'))
                 span = row['range']
                 left = (span['start']['line'], span['start']['character'])
                 right = (span['end']['line'], span['end']['character'])
@@ -387,6 +426,7 @@ class LanguageServers:
         check = check or self.check
         paths, omitted = set(), 0
         docs = {primary["path"]: primary} if primary is not None else {}
+        locate = _range_reader()
         def doc(path):
             check()
             if path not in docs:
@@ -397,7 +437,7 @@ class LanguageServers:
         def place(uri, range):
             path = self.path_from_uri(uri)
             current = doc(path)
-            result = {"path": path, **location_range(current["text"], range), "source_sha256": current["sha256"]}
+            result = {"path": path, **locate(current["text"], range), "source_sha256": current["sha256"]}
             paths.add(path)
             return result
         if action == "hover":
@@ -564,6 +604,10 @@ def local_arguments(text):
         return result
     if parts[0] in {"symbols", "diagnostics"} and len(parts) == 3:
         return {"action": parts[0], "server": parts[1], "path": parts[2]}
-    if parts[0] in {"definition", "references", "implementation", "hover"} and len(parts) == 5:
-        return {"action": parts[0], "server": parts[1], "path": parts[2], "line": int(parts[3]), "column": int(parts[4])}
+    if parts[0] in {"definition", "references", "implementation", "hover", *CALL_ACTIONS} and (
+            len(parts) == 5 or len(parts) == 6 and CALL_ACTIONS.get(parts[0])):
+        args = {"action": parts[0], "server": parts[1], "path": parts[2], "line": int(parts[3]), "column": int(parts[4])}
+        if len(parts) == 6:
+            args["target_id"] = parts[5]
+        return args
     raise LspError("Use /lsp, /lsp ACTION SERVER PATH [LINE COLUMN], /lsp code_actions SERVER PATH LINE COLUMN [END_LINE END_COLUMN], /lsp apply_code_action ID, /lsp rename SERVER PATH LINE COLUMN NEW_NAME, /lsp workspace_symbols SERVER QUERY, /lsp result ID [OFFSET], or /lsp disconnect SERVER")

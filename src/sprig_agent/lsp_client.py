@@ -255,6 +255,7 @@ class Client:
                     "symbol": {"dynamicRegistration": False, "symbolKind": {"valueSet": list(range(1, 27))}}},
                 "window": {"workDoneProgress": False},
                 "textDocument": {"synchronization": {"dynamicRegistration": False, "didSave": False},
+                    "callHierarchy": {"dynamicRegistration": False},
                     "rename": {"dynamicRegistration": False, "prepareSupport": True, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": False},
                     "codeAction": {"dynamicRegistration": False, "codeActionLiteralSupport": {"codeActionKind": {
                         "valueSet": ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll']}},

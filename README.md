@@ -23,7 +23,7 @@
 - [MCP HTTP](docs/mcp.md) 与[本地 stdio](docs/mcp-stdio.md)：新旧协议、工具/资源/提示词、渐进发现与逐次 RPC 批准；本地进程也须确认，不自动安装、连接或重放
 - [网页文档读取](docs/web-fetch.md)：明确开启后逐次批准公开 HTTP(S)，HTML 文本提取与缓存分页；不继承认证、代理，不跟随重定向或执行网页脚本
 - 明确开启后台命令后可查看状态、等待、分页输出和停止。Windows 与满足会话清理条件的 Linux 支持真实 PTY 和 TUI 实时画面，输入和调整尺寸各需新批准。标准输入管道另支持 EOF，结束后可选择保留私有日志。[后台命令与 PTY](docs/background-jobs.md)
-- [LSP 语义查询](docs/lsp.md)、[跨文件重命名](docs/lsp-rename.md)与[代码修复/重构提案](docs/lsp-code-actions.md)：明确配置本地语言服务器；查询逐次批准，选中修复后另审阅每个文件的完整差异，复用版本、批次预检和撤销；支持 CLI/TUI，恢复不启动服务器
+- [LSP 语义查询](docs/lsp.md)支持[跨文件追踪调用方和被调用方](docs/lsp.md#追踪一次调用)。配置语言服务器后可在 CLI 或 TUI 逐次批准查询。[重命名](docs/lsp-rename.md)和[代码修复](docs/lsp-code-actions.md)还需逐文件审阅差异，支持撤销。恢复会话不会启动服务器。
 - 九种语言按声明名读取源码，保留真实行号与版本绑定；见[命名读取](docs/named-reads.md)
 - 同一地图按名称查询语法调用位置及所属声明；见[调用线索与边界](docs/call-sites.md)
 - 用户固定验收命令支持[比较失败用例](docs/edit-checks.md#比较两次检查的失败用例)和[定位当前源码](docs/manual-verification.md#从检查失败定位当前源码)。在 chat 或 TUI 里用 `/repro` 找到消息号，再用 `/repro source 12` 本地预览。

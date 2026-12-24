@@ -42,6 +42,7 @@ from .question_ui import QuestionScreen
 from .runtime import runtime_label
 from .session import SessionError, SessionStore, validate_history
 from .settings import public_config
+from .lsp_calls import display as lsp_display
 from .tools import Tools
 from .edit_batch import EditPreview
 from .requirements import command as requirement_command, display as requirement_display, work_prefix
@@ -1264,7 +1265,8 @@ class SprigApp(App[int]):
                     result = self.tools.execute(name, arguments)
                 self.emit(("[固定检查观察；下次明确请求模型时发送]\n" if name in {"verify", "requirement-verify", "reproduction"} else
                            "[显式摘要；不执行任务]\n" if name == "summary" else "[本地操作结果，不自动上传]\n")
-                          + json.dumps(result, ensure_ascii=False, indent=2))
+                          + (lsp_display(result, self.config.max_output, indent=2) if name == "lsp" else
+                             json.dumps(result, ensure_ascii=False, indent=2)))
                 if "error" in result or result.get("approved") is False or result.get("returncode", 0) != 0:
                     status, message = 2, "本地操作未完成"
             else:
@@ -2137,6 +2139,8 @@ class SprigApp(App[int]):
                         "/job view ID 实时画面，/job view 关闭，/job screen ID 读取当前帧\n"
                         "/job input ID \"原文\\n\" /job eof ID（仅管道，各自新批准） /job status|output|wait|cancel ID\n"
                         "/lsp（本地状态） /lsp definition|references|implementation|hover SERVER PATH 行 列；symbols|diagnostics SERVER PATH；workspace_symbols SERVER QUERY\n"
+                        "/lsp call_hierarchy SERVER PATH 行 列 查看候选\n"
+                        "/lsp incoming_calls|outgoing_calls SERVER PATH 行 列 [TARGET_ID] 查询调用方或被调用方\n"
                         "/lsp rename SERVER PATH 行 列 新名称（计算后逐文件批准；可撤销）\n"
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"

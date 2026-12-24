@@ -66,6 +66,8 @@ def configuration_schema():
         "files": obj({"exclude": {"type": "array", "maxItems": 256, "items": {**text, "maxLength": 256},
                                   "description": "Relative POSIX glob patterns; no !, .. components, backslashes or absolute paths. Adds to .sprigignore."}}),
         "execution": obj({"command_sandbox": {"enum": ["off", "bubblewrap"], "default": "off"},
+                          "model_commands": {"enum": ["ask", "checks-only"], "default": "ask",
+                                             "description": "Restrict model command proposals to fixed checks by index with checks-only. Each command needs approval."},
                           "sandbox_read_dirs": {"type": "array", "maxItems": 8, "items": {**text, "maxLength": 4096}},
                           "inherit_env": boolean, "timeout": number(0, 120, True), "max_output": integer(256, 1000000),
                           "background": boolean, "background_timeout": number(0, 3600, True), "explore": boolean,

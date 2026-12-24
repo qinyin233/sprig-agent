@@ -351,6 +351,14 @@
           ],
           "default": "off"
         },
+        "model_commands": {
+          "enum": [
+            "ask",
+            "checks-only"
+          ],
+          "default": "ask",
+          "description": "Restrict model command proposals to fixed checks by index with checks-only. Each command needs approval."
+        },
         "sandbox_read_dirs": {
           "type": "array",
           "maxItems": 8,
@@ -1686,6 +1694,14 @@
                   "bubblewrap"
                 ],
                 "default": "off"
+              },
+              "model_commands": {
+                "enum": [
+                  "ask",
+                  "checks-only"
+                ],
+                "default": "ask",
+                "description": "Restrict model command proposals to fixed checks by index with checks-only. Each command needs approval."
               },
               "sandbox_read_dirs": {
                 "type": "array",

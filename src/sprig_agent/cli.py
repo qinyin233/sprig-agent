@@ -27,6 +27,7 @@ from .mcp import local_arguments as mcp_arguments
 from .web_fetch import local_arguments as web_arguments
 from .jobs import local_arguments as job_arguments
 from .lsp import local_arguments as lsp_arguments
+from .lsp_calls import display as lsp_display
 from .terminal_input import TerminalInputs, correction_text, current_feedback, feedback_scope
 from .requirements import command as requirement_command, display as requirement_display
 from .requirement_checks import command as verification_command
@@ -279,6 +280,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit('/queue TEXT only stores a queued task; /queue add "JSON text" preserves whitespace; /queue run explicitly starts sequential model calls with a fresh per-item step limit. Ctrl+C pauses subsequent items. /pending delivery ID steer|queue changes mode after fresh confirmation.')
                 emit('/pending lists local inputs and IDs; show ID [CHAR_OFFSET] pages full text; edit ID "JSON text", drop ID, move ID POSITION or delivery ID steer|queue asks fresh local approval. manage opens the --tui manager. apply delivers guidance locally and retains queued items, discard confirms removal; /continue resumes current work, /queue run explicitly starts queued work.')
                 emit('/lsp shows configured servers without startup; /lsp definition|references|implementation|hover SERVER PATH LINE COLUMN, symbols|diagnostics SERVER PATH, or workspace_symbols SERVER QUERY asks fresh approval. /lsp code_actions SERVER PATH LINE COLUMN [END_LINE END_COLUMN] lists proposals; /lsp apply_code_action ID asks fresh selection approval, then separate full-diff approval for each file. /lsp rename SERVER PATH LINE COLUMN NEW_NAME computes a proposal with the same file reviews. /lsp result ID [OFFSET] pages observations. Positions are 1-based Unicode columns. Server-driven edits and commands remain denied.')
+                emit('/lsp call_hierarchy SERVER PATH LINE COLUMN lists targets. /lsp incoming_calls|outgoing_calls SERVER PATH LINE COLUMN [TARGET_ID] returns callers or callees and call sites.')
                 emit('/jobs lists owned tasks. /job start {"argv":["program","arg"],"stdin":"pty"} requests a terminal on supported hosts. /job screen ID reads its current frame. Use "pipe" for a separate input pipe. /job input ID "exact text\\n", /job resize ID COLUMNS ROWS and pipe-only /job eof ID each require fresh approval. Enable execution.background or --background.')
                 emit("/web shows local snapshot status; /web URL approves one public HTTP(S) GET; /web result ID [OFFSET] pages retained text without refetch. Enable with [web] enabled=true or --web. No auth, redirects, proxy, scripts or automatic replay.")
                 emit("/timeline [OFFSET] lists local user turns; /fork current or /fork MESSAGE confirms a new branch through that whole turn. Workspace files are not rolled back and actions are not replayed. Only the next task or /continue requests the model.")
@@ -358,7 +360,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
             elif task == "/lsp" or task.startswith("/lsp "):
                 with local_command():
                     result = agent.tools.execute("lsp", lsp_arguments(task[5:].strip() if task.startswith("/lsp ") else ""))
-                emit(json.dumps(result, ensure_ascii=False))
+                emit(lsp_display(result, agent.config.max_output))
             elif task == "/jobs" or task == "/job" or task.startswith("/job "):
                 name, arguments = job_arguments(task[5:].strip() if task.startswith("/job ") else "")
                 with local_command():
