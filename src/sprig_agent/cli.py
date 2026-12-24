@@ -593,6 +593,8 @@ def main(argv=None):
     parser.add_argument("--instruction-file", dest="instruction_files", action="append", help="additional workspace-relative guidance file; repeatable, replaces configured files")
     parser.add_argument("--skill-dir", dest="skill_dirs", action="append", help="explicit skill collection directory; repeatable, replaces configured roots; no automatic execution")
     parser.add_argument("--web", dest="web_enabled", action=argparse.BooleanOptionalAction, default=None, help="opt in to approved public HTTP(S) document fetches; no auth/redirects/proxy/scripts")
+    parser.add_argument("--model-commands", choices=("ask", "checks-only"),
+                        help="allow command proposals or restrict the model to fixed checks by index. Each still needs approval")
     parser.add_argument("--background", dest="background_enabled", action=argparse.BooleanOptionalAction, default=None, help="opt in to approved background commands and owned terminals on supported hosts")
     parser.add_argument("--background-timeout", type=float, default=None, help="background command timeout cap, seconds (0,3600]; foreground timeout is unchanged")
     parser.add_argument("--response-language", help="preferred language for explanations; direct task requests take precedence")
@@ -828,6 +830,8 @@ def main(argv=None):
                       if config.command_sandbox == "bubblewrap" else
                       "Commands are NOT sandboxed and may access outside files/network.")
         emit(f"Prompts and tool results are sent to this endpoint. {protection} Writes and commands require approval.")
+        if config.model_commands == "checks-only":
+            emit("Model commands: checks-only. The model can only propose configured checks by index.")
         if store:
             emit("Local transcript saving enabled (not encrypted). Resume never replays pending actions.")
         if config.preserve_reasoning or config.wire_api != "chat_completions":

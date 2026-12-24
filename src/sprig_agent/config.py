@@ -13,6 +13,7 @@ from .credentials import RuntimeCredentials
 TOOL_NAMES = ("list_files", "glob", "read_file", "search", "grep", "project_map", "edit_file", "run", "run_check", "update_plan", "edit_lines", "patch_files", "file_action", "read_history", "read_log", "question", "skill", "mcp", "web_fetch", "job", "lsp", "git_status", "git_diff", "explore")
 SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "new_conversation", "external_editor")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
+MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
 GENERATION_FIELDS = ("max_tokens", "thinking", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
     "request_timeout", "request_deadline", "retry_attempts", "proxy", "api_key_header", "api_key_scheme", "preserve_reasoning",
@@ -220,6 +221,7 @@ class Config:
     editor_command: tuple = field(default=(), repr=False)
     editor_timeout: float = 300
     command_sandbox: str = "off"
+    model_commands: str = field(default="ask", kw_only=True)
     sandbox_read_dirs: tuple = ()
     _runtime_credentials: RuntimeCredentials = field(default_factory=RuntimeCredentials, init=False, repr=False, compare=False)
 
@@ -228,6 +230,8 @@ class Config:
         validate_templates(self.prompt_templates)
         if self.command_sandbox not in ("off", "bubblewrap"):
             raise ValueError("execution.command_sandbox must be off or bubblewrap")
+        if self.model_commands not in ("ask", "checks-only"):
+            raise ValueError("execution.model_commands must be ask or checks-only")
         if type(self.background_enabled) is not bool:
             raise ValueError("execution.background must be a boolean")
         if type(self.explore_enabled) is not bool:
@@ -595,6 +599,14 @@ class Config:
                 and (name != "run_check" or "run" not in self.disabled_tools)
                 and (name != "patch_files" or not any(tool in self.disabled_tools for tool in PATCH_PREREQUISITES)))
 
+    def model_command_blocked(self, name):
+        """Model access only. Explicit local controls and fixed checks keep their own gates."""
+        return self.model_commands == "checks-only" and name in {
+            "run", "job", "git_status", "git_diff", "mcp", "lsp"}
+
+    def model_tool_enabled(self, name):
+        return self.tool_enabled(name) and not self.model_command_blocked(name)
+
     def fixed_checks(self):
         return tuple(zip(self.checks, self.check_cwds or (".",) * len(self.checks)))
 
@@ -609,6 +621,8 @@ class Config:
             binding["web_enabled"] = True
         if self.background_enabled:
             binding["background"] = {"enabled": True, "timeout": self.background_timeout}
+        if self.model_commands != "ask":
+            binding["model_commands"] = self.model_commands
         if self.explore_enabled:
             binding["explore"] = True
         if self.recover_output_limit:

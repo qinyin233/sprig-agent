@@ -97,6 +97,29 @@ class SettingsTests(unittest.TestCase):
         with patch.dict(os.environ, {"SPRIG_API_KEY": self.secret, "OPENAI_API_KEY": "lower", "AGNES_API_KEY": "lower-agnes"}):
             self.assertEqual(self.resolve(settings)[0].api_key, self.secret)
 
+    def test_command_policy_from_private_config_profile_cli_and_session_binding(self):
+        self.write(TEMPLATE + '\n[execution]\nmodel_commands="checks-only"\n'
+                   '[profiles.shell.execution]\nmodel_commands="ask"\n')
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings)
+            self.assertEqual(config.binding()["model_commands"], "checks-only")
+            info = public_config(config, details)
+            self.assertEqual(info["execution"]["model_commands"], "checks-only")
+            self.assertEqual(info["setting_sources"]["model_commands"], "user")
+            self.assertFalse(info["tools"]["run"])
+            self.assertTrue(config.tool_enabled("run"))
+            self.assertEqual(self.resolve(settings, profile="shell")[0].model_commands, "ask")
+            self.assertNotIn("model_commands", self.resolve(settings, profile="shell")[0].binding())
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "shell",
+                                           "--model-commands", "checks-only", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["setting_sources"]["model_commands"], "CLI")
+            self.assertFalse(json.loads(body)["tools"]["git_diff"])
+            project = self.write('[execution]\nmodel_commands="ask"', self.root / "project.toml")
+            with self.assertRaises(ValueError):
+                self.resolve(settings.with_project(project))
+
     def test_configured_credentials_never_follow_overridden_endpoint(self):
         self.write('provider="x"\n[providers.x]\nmodel="test"\nbase_url="https://trusted.example/v1"\napi_key="' + self.secret + '"\n')
         settings = load_settings(self.path)

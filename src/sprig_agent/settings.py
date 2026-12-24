@@ -49,6 +49,9 @@ thinking = false # omit Sprig's thinking preset; server-default reasoning is unc
 # check_after_edit = true # fixed checks after file edit batches; final checks still run
 # check_source_paths = ["src/", "tests/test_api.py"] # send excerpts at failed check locations under these paths
 
+# [execution]
+# model_commands = "checks-only" # restrict model command requests to configured checks. Default "ask".
+
 [instructions]
 files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 # response_language = "English"
@@ -130,7 +133,7 @@ def initialize_config(path, approve):
 GROUP_FIELDS = {
     "agent": set(AGENT_DEFAULTS), "generation": set(GENERATION_FIELDS), "tools": set(TOOL_NAMES),
     "files": {"exclude"}, "execution": {"inherit_env", "timeout", "max_output", "output_limit", "env_allowlist", "env",
-                                         "background", "background_timeout", "command_sandbox", "sandbox_read_dirs", "explore"},
+                                         "background", "background_timeout", "model_commands", "command_sandbox", "sandbox_read_dirs", "explore"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
                 "keep_read_bytes", "files", "reference_budget_fallback"},
@@ -189,7 +192,7 @@ def _flatten(layer, directory):
     values = {**layer.get("agent", {}), **layer.get("generation", {})}
     values.update({CONTEXT_FIELDS[name]: value for name, value in layer.get("context", {}).items()})
     execution = layer.get("execution", {})
-    values.update({name: execution[name] for name in ("inherit_env", "timeout", "max_output", "command_sandbox") if name in execution})
+    values.update({name: execution[name] for name in ("inherit_env", "timeout", "max_output", "model_commands", "command_sandbox") if name in execution})
     if "sandbox_read_dirs" in execution:
         values["sandbox_read_dirs"] = tuple(directory / Path(path).expanduser() for path in execution["sandbox_read_dirs"])
     if "output_limit" in execution:
@@ -519,7 +522,7 @@ class Settings:
         sources = {name: "default" for name in {*AGENT_DEFAULTS, *GENERATION_FIELDS, *TRANSPORT_FIELDS,
                     *TUI_FIELDS.values(), "instruction_files", "response_language", "excluded_paths",
                     "session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "env_allowlist", "command_env",
-                    "command_sandbox", "sandbox_read_dirs", "explore_enabled",
+                    "model_commands", "command_sandbox", "sandbox_read_dirs", "explore_enabled",
                     "session_max_age_days", "session_max_count", "command_output_limit", "background_enabled", "background_timeout", "prompt_templates", "editor_command", "editor_timeout", *CONTEXT_FIELDS.values()}}
         def apply(entries, label):
             if "prompt_templates" in entries:
@@ -579,7 +582,8 @@ class Settings:
         apply({name: selected[name] for name in TRANSPORT_FIELDS if name in selected}, "provider")
         configurable = {*AGENT_DEFAULTS, *GENERATION_FIELDS, *TRANSPORT_FIELDS, *CONTEXT_FIELDS.values(),
                         "session_dir", "change_history_dir", "command_log_dir", "show_metrics", "instruction_files", "response_language",
-                        "session_max_age_days", "session_max_count", "command_output_limit", "skill_dirs", "web_enabled", "background_enabled", "background_timeout"}
+                        "session_max_age_days", "session_max_count", "command_output_limit", "skill_dirs", "web_enabled",
+                        "model_commands", "background_enabled", "background_timeout"}
         overrides = {name: value for name, value in options.items() if name in configurable and value is not None}
         if "checks" in overrides:
             overrides.update(_check_settings(overrides["checks"]))
@@ -669,7 +673,7 @@ def public_config(config, metadata):
                           "check_history_format": config.check_history_format,
                           "api_key_header": config.api_key_header, "api_key_scheme": config.api_key_scheme,
                           "header_names": [name for name, _ in config.headers]},
-            "tools": {name: config.tool_enabled(name) for name in TOOL_NAMES},
+            "tools": {name: config.model_tool_enabled(name) for name in TOOL_NAMES},
             "files": {"exclude": config.excluded_paths},
             "instructions": {"files": config.instruction_files, "response_language": config.response_language},
             "skills": {"dirs": [str(path) for path in config.skill_dirs]},
@@ -682,6 +686,7 @@ def public_config(config, metadata):
             "mcp": {"servers": [server.public() for server in config.mcp_servers]},
             "lsp": {"servers": [server.public() for server in config.lsp_servers]},
             "execution": {"env_allowlist": config.env_allowlist, "env_names": [name for name, _ in config.command_env],
+                          "model_commands": config.model_commands,
                           "command_sandbox": config.command_sandbox, "sandbox_read_dirs": [str(path) for path in config.sandbox_read_dirs],
                           "max_output": config.max_output, "output_limit": config.command_output_limit or config.max_output},
             "storage": {"session_dir": str(config.session_dir) if config.session_dir else None,
@@ -690,5 +695,7 @@ def public_config(config, metadata):
                         "auto_save_session": config.auto_save_session,
                         "session_max_age_days": config.session_max_age_days, "session_max_count": config.session_max_count},
             "tui": {name: (dict(config.tui_keybindings) if name == "keybindings" else getattr(config, field)) for name, field in TUI_FIELDS.items()},
-            "setting_sources": dict(config.setting_sources),
+            "setting_sources": {**dict(config.setting_sources),
+                                **{"tools." + name: "execution.model_commands" for name in TOOL_NAMES
+                                   if config.model_command_blocked(name) and config.tool_enabled(name)}},
             "approvals": "each write and command requires fresh approval", "command_sandbox": config.command_sandbox != "off"}, config.secrets)

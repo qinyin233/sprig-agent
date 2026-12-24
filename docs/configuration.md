@@ -227,6 +227,31 @@ uv run --locked sprig --config-schema
 
 长测试日志默认采集至多 1 MiB，`max_output` 展示预算仍独立（默认 16000 字节），超出展示预算保留有界首尾。用户或 profile 可设置 `[execution].output_limit`，范围 0 或 256–8388608，CLI 为 `--command-output-limit`；0 明确恢复在 `max_output` 处停止的旧策略，不表示无限输出。新默认及显式采集上限均绑定会话；没有旧采集上限绑定的历史会话须使用 0 及原来的展示预算恢复，不静默迁移。首尾展示的 `output_truncated` 与进程被停止的 `output_limited` 含义不同，见[命令输出与验收边界](command-output.md)。
 
+### 限制模型能提出的命令
+
+已知项目的测试命令时，可以让模型用文件工具查代码、提出编辑，只允许它按编号请求这些测试。把以下键合并到用户 `config.toml` 的对应表中，已有同名表只需补充字段。
+
+```toml
+[agent]
+checks = [["uv", "run", "--locked", "python", "-m", "unittest", "discover", "-s", "tests", "-q"]]
+check_before_task = true
+check_after_edit = true
+
+[execution]
+model_commands = "checks-only"
+```
+
+也可以在可信 profile 的 `[profiles.review.execution]` 里设置，或用 `sprig --tui --model-commands checks-only` 临时覆盖。项目配置不能修改此选项。`ask` 为默认值，允许模型提出命令供你审阅。用 `--show-config` 或 TUI 的 `/config` 查看生效值和工具权限。保存的会话要求恢复时使用同一策略。
+
+| 在 `checks-only` 下 | 行为 |
+| --- | --- |
+| 模型请求 `run_check` | 只接收从 1 开始的编号。命令、参数和工作目录由固定检查决定，每次执行前都显示并请求批准。没有配置检查时不提供此工具。 |
+| 模型请求自定义命令 | 隐藏并拒绝 `run`、`job`、`git_status`、`git_diff`、`mcp` 和 `lsp`，包括后台启动和向已有终端写入。 |
+| 文件与验证 | 文件编辑逐次批准。基线、编辑后检查和最终验收仍按配置独立请求。`[tools].run_check=false` 仅关闭模型选取检查的入口。`[tools].run=false` 和只读模式都禁止固定检查。 |
+| 用户本地操作 | `/verify`、`/git` 和 `/diff` 等沿用各自的权限和审批规则。网页获取还需单独配置和批准。 |
+
+**固定命令仍可能执行刚修改的项目代码。** 例如，测试进程会导入工作区里的模块。批准前请审阅变更、实际参数和工作目录。此策略不提供系统级隔离，也不保证模型会更快完成任务。
+
 ## 后台命令
 
 `[execution] background=false` 为默认值，background_timeout 默认 300 秒、最大 3600 秒；普通前台 timeout 不变。用户/profile 可配置，CLI `--background` / `--no-background`、`--background-timeout` 覆盖；项目层不能声明 execution。后台受管进程、内存输出和任务状态不随会话恢复重启；与固定验收的边界见[后台命令](background-jobs.md)。

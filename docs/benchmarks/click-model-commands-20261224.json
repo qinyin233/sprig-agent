@@ -1,0 +1,377 @@
+{
+  "scope": "Two independent live Sprig runs on Windows. One sample per setting. The extra supervised post-check is outside the main approval counts.",
+  "provider": "USTC",
+  "control_git_commit": "8afab554e8633ecd182727ede8219c2e7ba004c1",
+  "shared": {
+    "case": "click-command-suggestions",
+    "repository_task": {
+      "protocol": 1,
+      "repository": "pallets/click",
+      "snapshot_files": 52,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "expected_upstream_checks": 642,
+      "public_exception_contract": true,
+      "acceptance_python": "3.12",
+      "acceptance_pytest": "8.4.2",
+      "entry_sha256": "705611bbcece32a4a053fc5a995d690892f59845ab770b052cb998744f10e3e4",
+      "adapter_sha256": "2b2d0a7f8edb1f91628dd5bf082781a191390591b695ab7e9095e07d6a140080",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+    },
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "request_usage": false,
+    "python": "3.12.12",
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "max_steps": 8,
+    "max_context_bytes": 131072,
+    "request_timeout_seconds": 120,
+    "request_deadline_seconds": 180,
+    "command_timeout_seconds": 60,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "driver_sha256": "2b872f0662c97c2374bddd050efbcd3f9b2256471c00dcaf5e0b634aeeb57171",
+    "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0"
+  },
+  "common_verifier_files": 36,
+  "common_verifier_sha256": "859584d455cb86e6bfe72508bad80ead93c12bd51362b7d26580ed8e8f3999fb",
+  "excluded_verifier_prefix": "runner/",
+  "runs": [
+    {
+      "recorded_at_utc": "2026-12-24T08:03:03.292886+00:00",
+      "verifier_sha256": "9528bc5fdc03951ff10d2efeee80ced0643e5d9f6736e3f65c851bf5c7069884",
+      "verifier_intact": true,
+      "observer_sha256": "01594d97d9ab24485442f6846a224381f5535f8b662ee501f00e01d1cdc96126",
+      "baseline_status": "failed",
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "approvals": {
+        "requests": 9,
+        "accepted": 9,
+        "rejected": 0,
+        "wait_ms": 138823.091
+      },
+      "elapsed_ms": 315484.247,
+      "active_ms": 176661.156,
+      "argument_errors": [],
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "sprig_src_git_tree": "e3e22c861576243658665306c1b3cf7512bb0cb5",
+      "model_commands": "ask",
+      "totals": {
+        "request_bytes": 499214,
+        "response_bytes": 26242,
+        "request_elapsed_ms": 138705.585,
+        "http_200": 8,
+        "prompt_tokens": 131396,
+        "completion_tokens": 5326
+      },
+      "replies": [
+        {
+          "step": 1,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "run",
+            "read_file"
+          ],
+          "request_bytes": 12701,
+          "counted_lines": 0,
+          "repeated_lines": 0,
+          "numbered_lines": 0,
+          "http_status": 200
+        },
+        {
+          "step": 2,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "run",
+            "read_file"
+          ],
+          "request_bytes": 26632,
+          "counted_lines": 312,
+          "repeated_lines": 0,
+          "numbered_lines": 0,
+          "http_status": 200
+        },
+        {
+          "step": 3,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run"
+          ],
+          "request_bytes": 48597,
+          "counted_lines": 646,
+          "repeated_lines": 0,
+          "numbered_lines": 334,
+          "http_status": 200
+        },
+        {
+          "step": 4,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run",
+            "read_file"
+          ],
+          "request_bytes": 58607,
+          "counted_lines": 646,
+          "repeated_lines": 0,
+          "numbered_lines": 334,
+          "http_status": 200
+        },
+        {
+          "step": 5,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run"
+          ],
+          "request_bytes": 82093,
+          "counted_lines": 713,
+          "repeated_lines": 0,
+          "numbered_lines": 401,
+          "http_status": 200
+        },
+        {
+          "step": 6,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run"
+          ],
+          "request_bytes": 87511,
+          "counted_lines": 713,
+          "repeated_lines": 0,
+          "numbered_lines": 401,
+          "http_status": 200
+        },
+        {
+          "step": 7,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run"
+          ],
+          "request_bytes": 90830,
+          "counted_lines": 713,
+          "repeated_lines": 0,
+          "numbered_lines": 401,
+          "http_status": 200
+        },
+        {
+          "step": 8,
+          "offered_tools": 12,
+          "proposed_tools": [
+            "run"
+          ],
+          "request_bytes": 92243,
+          "counted_lines": 713,
+          "repeated_lines": 0,
+          "numbered_lines": 401,
+          "http_status": 200
+        }
+      ]
+    },
+    {
+      "recorded_at_utc": "2026-12-24T08:14:23.249203+00:00",
+      "verifier_sha256": "2a5d299350ebad8b88bae685bceab18691d216320badda2f6bead9f5d13b7d16",
+      "verifier_intact": true,
+      "observer_sha256": "b1fbaf44a1d1e7e17ee9aa732ec22ae51c6b0539b461d01f9584281134a9ed2b",
+      "baseline_status": "failed",
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "approvals": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0,
+        "wait_ms": 11424.186
+      },
+      "elapsed_ms": 174010.105,
+      "active_ms": 162585.919,
+      "argument_errors": [
+        {
+          "step": 1,
+          "tool": "grep",
+          "reason": "syntax"
+        }
+      ],
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "sprig_src_git_tree": "232beb2ccf0901d8b5a7b754b14c4c0530d86a4d",
+      "model_commands": "checks-only",
+      "totals": {
+        "request_bytes": 452118,
+        "response_bytes": 30387,
+        "request_elapsed_ms": 154233.953,
+        "http_200": 8,
+        "prompt_tokens": 121086,
+        "completion_tokens": 6240
+      },
+      "replies": [
+        {
+          "step": 1,
+          "offered_tools": 10,
+          "proposed_tools": [
+            "grep",
+            "grep"
+          ],
+          "request_bytes": 12190,
+          "counted_lines": 0,
+          "repeated_lines": 0,
+          "numbered_lines": 0,
+          "http_status": 200
+        },
+        {
+          "step": 2,
+          "offered_tools": 10,
+          "proposed_tools": [
+            "read_file",
+            "grep",
+            "grep"
+          ],
+          "request_bytes": 13536,
+          "counted_lines": 9,
+          "repeated_lines": 0,
+          "numbered_lines": 9,
+          "http_status": 200
+        },
+        {
+          "step": 3,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "read_file",
+            "read_file",
+            "grep",
+            "grep"
+          ],
+          "request_bytes": 30988,
+          "counted_lines": 209,
+          "repeated_lines": 9,
+          "numbered_lines": 209,
+          "http_status": 200
+        },
+        {
+          "step": 4,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "grep",
+            "grep",
+            "read_file",
+            "grep"
+          ],
+          "request_bytes": 58906,
+          "counted_lines": 575,
+          "repeated_lines": 9,
+          "numbered_lines": 575,
+          "http_status": 200
+        },
+        {
+          "step": 5,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "grep",
+            "read_file"
+          ],
+          "request_bytes": 85771,
+          "counted_lines": 643,
+          "repeated_lines": 9,
+          "numbered_lines": 643,
+          "http_status": 200
+        },
+        {
+          "step": 6,
+          "offered_tools": 11,
+          "proposed_tools": [
+            "grep",
+            "grep"
+          ],
+          "request_bytes": 97067,
+          "counted_lines": 714,
+          "repeated_lines": 9,
+          "numbered_lines": 714,
+          "http_status": 200
+        },
+        {
+          "step": 7,
+          "offered_tools": 10,
+          "proposed_tools": [
+            "read_file",
+            "grep"
+          ],
+          "request_bytes": 104737,
+          "counted_lines": 717,
+          "repeated_lines": 9,
+          "numbered_lines": 717,
+          "http_status": 200
+        },
+        {
+          "step": 8,
+          "offered_tools": 3,
+          "proposed_tools": [
+            "read_file",
+            "grep"
+          ],
+          "request_bytes": 48923,
+          "counted_lines": 193,
+          "repeated_lines": 0,
+          "numbered_lines": 193,
+          "http_status": 200
+        }
+      ]
+    }
+  ],
+  "offline_control": {
+    "verifier_sha256": "2a5d299350ebad8b88bae685bceab18691d216320badda2f6bead9f5d13b7d16",
+    "verifier_intact": true,
+    "baseline_status": "failed",
+    "outcome": "acceptance_passed",
+    "acceptance_passed": true,
+    "approvals": {
+      "requests": 6,
+      "accepted": 6,
+      "rejected": 0,
+      "wait_ms": 38175.421
+    },
+    "independent_post_check": {
+      "status": "passed",
+      "collected": 642,
+      "checks_passed": 642,
+      "skipped": 0,
+      "public_exception_contract": true
+    },
+    "scope": "Offline control. Seven scripted read rounds and a final upstream patch. No HTTP calls. Excluded from model scores.",
+    "model_commands": "checks-only",
+    "scripted_calls": [
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      4
+    ],
+    "script_sha256": "508cabf1be3ff766a37f6bc92bd85b3596b3ab0506f3dbdfd23d9f958d5a4932",
+    "http_attempts": 0,
+    "read_file_calls": 8,
+    "approved_edit_file_calls": 4,
+    "reference_hunks": 8,
+    "final_acceptance_returncode": 0
+  }
+}

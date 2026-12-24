@@ -19,7 +19,7 @@ import sys
 import time
 import uuid
 
-from .config import TOOL_NAMES, redact, terminal_text
+from .config import MODEL_COMMAND_ERROR, TOOL_NAMES, redact, terminal_text
 from .command_sandbox import Launch, Sandbox
 from .changes import ChangeError, ChangeHistory, unpack
 from .filesystem import Directory, is_link
@@ -609,6 +609,8 @@ class Tools:
 
     def execute(self, name, arguments):
         self._check_cancelled()
+        if self.instructions.model_action_active and self.config.model_command_blocked(name):
+            return {"error": MODEL_COMMAND_ERROR}
         batch = self._edit_batch if name in {"edit_file", "edit_lines"} else None
         if batch is not None and batch.failed:
             return batch.stopped_result()

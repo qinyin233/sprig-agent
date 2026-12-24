@@ -483,9 +483,15 @@ class SprigApp(App[int]):
                 self.store.close()
             raise
 
+    def _context_label(self):
+        mode = "只读模式" if self.config.read_only else "编辑模式"
+        policy = " | 模型命令仅固定检查" if self.config.model_commands == "checks-only" else ""
+        return self.safe(f"{self.config.model}{policy} | {self.config.base_url}\n"
+                         f"{self.config.workdir} | {mode} | 验收命令: {len(self.config.checks)}")
+
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static(self.safe(f"{self.config.model} | {self.config.base_url}\n{self.config.workdir} | {'只读模式' if self.config.read_only else '编辑模式'} | 验收命令: {len(self.config.checks)}"), id="context", markup=False)
+        yield Static(self._context_label(), id="context", markup=False)
         with Horizontal(id="body"):
             with Vertical(id="chat"):
                 yield Static("对话", classes="pane-title", markup=False)
@@ -1617,8 +1623,7 @@ class SprigApp(App[int]):
         latest_user = next((row for row in reversed(self.messages or []) if user_request(row)), {})
         self._draft_submission = pending_draft if pending_draft is not None and latest_user.get("content") == redact(pending_draft[2], self.config.secrets) else None
         self.query_one("#session-name", Input).value = self.session_name or ""
-        self.query_one("#context", Static).update(self.safe(
-            f"{self.config.model} | {self.config.base_url}\n{self.config.workdir} | {'只读模式' if self.config.read_only else '编辑模式'} | 验收命令: {len(self.config.checks)}"))
+        self.query_one("#context", Static).update(self._context_label())
         self.refresh_plan()
         self.set_task_result(2, "模型已切换，尚未重新验收")
         self.event("模型已切换；下一次任务才请求目标模型，旧操作不重放")
