@@ -1,0 +1,167 @@
+{
+  "before_commit": "768cfe5ef54b937dbe2776c0c09cf9119fd41998",
+  "src_git_trees": {
+    "before": "33af23965a6d557c2eb5a76f71fa29599bfcbe28",
+    "after": "d3313388ef304da2aea9fbdcde07a563189d7d75"
+  },
+  "platform": "Windows",
+  "python": "3.13.0",
+  "uv_lock_lf_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+  "offline_navigation": {
+    "scope": "Windows, no model or acceptance process. One simulated run_check traceback per Python raise location, at most four different checks per request, full file digest and numbered excerpt verified.",
+    "max_context_bytes": 16384,
+    "protocol_order": [
+      "chat_completions",
+      "messages",
+      "responses"
+    ],
+    "fixtures": {
+      "click": {
+        "sites": 95,
+        "requests_per_protocol": 24,
+        "before": {
+          "sites_verified": [24, 24, 24],
+          "max_request_bytes": [11643, 11328, 11695]
+        },
+        "after": {
+          "sites_verified": [95, 95, 95],
+          "max_request_bytes": [16286, 16331, 16338]
+        }
+      },
+      "requests": {
+        "sites": 63,
+        "requests_per_protocol": 16,
+        "before": {
+          "sites_verified": [16, 16, 16],
+          "max_request_bytes": [11823, 11508, 11875]
+        },
+        "after": {
+          "sites_verified": [63, 63, 63],
+          "max_request_bytes": [16343, 16028, 16358]
+        }
+      }
+    }
+  },
+  "live_diagnostic": {
+    "scope": "A separate single-response diagnostic. One USTC request per version with real approvals and independent post-checks. No repeated trials or comparison of model quality.",
+    "cases": {
+      "interval": "py-interval",
+      "router": "py-late-router"
+    },
+    "provider": "USTC",
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_requests": 1,
+    "max_context_bytes": 24576,
+    "max_tokens": 2048,
+    "model_commands": "checks-only",
+    "task_sha256": "db84c032f1eff9e53050d93070041d08a42c635c9ab1250f9b397f891174c28a",
+    "inputs_sha256": "3ce8ea24e27a0213dd60084767ee59b25a1922365721bac5820e01bb401ce125",
+    "oracle_sha256": "a0a87bee575383f36860b8c9970f0fb1bbbbe10f6ed19b36be409a72d350d63e",
+    "original_files": 4,
+    "check_source_paths": [
+      "interval/interval.py",
+      "router/routing.py"
+    ],
+    "check_before_task": true,
+    "check_after_edit": true,
+    "temperature": null,
+    "seed": null,
+    "retry_attempts": 0,
+    "request_timeout_seconds": 120,
+    "command_timeout_seconds": 30,
+    "request_deadline_seconds": 180,
+    "harness_sha256": "a0af5eedceef2a38f8d82f97f603457b7731dabce966bb7531621ef0df32a181",
+    "runs": [
+      {
+        "run": "before",
+        "at_utc": "2026-12-24T14:57:02.355613+00:00",
+        "excerpts": 1,
+        "work": {
+          "model_responses": 1,
+          "text_edit_offered_rounds": 1,
+          "unoffered_calls": 0,
+          "inspection_rounds": 1,
+          "inspection_calls": 1,
+          "command_proposals": 0,
+          "approved_commands": 0,
+          "command_exit_codes": 0,
+          "edit_proposals": 0,
+          "first_edit_step": null,
+          "first_change_step": null,
+          "edit_outcomes": {}
+        },
+        "done": false,
+        "changed": [],
+        "verifier_intact": true,
+        "baseline_counts": {
+          "interval": [4, 6],
+          "router": [3, 5]
+        },
+        "post_check_counts": {
+          "interval": [4, 6],
+          "router": [3, 5]
+        },
+        "approved_fixed_commands_including_post_checks": 4,
+        "request": {
+          "http_status": 200,
+          "outcome": "success",
+          "request_bytes": 12111,
+          "response_bytes": 1080,
+          "finish_reason": "tool_calls",
+          "usage": {
+            "prompt_tokens": 3179,
+            "completion_tokens": 116,
+            "total_tokens": 3295
+          },
+          "elapsed_ms": 3240.313
+        }
+      },
+      {
+        "run": "after",
+        "at_utc": "2026-12-24T14:57:55.122131+00:00",
+        "excerpts": 2,
+        "work": {
+          "model_responses": 1,
+          "text_edit_offered_rounds": 1,
+          "unoffered_calls": 0,
+          "inspection_rounds": 1,
+          "inspection_calls": 2,
+          "command_proposals": 0,
+          "approved_commands": 0,
+          "command_exit_codes": 0,
+          "edit_proposals": 0,
+          "first_edit_step": null,
+          "first_change_step": null,
+          "edit_outcomes": {}
+        },
+        "done": false,
+        "changed": [],
+        "verifier_intact": true,
+        "baseline_counts": {
+          "interval": [4, 6],
+          "router": [3, 5]
+        },
+        "post_check_counts": {
+          "interval": [4, 6],
+          "router": [3, 5]
+        },
+        "approved_fixed_commands_including_post_checks": 4,
+        "request": {
+          "http_status": 200,
+          "outcome": "success",
+          "request_bytes": 12640,
+          "response_bytes": 1707,
+          "finish_reason": "tool_calls",
+          "usage": {
+            "prompt_tokens": 3329,
+            "completion_tokens": 269,
+            "total_tokens": 3598
+          },
+          "elapsed_ms": 8551.966
+        }
+      }
+    ]
+  }
+}

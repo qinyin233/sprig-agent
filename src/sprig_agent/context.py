@@ -164,14 +164,14 @@ def _successful(result):
             and result.get("returncode", 0) == 0)
 
 
-def _fixed_check(config, function, content):
-    """Only complete approved observations of a configured command and directory."""
+def _check_target(config, function):
     name = function.get("name")
     if not config.checks or name not in {"run", "run_check"}:
         return None
     arguments = _result(function.get("arguments"))
     if arguments is None:
         return None
+    index = None
     if name == "run_check":
         index = arguments.get("index")
         if set(arguments) != {"index"} or type(index) is not int or not 1 <= index <= len(config.checks):
@@ -181,6 +181,11 @@ def _fixed_check(config, function, content):
         command = check_command(arguments)
         if arguments.get("cwd") == "." or command not in config.fixed_checks():
             return None
+    return command, index
+
+
+def _fixed_result(command, index, content):
+    """Only complete approved observations of a configured command and directory."""
     result = _result(content)
     if (result is None or "error" in result or result.get("approved") is not True
             or type(result.get("returncode")) is not int or result["returncode"] < 0
@@ -188,19 +193,28 @@ def _fixed_check(config, function, content):
             or any(result.get(flag, False) is not False for flag in (
                 "timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome"))):
         return None
-    if name == "run_check" and (type(result.get("check")) is not int or result["check"] != index
-                                or result.get("overall_acceptance") is not False or result.get("cwd", ".") != command[1]):
+    if index is not None and (type(result.get("check")) is not int or result["check"] != index
+                              or result.get("overall_acceptance") is not False or result.get("cwd", ".") != command[1]):
         return None
-    return command
+    return result
 
 
-def latest_failed_check(config, messages):
-    """Find a visible fixed check in the last application phase or model batch."""
-    results = {}
+def _fixed_check(config, function, content):
+    target = _check_target(config, function)
+    if target and _fixed_result(*target, content) is not None:
+        return target[0]
+    return None
+
+
+def failed_checks(config, messages):
+    """Most recent result per command and cwd in the final check phase or model batch."""
+    results, seen = {}, set()
     phase = None
     for index in range(len(messages) - 1, max(-1, len(messages) - 65), -1):
         message = messages[index]
         if application_origin(message):
+            if phase:
+                break
             continue
         if message["role"] == "tool":
             results[message["tool_call_id"]] = index
@@ -214,18 +228,22 @@ def latest_failed_check(config, messages):
         for call in reversed(message.get("tool_calls", [])):
             if not phase and call["function"]["name"] != "run_check":
                 continue
-            position = results.get(call["id"])
-            if position is None:
+            target = _check_target(config, call["function"])
+            if not target or target[0] in seen:
                 continue
-            content = messages[position]["content"]
-            command = _fixed_check(config, call["function"], content)
-            if command:
-                result = _result(content)
-                if result["returncode"] != 0:
-                    return position, command, result
+            # A later success or incomplete attempt also supersedes an earlier failure.
+            seen.add(target[0])
+            position = results.get(call["id"])
+            if position is not None:
+                result = _fixed_result(*target, messages[position]["content"])
+                if result and result["returncode"] != 0:
+                    yield position, target[0], result
         if not phase:
             break
-    return None
+
+
+def latest_failed_check(config, messages):
+    return next(failed_checks(config, messages), None)
 
 
 def _read_digest(result, path):

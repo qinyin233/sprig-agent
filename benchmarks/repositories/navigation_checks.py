@@ -2,6 +2,7 @@
 
 import ast
 from contextlib import closing
+from dataclasses import replace
 import hashlib
 import io
 import json
@@ -63,30 +64,38 @@ def _find_source(test, tools, path, query, cache, target):
         cursor = row["next_cursor"]
 
 
-def _check_failure_excerpt(test, agent, observation, path, line, lines, digest):
+def _check_failure_excerpts(test, agent, observations):
     """Exercise the actual request projection without executing a command or model."""
     agent.tools.read_versions.clear()
+    calls = []
     history = [{"role": "system", "content": ""}, {"role": "user", "content": "Inspect failure"},
-               {"role": "assistant", "content": None, "tool_calls": [{"id": "probe", "type": "function",
-                "function": {"name": "run_check", "arguments": '{"index":1}'}}]},
-               {"role": "tool", "tool_call_id": "probe",
-                "content": json.dumps({**observation, "check": 1, "overall_acceptance": False})}]
+               {"role": "assistant", "content": None, "tool_calls": calls}]
+    for index, (observation, *_) in enumerate(observations, 1):
+        identity = f"probe{index}"
+        calls.append({"id": identity, "type": "function",
+                      "function": {"name": "run_check", "arguments": json.dumps({"index": index})}})
+        history.append({"role": "tool", "tool_call_id": identity,
+                        "content": json.dumps({**observation, "check": index, "overall_acceptance": False})})
     agent._complete(history, step=2)
     request, schemas = agent.provider.complete.call_args.args
     test.assertLessEqual(request_size(agent.config, request, schemas), 16384)
-    test.assertNotIn("source_excerpts", history[-1]["content"])
-    excerpt, = json.loads(request[-1]["content"])["source_excerpts"]
-    test.assertEqual((excerpt["path"], excerpt["focus_line"]), (path, line))
-    start, end = excerpt["start_line"], excerpt["end_line"]
-    test.assertTrue(start <= line <= end and end - start < 24)
-    test.assertEqual(excerpt["content"], "".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)))
-    test.assertEqual(agent.tools.read_versions.resolve(excerpt["read_id"], tuple(path.split("/"))), digest)
+    test.assertNotIn("source_excerpts", json.dumps(history))
+    for index, (_, path, line, lines, digest) in enumerate(observations, 1):
+        row = json.loads(request[2 + index]["content"])
+        test.assertEqual(row["check"], index)
+        excerpt, = row["source_excerpts"]
+        test.assertEqual((excerpt["path"], excerpt["focus_line"]), (path, line))
+        start, end = excerpt["start_line"], excerpt["end_line"]
+        test.assertTrue(start <= line <= end and end - start < 24)
+        test.assertEqual(excerpt["content"], "".join(f"{n}: {lines[n - 1]}" for n in range(start, end + 1)))
+        test.assertEqual(agent.tools.read_versions.resolve(excerpt["read_id"], tuple(path.split("/"))), digest)
     agent.provider.complete.reset_mock()
 
 
 def check_raise_sites(test, bench, files):
     """Compare physical-line reads with the enclosing declaration from AST parents."""
     checked = first_page = 0
+    sites = []
     with bench.disposable() as root:
         bench.suite.seed(root, files)
         cfg = Config(root, "offline", checks=(("check",),), check_source_paths=("src/",), max_context_bytes=16384)
@@ -141,7 +150,8 @@ def check_raise_sites(test, bench, files):
                         # A small ordinary window can already cover a short function.
                         observation = {"approved": True, "returncode": 1,
                                        "output": f'File "{path}", line {line}, in caller'}
-                        _check_failure_excerpt(test, agent, observation, path, line, lines, digest)
+                        sites.append((observation, path, line, lines, digest))
+                        _check_failure_excerpts(test, agent, sites[-1:])
                         (args, _), = locations(tools, (("check",), "."), observation)
                         suggested = tools.read_file(**args, line_numbers=False)
                         test.assertEqual(suggested["sha256"], digest)
@@ -149,6 +159,13 @@ def check_raise_sites(test, bench, files):
                         test.assertGreaterEqual(suggested["end_line"], last)
                         test.assertIn(result["content"], suggested["content"])
                         checked += 1
+        for api in ("chat_completions", "messages", "responses"):
+            multi = replace(cfg, wire_api=api, checks=tuple(("check", str(i)) for i in range(4)))
+            with closing(Tools(multi, test.fail)) as batch_tools:
+                agent = Agent(multi, Mock(), batch_tools, lambda _: None)
+                for start in range(0, len(sites), 4):
+                    with test.subTest(api=api, start=start):
+                        _check_failure_excerpts(test, agent, sites[start:start + 4])
         for path, raw in files.items():
             test.assertEqual((root / path).read_bytes(), raw)
     return checked, first_page

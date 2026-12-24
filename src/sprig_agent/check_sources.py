@@ -4,6 +4,7 @@ import copy
 from dataclasses import dataclass
 import hashlib
 import io
+from itertools import chain, islice, zip_longest
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -243,7 +244,7 @@ def _excerpt(tools, path, source, digest, start, end, target, hidden):
     return _Excerpt(path, digest, target, lines) if center in lines else None
 
 
-def fit_excerpts(tools, excerpts, limit, records, editable, fit):
+def fit_excerpts(tools, excerpts, records, editable, fit):
     """Admit diagnostic lines before spending spare bytes on surrounding code.
 
     fit returns a projected request or None. No trial can authorize edits, evict
@@ -251,11 +252,15 @@ def fit_excerpts(tools, excerpts, limit, records, editable, fit):
     """
     versions = tools.read_versions
     accepted, directories, expansions = [], [], []
+    included = set()
     selected = None
-    for number, excerpt in excerpts.items():
-        if number > limit:
-            break
+    for (index, number), excerpt in excerpts.items():
         tools._check_cancelled()
+        # Different suites can fail at the same line. Keep both reports' hints,
+        # but reserve space for the code only once, after it actually fits.
+        location = excerpt.path, excerpt.target or min(excerpt.lines)
+        if location in included:
+            continue
         try:
             parts = tools._parts(excerpt.path)
             scopes = [*directories, parts[:-1]]
@@ -270,7 +275,7 @@ def fit_excerpts(tools, excerpts, limit, records, editable, fit):
             if identity:
                 item["read_id"] = identity
             if redact(item, tools.config.secrets) == item:
-                choices.append(item)
+                choices.append((index, item))
         if not choices:
             continue
         rows = [*accepted, choices.pop()]
@@ -279,6 +284,7 @@ def fit_excerpts(tools, excerpts, limit, records, editable, fit):
             selected = projected, more
             accepted, directories, versions = rows, scopes, pending
             expansions.append(choices)
+            included.add(location)
     if selected is None:
         return None
     projected, more = selected
@@ -292,7 +298,7 @@ def fit_excerpts(tools, excerpts, limit, records, editable, fit):
     try:
         if tools.jobs.unsettled() or tools.instructions.additional_context(records, directories) != more:
             return None
-        for item in accepted:
+        for _, item in accepted:
             tools._parts(item["path"])
     except (OSError, ToolError, ValueError):
         return None
@@ -310,23 +316,35 @@ class _Finding:
     excerpt: _Excerpt | None = None
 
 
-def _inspect(tools, command, result, *, preview=False, source_paths=()):
-    """At most four files, four reads and four verified name discrepancies."""
-    argv, cwd = command
-    if not tools.config.tool_enabled("read_file") or not result.get("returncode"):
+def _batch_candidates(tools, checks, hidden):
+    """Share one scan across reports, taking one candidate per check in turn."""
+    groups = []
+    for index, (_, cwd), result in checks:
+        if not result.get("returncode") or not (text := complete_output(result)):
+            continue
+        tools._check_cancelled()
+        text = mask_check_paths(redact(text, tools.config.secrets), hidden, plain_text=True)
+        report = failure_list({**result, "output": text})
+        candidates, test_lines = _candidates(text, report, result.get("failure_delta"))
+        groups.append([(index, cwd, test_lines, candidate) for candidate in candidates])
+    for group in zip_longest(*groups):
+        yield from (item for item in group if item is not None)
+
+
+def _inspect_checks(tools, checks, *, preview=False, source_paths=()):
+    """At most four files, four reads and four verified name discrepancies across the batch."""
+    if not tools.config.tool_enabled("read_file"):
         return []
-    text = complete_output(result)
-    if not text:
-        return []
-    tools._check_cancelled()
     secrets = tools.config.secrets
-    hidden = absolute_check_paths(argv)
-    text = mask_check_paths(redact(text, secrets), hidden, plain_text=True)
-    report = failure_list({**result, "output": text})
-    candidates, test_lines = _candidates(text, report, result.get("failure_delta"))
+    # A failing command may name the private driver of a different check,
+    # even one that succeeded or was not run in this batch.
+    checks = tuple(checks)
+    commands = chain(tools.config.checks, (command[0] for _, command, _ in checks))
+    hidden = absolute_check_paths(chain.from_iterable(commands))
+    candidates = _batch_candidates(tools, checks, hidden)
     files, symbols, rows, covered = {}, {}, [], []
     discrepancies = 0
-    for name, symbol, number, positions in candidates:
+    for index, cwd, test_lines, (name, symbol, number, positions) in islice(candidates, 64):
         tools._check_cancelled()
         path = _workspace_path(tools.root.path, cwd, name)
         if (not path or (path not in files and len(files) >= 4)
@@ -363,7 +381,7 @@ def _inspect(tools, command, result, *, preview=False, source_paths=()):
                     if number is None and discrepancies < 4:
                         tools._parts(path)
                         status = "ambiguous_in_file" if len(matches) > 1 else "not_declared_in_file"
-                        rows.append(_Finding(path, positions, status=status))
+                        rows.append((index, _Finding(path, positions, status=status)))
                         discrepancies += 1
                     continue
                 start, end = matches[0]["start_line"], matches[0]["end_line"]
@@ -394,15 +412,15 @@ def _inspect(tools, command, result, *, preview=False, source_paths=()):
                     args.update(offset=start, limit=end - start + 1)
             else:
                 continue
-            if any(p == path and lo <= (number or start) <= hi for p, lo, hi in covered):
+            if any(i == index and p == path and lo <= (number or start) <= hi for i, p, lo, hi in covered):
                 continue
             window = _preview(tools, source, start, end, number) if preview else []
             excerpt = _excerpt(tools, path, source, digest, *(bounds or (start, end)), number, hidden) if digest else None
             tools._parts(path)
         except (OSError, ValueError, ToolError):
             continue
-        rows.append(_Finding(path, positions, args, window, excerpt=excerpt))
-        covered.append((path, start, end))
+        rows.append((index, _Finding(path, positions, args, window, excerpt=excerpt)))
+        covered.append((index, path, start, end))
         if len(covered) == 4:
             break
     tools._check_cancelled()
@@ -410,7 +428,11 @@ def _inspect(tools, command, result, *, preview=False, source_paths=()):
         tools.policy.reload()
     except (OSError, ValueError):
         return []
-    return [row for row in rows if not tools.policy.excluded(PurePosixPath(row.path).parts)]
+    return [(i, row) for i, row in rows if not tools.policy.excluded(PurePosixPath(row.path).parts)]
+
+
+def _inspect(tools, command, result, *, preview=False):
+    return [row for _, row in _inspect_checks(tools, [(0, command, result)], preview=preview)]
 
 
 def locations(tools, command, result, *, preview=False):
@@ -418,18 +440,32 @@ def locations(tools, command, result, *, preview=False):
     return [(row.args, row.window) for row in _inspect(tools, command, result, preview=preview) if row.args]
 
 
-def suggestions(tools, command, result, *, excerpts=None):
-    """Try full report links first. Never link to a suggestion removed for space."""
-    reads, links = [], []
+def batch_suggestions(tools, checks, *, excerpts=None):
+    """Keep suggestion ordinals local to the tool result that owns each diagnostic."""
+    grouped = {}
     paths = tools.config.check_source_paths if excerpts is not None else ()
-    for row in _inspect(tools, command, result, source_paths=paths):
+    for index, row in _inspect_checks(tools, checks, source_paths=paths):
+        reads, links = grouped.setdefault(index, ([], []))
         if row.args:
             reads.append(row.args)
             if row.excerpt:
-                excerpts[len(reads)] = row.excerpt
+                excerpts[index, len(reads)] = row.excerpt
         if row.positions:
             link = {"status": row.status} if row.status else {"suggestion_1based": len(reads)}
             links.append({"positions_1based": list(row.positions), **link})
+    return {index: list(_options(*group)) for index, group in grouped.items()}
+
+
+def suggestions(tools, command, result, *, excerpts=None):
+    sources = {} if excerpts is not None else None
+    options = batch_suggestions(tools, [(0, command, result)], excerpts=sources)
+    if sources:
+        excerpts.update({number: item for (_, number), item in sources.items()})
+    yield from options.get(0, ())
+
+
+def _options(reads, links):
+    """Try full report links first. Never link to a suggestion removed for space."""
     scope = {"source_scope": "Current workspace only. External tests or earlier versions may differ."}
     if links:
         if not reads:

@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_size
+from sprig_agent.json_budget import encoded_size
 from sprig_agent.provider import Provider
 from sprig_agent.revisions import MAX_READ_VERSIONS, valid_read_id
 from sprig_agent.session import validate_history
@@ -57,21 +58,133 @@ class CheckExcerptTests(unittest.TestCase):
         if ceiling is not None:
             stats["budget_bytes"] = ceiling
         records = tools.instructions.context() if sending else None
-        fit = agent._fit_tool_observation
+        fit = agent._fit_tool_observations
 
         def inspect(*args):
             fitted = fit(*args)
-            if hook and "source_excerpts" in args[-1]:
+            if hook and any("source_excerpts" in row for row in args[-1].values()):
                 hook()
             return fitted
 
-        with patch.object(agent, "_fit_tool_observation", side_effect=inspect):
+        with patch.object(agent, "_fit_tool_observations", side_effect=inspect):
             agent._show_check_locations(msgs, stats, agent.schemas, records=records)
         self.assertEqual(stats["after_bytes"], request_size(cfg, msgs, agent.schemas))
         self.assertLessEqual(stats["after_bytes"], stats["budget_bytes"])
         self.assertNotIn("source_excerpts", json.dumps(history))
         self.assertNotIn("SCOPED_CALC_RULE", json.dumps(history))
         return json.loads(msgs[3]["content"]), msgs[0]["content"], records, stats["after_bytes"]
+
+    def batch(self, tools, observations, *, exact_hints=None):
+        cfg = tools.config
+        intent = {"role": "assistant", "content": None, "tool_calls": []}
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "Repair"}, intent]
+        for i, (number, observation) in enumerate(observations):
+            identity = f"check{i}"
+            intent["tool_calls"].extend(call(identity, "run_check", {"index": number})["tool_calls"])
+            data = {"check": number, "overall_acceptance": False, **observation}
+            history.append({"role": "tool", "tool_call_id": identity, "content": json.dumps(data, ensure_ascii=False)})
+        agent = Agent(cfg, None, tools, self.fail)
+        msgs, stats = prepare_context(cfg, history, agent.schemas)
+        if exact_hints is not None:
+            expected = msgs[:3]
+            for row, hint in zip(msgs[3:], exact_hints, strict=True):
+                value = {**json.loads(row["content"]), "suggested_read_file": [hint],
+                         "source_scope": "Current workspace only. External tests or earlier versions may differ."}
+                expected.append({**row, "content": json.dumps(value, ensure_ascii=False)})
+            stats["budget_bytes"] = request_size(cfg, expected, agent.schemas)
+        agent._show_check_locations(msgs, stats, agent.schemas, records=tools.instructions.context())
+        self.assertEqual(request_size(cfg, msgs, agent.schemas), stats["after_bytes"])
+        self.assertLessEqual(stats["after_bytes"], stats["budget_bytes"])
+        self.assertNotIn("suggested_read_file", json.dumps(history))
+        if exact_hints is not None:
+            self.assertEqual(stats["after_bytes"], stats["budget_bytes"])
+            for observed, wanted in zip(msgs[3:], expected[3:], strict=True):
+                self.assertEqual(json.loads(observed["content"]), json.loads(wanted["content"]))
+        return [json.loads(row["content"]) for row in msgs[3:]]
+
+    def test_noisy_suites_share_the_file_and_excerpt_caps_and_keep_local_ordinals(self):
+        cfg = replace(self.config, checks=(self.check, self.check + ("-f",)), max_context_bytes=65536)
+        observations = []
+        for n in (1, 2):
+            cases = []
+            for i in range(5):
+                path = f"lib/test_{n}_{i}.py"
+                (self.root / path).write_bytes(b"def test_a():\n    # " + b"x" * 2600 + b"\n    pass\n")
+                cases.append(path + "::test_a")
+            observations.append((n, report(*cases)))
+        with closing(Tools(cfg, self.fail)) as tools:
+            with patch.object(tools, "_read_validated", wraps=tools._read_validated) as read:
+                rows = self.batch(tools, observations)
+            self.assertEqual(read.call_count, 4)
+            self.assertEqual(len(tools.read_versions.snapshot()), 4)
+            self.assertLessEqual(sum(encoded_size(r["source_excerpts"]) for r in rows), 8192)
+            for n, row in enumerate(rows, 1):
+                paths = [f"lib/test_{n}_{i}.py" for i in (0, 1)]
+                self.assertEqual([r["path"] for r in row["suggested_read_file"]], paths)
+                self.assertEqual(row["failure_sources"], [
+                    {"positions_1based": [i], "suggestion_1based": i} for i in (1, 2)])
+                self.assertEqual([r["path"] for r in row["source_excerpts"]], paths)
+                self.assertEqual([r["suggestion_1based"] for r in row["source_excerpts"]], [1, 2])
+
+    def test_batch_reserves_one_location_each_before_enriching_links_or_source(self):
+        (self.lib / "other.py").write_bytes(b"def b():\n    return missing_b\n")
+        (self.lib / "extra.py").write_bytes(b"def extra():\n    return missing_extra\n")
+        left = report("lib/calc.py::answer")
+        noisy = report("lib/other.py::b", "lib/extra.py::extra")
+        for api in ("chat_completions", "messages", "responses"):
+            cfg = replace(self.config, checks=(self.check, self.check + ("-f",)), wire_api=api)
+            with self.subTest(api=api), closing(Tools(cfg, self.fail)) as tools:
+                self.batch(tools, [(1, left), (2, noisy)], exact_hints=[
+                    {"path": "lib/calc.py", "symbol": "answer"}, {"path": "lib/other.py", "symbol": "b"}])
+                self.assertFalse(tools.read_versions.snapshot())
+
+    def test_newest_attempt_supersedes_earlier_failure_even_when_incomplete(self):
+        cfg = replace(self.config, checks=(self.check, self.check + ("-f",)))
+        (self.lib / "other.py").write_bytes(b"def b():\n    return missing_b\n")
+        for latest in (result("OK", 0), result("lib/calc.py:1: error", timed_out=True), {"approved": False}):
+            with self.subTest(latest=latest), closing(Tools(cfg, self.fail)) as tools:
+                rows = self.batch(tools, [(1, self.observation), (2, result("lib/other.py:2: failed")), (1, latest)])
+                self.assertNotIn("suggested_read_file", rows[0])
+                self.assertNotIn("suggested_read_file", rows[2])
+                self.assertEqual(rows[1]["source_excerpts"][0]["path"], "lib/other.py")
+                self.assertEqual(len(tools.read_versions.snapshot()), 1)
+
+    def test_same_location_can_have_two_hints_but_one_copy_of_approved_source(self):
+        cfg = replace(self.config, checks=(self.check, self.check + ("-f",)))
+        with closing(Tools(cfg, self.fail)) as tools:
+            with patch.object(tools, "_read_validated", wraps=tools._read_validated) as read:
+                rows = self.batch(tools, [(1, self.observation), (2, self.observation)])
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(rows[0]["suggested_read_file"], rows[1]["suggested_read_file"])
+            self.assertNotIn("source_excerpts", rows[0])
+            self.assertEqual(rows[1]["source_excerpts"][0]["path"], "lib/calc.py")
+            self.assertEqual(len(tools.read_versions.snapshot()), 1)
+
+    def test_each_check_respects_other_check_paths_and_source_opt_in(self):
+        helper = self.lib / "runner.py"
+        helper.write_bytes(b"hidden_runner_body\n")
+        checks = (self.check, (sys.executable, str(helper)))
+        for paths, code in product(((), ("lib/",)), (0, 1)):
+            observations = [(1, result("lib/runner.py:1: error\nlib/calc.py:3: error")),
+                            (2, result("no source information", code))]
+            cfg = replace(self.config, checks=checks, check_source_paths=paths)
+            with self.subTest(paths=paths, code=code), closing(Tools(cfg, self.fail)) as tools:
+                first, second = self.batch(tools, observations)
+                self.assertEqual([r["path"] for r in first["suggested_read_file"]], ["lib/calc.py"])
+                self.assertNotIn("hidden_runner_body", str(first))
+                self.assertEqual("source_excerpts" in first, bool(paths))
+                self.assertEqual(bool(tools.read_versions.snapshot()), bool(paths))
+                self.assertNotIn("suggested_read_file", second)
+
+    def test_partial_fit_retries_a_duplicate_location_under_the_other_results_cap(self):
+        cfg = replace(self.config, checks=(self.check, self.check + ("-f",)), max_output=1024)
+        long = result("x" * 590 + "\nlib/calc.py:3: failed")
+        with closing(Tools(cfg, self.fail)) as tools:
+            first, second = self.batch(tools, [(1, self.observation), (2, long)])
+            self.assertIn("suggested_read_file", second)
+            self.assertNotIn("source_excerpts", second)
+            self.assertIn("source_excerpts", first)
+            self.assertEqual(len(tools.read_versions.snapshot()), 1)
 
     def test_only_trusted_paths_and_live_requests_have_source_or_versions(self):
         for paths, allowed in (((), False), (("lib",), False), (("li/",), False),
@@ -294,6 +407,60 @@ class CheckExcerptTests(unittest.TestCase):
         self.assertEqual(approvals, ["WRITE", "RUN", "WRITE", "RUN"])
         self.assertTrue(history[-1]["tool_call_id"].startswith("sprig-check-"))
         self.assertEqual(self.source.read_bytes(), self.original.replace(b"wrong_value", b"count"))
+
+    def test_two_failing_check_directories_can_be_repaired_in_one_response(self):
+        directories = ("left", "right")
+        for folder in directories:
+            root = self.lib / folder
+            root.mkdir()
+            (root / "AGENTS.md").write_bytes(f"RULE_{folder}\n".encode())
+            (root / "check.py").write_bytes(
+                b"from pathlib import Path\n"
+                b"if Path('calc.py').read_bytes() != b'value = 42\\n':\n"
+                b"    print('calc.py:1: wrong value')\n"
+                b"    raise SystemExit(1)\n")
+        command = (sys.executable, "-I", "-B", "check.py")
+        for api, stream, mode in product(("chat_completions", "messages", "responses"),
+                                         (False, True), ("observations", "tool_calls")):
+            with self.subTest(api=api, stream=stream, mode=mode):
+                for folder in directories:
+                    (self.lib / folder / "calc.py").write_bytes(f"value = {folder!r}\n".encode())
+                approvals, captured, log = [], [], []
+
+                def repair(payload):
+                    calls = []
+                    for row in values(payload):
+                        for item in row.get("source_excerpts", []):
+                            calls.append((f"edit{len(calls)}", "edit_lines", {
+                                "path": item["path"], "read_id": item["read_id"],
+                                "edits": [{"start_line": 1, "end_line": 1, "lines": ["value = 42"]}]}))
+                    return answer(api, stream, calls=calls)
+
+                with backend(api, [repair], captured, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, wire_api=api, stream=stream, check_before_task=True,
+                                  checks=(command, command), check_cwds=("lib/left", "lib/right"),
+                                  max_context_bytes=32768, check_history_format=mode)
+                    with closing(Tools(cfg, lambda msg: approvals.append(msg.split()[0]) or True)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, log.append).run("Repair both packages")
+                self.assertTrue(done)
+                self.assertEqual(approvals, ["RUN", "RUN", "WRITE", "WRITE", "RUN", "RUN"])
+                self.assertEqual(len(captured), 1)
+                self.assertLessEqual(captured[0]["bytes"], cfg.max_context_bytes)
+                payload = captured[0]["body"]
+                observations = [row for row in values(payload) if "source_excerpts" in row]
+                self.assertEqual(len(observations), 2)
+                self.assertEqual(json.dumps(payload).count("SCOPED_CALC_RULE"), 1)
+                for folder, obs in zip(directories, observations):
+                    item, = obs["source_excerpts"]
+                    self.assertEqual(item["path"], f"lib/{folder}/calc.py")
+                    self.assertEqual(item["suggestion_1based"], 1)
+                    self.assertEqual(obs["suggested_read_file"][0]["path"], item["path"])
+                    self.assertEqual(item["content"], f"1: value = {folder!r}\n")
+                    self.assertEqual(json.dumps(payload).count(f"RULE_{folder}"), 1)
+                    self.assertEqual((self.lib / folder / "calc.py").read_bytes(), b"value = 42\n")
+                self.assertTrue(any("[check context]" in msg and "2 failed checks" in msg for msg in log))
+                self.assertNotIn("source_excerpts", json.dumps(history))
+                self.assertEqual(history, validate_history(history))
 
     def test_resumed_read_notice_stays_last_when_a_baseline_excerpt_adds_scoped_guidance(self):
         self.write_test()
