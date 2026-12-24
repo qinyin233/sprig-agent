@@ -16,7 +16,7 @@ from .config import TOOL_NAMES, redact, terminal_text
 from .diagnostics import diagnose
 from .model_probe import probe_model
 from .provider import Provider, ProviderError
-from .runtime import runtime_label
+from .runtime import runtime_label, work_label
 from .session import SessionError, SessionStore, validate_history
 from .usage_ledger import UsagePersistenceError
 from .settings import Settings, default_config_path, initialize_config, load_settings, public_config
@@ -440,7 +440,10 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit(f"Messages: {len(messages or [])} | model: {agent.config.model} | acceptance checks: {len(agent.config.checks)} | baseline: {agent.baseline_status} | edit checks: {agent.edit_check_status} | last status: {status}")
                 if evidence is not None:
                     emit("Acceptance evidence: " + json.dumps(evidence))
-                emit("Runtime (current process only): " + json.dumps(agent.runtime_snapshot(), ensure_ascii=False))
+                snapshot = agent.runtime_snapshot()
+                if summary := work_label(snapshot):
+                    emit(summary)
+                emit("Runtime (current process only): " + json.dumps(snapshot, ensure_ascii=False))
             elif task == "/context":
                 emit(json.dumps(agent.context_preview(messages), ensure_ascii=False, indent=2))
             elif task == "/summary" or task.startswith("/summary "):

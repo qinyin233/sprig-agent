@@ -1,11 +1,64 @@
 """Bounded per-invocation tool observations, never task acceptance."""
 import json
+from collections import Counter
+from dataclasses import dataclass
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
 APPROVAL_ACTIONS = FILE_CHANGES | {"run", "run_check", "mcp", "web_fetch", "job", "lsp"}
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
 INSPECTION_REMINDER_ROUNDS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class WorkSummary:
+    """Local invocation totals. No history, identifiers, paths or tool content."""
+    model_responses: int = 0
+    text_edit_offered_rounds: int = 0
+    unoffered_calls: int = 0
+    inspection_rounds: int = 0
+    inspection_calls: int = 0
+    approved_commands: int = 0
+    edit_proposals: int = 0
+    first_edit_step: int | None = None
+    first_change_step: int | None = None
+    edit_outcomes: tuple[tuple[str, int], ...] = ()
+
+
+def _edit(name, arguments):
+    return name in FILE_CHANGES or (name == "lsp" and isinstance(arguments, dict)
+                                    and arguments.get("action") in ("rename", "apply_code_action"))
+
+
+def _confirmed_change(result):
+    return (result.get("approved") is True and result.get("changed") is True
+            and "error" not in result and not any(result.get(flag) for flag in UNCERTAIN))
+
+
+def _edit_outcome(name, result, declined):
+    if "argument_error" in result:
+        return "invalid_arguments"
+    if result.get("skipped"):
+        return "skipped"
+    if result.get("outcome") or result.get("interrupted") or result.get("cancelled"):
+        return "uncertain"
+    # A refusal or steering can stop a multi-file operation after earlier writes.
+    if result.get("partial"):
+        count = result.get("changed_files")
+        if name in {"patch_files", "lsp"} and type(count) is int and count > 0 and result.get("changed") is True:
+            return "partial"
+        return "uncertain"
+    if declined:
+        return "declined"
+    # patch_files allocates its batch ID only after all previews pass.
+    if (result.get("batch_preflight") == "failed"
+            or name == "patch_files" and "stopped_file" in result and "batch_id" not in result
+            or name == "lsp" and result.get("reason") == "preflight"):
+        return "preflight_failed"
+    if (result.get("changed") is False and "error" not in result and result.get("approved") is not False
+            and not any(result.get(flag) for flag in UNCERTAIN)):
+        return "combined" if "deferred_to_call" in result else "unchanged"
+    return "changed" if _confirmed_change(result) else "failed"
 
 
 def request_guidance(config, step):
@@ -30,10 +83,16 @@ def request_guidance(config, step):
 
 class WorkProgress:
     def __init__(self):
+        self.model_responses = self.text_edit_offered_rounds = self.unoffered_calls = 0
         self.inspection_calls = 0
         self.inspection_rounds = 0
+        self.total_inspection_rounds = 0
+        self._last_counted_step = None
         self.file_changes = 0
         self.approved_commands = 0
+        self.edit_proposals = 0
+        self.first_edit_step = self.first_change_step = None
+        self.edit_outcomes = Counter()
         self._last_inspection_step = None
         self.only_inspected = True
 
@@ -48,19 +107,40 @@ class WorkProgress:
         # Later reads cannot restore the initial baseline's relevance.
         self.only_inspected = False
 
-    def observe(self, step, name, result):
+    def model_response(self, step, schemas, requests):
+        self.model_responses += 1
+        offered = {item["function"]["name"] for item in schemas}
+        if offered.intersection({"edit_file", "edit_lines", "patch_files"}):
+            self.text_edit_offered_rounds += 1
+        self.unoffered_calls += sum(name not in offered for name, _, _ in requests)
+        count = sum(_edit(name, args) for name, args, _ in requests)
+        if count and self.first_edit_step is None:
+            self.first_edit_step = step
+        self.edit_proposals += count
+
+    def skip_remaining(self):
+        """Guidance or clarification explicitly settles all remaining sibling calls."""
+        pending = self.edit_proposals - self.edit_outcomes.total()
+        if pending > 0:
+            self.edit_outcomes["skipped"] += pending
+
+    def observe(self, step, name, result, *, arguments=None, declined=False, pending_write=False):
         if name not in INSPECTIONS and name != "update_plan":
             self.only_inspected = False
         if not isinstance(result, dict):
             return
+        if _edit(name, arguments):
+            outcome = "uncertain" if pending_write else _edit_outcome(name, result, declined)
+            self.edit_outcomes[outcome] += 1
+            if outcome in {"changed", "partial"} and self.first_change_step is None:
+                self.first_change_step = step
         if name in APPROVAL_ACTIONS and result.get("approved") is True:
             # An approved attempt can have uncertain effects. Reset exploration
             # without inferring a file change or check success from its output.
             self.reset_inspections()
             if name in {"run", "run_check"}:
                 self.approved_commands += 1
-            if ((name in FILE_CHANGES or name=="lsp" and result.get("action") in {'rename','apply_code_action'}) and result.get("changed") is True and "error" not in result
-                    and not any(result.get(flag) for flag in UNCERTAIN)):
+            if _edit(name, result) and _confirmed_change(result):
                 self.file_changes += 1
             return
         if ("error" in result or result.get("approved") is False
@@ -68,9 +148,24 @@ class WorkProgress:
             return
         if name in INSPECTIONS:
             self.inspection_calls += 1
+            if step != self._last_counted_step:
+                self.total_inspection_rounds += 1
+                self._last_counted_step = step
             if step != self._last_inspection_step:
                 self.inspection_rounds += 1
                 self._last_inspection_step = step
+
+    def report(self):
+        outcomes = self.edit_outcomes.copy()
+        pending = self.edit_proposals - outcomes.total()
+        if pending > 0:
+            outcomes["unsettled"] = pending
+        return WorkSummary(model_responses=self.model_responses, text_edit_offered_rounds=self.text_edit_offered_rounds,
+                           unoffered_calls=self.unoffered_calls,
+                           inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
+                           approved_commands=self.approved_commands, edit_proposals=self.edit_proposals,
+                           first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,
+                           edit_outcomes=tuple(outcomes.items()))
 
     def snapshot(self):
         return {"source_inspection_calls": self.inspection_calls,

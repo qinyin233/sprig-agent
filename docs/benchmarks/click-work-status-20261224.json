@@ -1,0 +1,153 @@
+{
+  "scope": "Offline fixed proposals for Click. Zero model requests. No coding ability or completion rate estimate.",
+  "environment": {
+    "platform": "Windows",
+    "python": "3.12.12",
+    "pytest": "8.4.2"
+  },
+  "source": {
+    "runtime_git_tree": "3363a6ffd26dd10712dc32eb054b4e7cb7e9d74b",
+    "driver_git_blob": "7809eecf42c8be78aabb369f8a0cec5737c46074",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "verifier_sha256": "9aedd5c347c770d83489624030a86a85d026e5d74272f812f38f9f96aa4ae948",
+    "driver_sha256": "fd6f7e6348717b7d4efbbb9cff2ef12bd97457f4f6edb53bb522c0e1415bef60"
+  },
+  "settings": {
+    "max_steps": 8,
+    "max_tokens": 4096,
+    "max_context_bytes": 131072,
+    "wire_api": "chat_completions",
+    "stream": false,
+    "model_commands": "checks-only",
+    "check_before_task": true,
+    "check_after_edit": true,
+    "compact_context": true,
+    "preserve_reasoning": true,
+    "recover_output_limit": true
+  },
+  "baseline_status": "failed",
+  "verifier_intact": true,
+  "results": {
+    "inspect": {
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "work": {
+        "model_responses": 8,
+        "text_edit_offered_rounds": 8,
+        "unoffered_calls": 1,
+        "inspection_rounds": 7,
+        "inspection_calls": 7,
+        "approved_commands": 0,
+        "edit_proposals": 0,
+        "first_edit_step": null,
+        "first_change_step": null,
+        "edit_outcomes": {}
+      },
+      "approvals_before_post_check": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    "preflight": {
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "work": {
+        "model_responses": 8,
+        "text_edit_offered_rounds": 8,
+        "unoffered_calls": 0,
+        "inspection_rounds": 7,
+        "inspection_calls": 7,
+        "approved_commands": 0,
+        "edit_proposals": 4,
+        "first_edit_step": 8,
+        "first_change_step": null,
+        "edit_outcomes": {
+          "skipped": 3,
+          "preflight_failed": 1
+        }
+      },
+      "approvals_before_post_check": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    "decline": {
+      "outcome": "not_completed",
+      "acceptance_passed": false,
+      "work": {
+        "model_responses": 8,
+        "text_edit_offered_rounds": 8,
+        "unoffered_calls": 0,
+        "inspection_rounds": 7,
+        "inspection_calls": 7,
+        "approved_commands": 0,
+        "edit_proposals": 4,
+        "first_edit_step": 8,
+        "first_change_step": null,
+        "edit_outcomes": {
+          "declined": 1,
+          "skipped": 3
+        }
+      },
+      "approvals_before_post_check": {
+        "requests": 2,
+        "accepted": 1,
+        "rejected": 1
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    "reference": {
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "work": {
+        "model_responses": 8,
+        "text_edit_offered_rounds": 8,
+        "unoffered_calls": 0,
+        "inspection_rounds": 7,
+        "inspection_calls": 7,
+        "approved_commands": 0,
+        "edit_proposals": 4,
+        "first_edit_step": 8,
+        "first_change_step": 8,
+        "edit_outcomes": {
+          "changed": 4
+        }
+      },
+      "approvals_before_post_check": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0
+      },
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    }
+  }
+}

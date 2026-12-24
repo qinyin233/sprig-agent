@@ -190,6 +190,14 @@ class BenchmarkTests(unittest.TestCase):
                                             provider_factory=BatchProvider,
                                             confirm=lambda prompt: asks.append(prompt) or mode == "accepted")
                 self.assertEqual(report["acceptance_passed"], mode == "accepted", report)
+                work = report["work"]
+                self.assertEqual((work["first_edit_step"], work["edit_proposals"]), (1, 2))
+                self.assertEqual(work["first_change_step"], 1 if mode == "accepted" else None)
+                self.assertEqual(work["edit_outcomes"], {
+                    "accepted": {"changed": 2},
+                    "rejected": {"declined": 1, "skipped": 1},
+                    "invalid": {"preflight_failed": 1, "skipped": 1},
+                }[mode])
                 self.assertEqual(observed, [case["reference"] if mode == "accepted" else case["files"]])
                 previews = report["edit_preflight"]
                 self.assertEqual(len(previews), 2)
@@ -247,6 +255,10 @@ class BenchmarkTests(unittest.TestCase):
         failure, success = [row["diagnostics"] for row in report["tools"][2:4]]
         self.assertEqual((failure["stopped_file"], failure["edit_failure_reason"]), (2, "patch_not_found"))
         self.assertEqual((success["requested_files"], success["changed_files"]), (2, 2))
+        work = report["work"]
+        self.assertEqual((work["inspection_rounds"], work["inspection_calls"]), (1, 2))
+        self.assertEqual((work["first_edit_step"], work["first_change_step"]), (2, 3))
+        self.assertEqual(work["edit_outcomes"], {"preflight_failed": 1, "changed": 1})
         self.assertNotIn("never-publish-marker", json.dumps(report))
 
     def test_preflight_verifier_change_blocks_writes_and_invalidates_the_run(self):

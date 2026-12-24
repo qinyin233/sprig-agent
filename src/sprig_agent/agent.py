@@ -217,9 +217,11 @@ class Agent:
             return  # Recovery/local controls cannot overwrite a terminal run.
         if phase in {"approval", "tool"} and outcome == "rejected":
             self.had_rejected_action = True
+            if phase == "approval":
+                self._declined_action = self._action
         self._sequence += 1
         event = RuntimeEvent(self._run_id, self._sequence, phase, outcome,
-                             self._step, self.config.max_steps, **metadata)
+                             self._step, self.config.max_steps, work=self.work_progress.report(), **metadata)
         self.runtime_state = event  # One immutable latest observation, no transcript/ledger.
         if self.on_event is not None:
             self.on_event(event)  # The return value cannot authorize anything.
@@ -670,23 +672,23 @@ class Agent:
                        "as arguments. Read retained result pages without reissuing a tool call; never automatically retry uncertain delivery.")
         return prompt
 
-    def _skip_batch(self, messages, calls, reason, requests=()):
+    def _skip_batch(self, messages, calls, reason, requests, *, unavailable=False):
         """Settle every ID before dispatch when part of a proposed action is unusable."""
         self._command_reads = None
         skipped = {"approved": False, "skipped": True, "error": reason}
-        edit_batch = len(requests) > 1 and all(name in ("edit_file", "edit_lines") for name, _, _ in requests)
+        edit_batch = not unavailable and len(requests) > 1 and all(name in ("edit_file", "edit_lines") for name, _, _ in requests)
         if edit_batch:
             skipped = {"error": reason, "skipped": True, "changed": False, "batch_writes_completed": 0}
-        for index, call in enumerate(calls):
-            name = call["function"]["name"]
-            error = requests[index][2] if requests else None
+        for call, (name, arguments, error) in zip(calls, requests):
+            if unavailable:
+                error = None  # The entire response was refused before argument error handling.
             if error and edit_batch:
                 error = edit_batch_error(error)
             with self._tool_activity(name) as activity:
                 result = redact(error or skipped, self.config.secrets)
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})
-            self.work_progress.observe(self._step, name, result)
+            self.work_progress.observe(self._step, name, result, arguments=arguments)
             self._event("tool", tool_outcome(result), reason=error["argument_error"] if error else None, **activity)
             if error:
                 self.emit(f"[tool error] {result['error']}")
@@ -696,6 +698,7 @@ class Agent:
 
     def _question_batch(self, messages, calls, requests):
         """Clarification invalidates every sibling proposal, including earlier ones."""
+        self.work_progress.skip_remaining()
         chosen = next(call for call in calls if call["function"]["name"] == "question")
         answered = False
         failure = None
@@ -856,6 +859,8 @@ class Agent:
             return False
         # The provider requires a result for every saved tool intent. These calls
         # have not run; finish their records before inserting another user message.
+        if pending_calls:
+            self.work_progress.skip_remaining()
         for call in pending_calls:
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps({
                 "approved": False, "skipped": True,
@@ -1723,6 +1728,7 @@ class Agent:
         if self._running:
             raise ValueError("another task or verification is already running")
         self._run_id, self._sequence, self._step, self._action = uuid.uuid4().hex, 0, 0, 0
+        self._declined_action = None
         self._stop_reason = None
         self.invalidate_verification(requirements=not targeted)
         self._verification_stamp = None
@@ -2017,6 +2023,8 @@ class Agent:
             seen_ids.update(call["id"] for call in calls)
             messages.append(message)
             self._checkpoint(messages)  # Save intent before any possible side effect.
+            requests = [tool_arguments(call["function"]) for call in calls]
+            self.work_progress.model_response(step, self._offered_schemas, requests)
             if message["content"] and not (self.config.stream and self.emit_delta is not None):
                 self.emit(message["content"])
             if not calls:
@@ -2038,9 +2046,9 @@ class Agent:
                 # A provider may still emit a tool from an earlier turn. Reject
                 # the whole response before question handling or edit preflight.
                 self.had_rejected_action = True
-                self._skip_batch(messages, calls, "Final response included an unavailable tool. No calls in this batch were executed.")
+                self._skip_batch(messages, calls, "Final response included an unavailable tool. No calls in this batch were executed.",
+                                 requests, unavailable=True)
                 continue
-            requests = [tool_arguments(call["function"]) for call in calls]
             # Keep independent text reads useful. Never start an action or ask
             # for approval on a partially decoded response.
             if any(error for _, _, error in requests) and any(
@@ -2086,6 +2094,7 @@ class Agent:
                     capture = (self.tools.collect_api_reviews()
                                if isinstance(self.tools, Tools) and name in {"edit_file", "edit_lines", "patch_files"}
                                else nullcontext(()))
+                    journal_clear = isinstance(self.tools, Tools) and self.tools.history.state["pending"] is None
                     with self._tool_activity(name) as activity, capture as reviews:
                         if blocked is not None:
                             result = blocked[index]
@@ -2109,7 +2118,9 @@ class Agent:
                                                    and pending.current(self.tools) else None)
                         else:
                             result = self._execute_model_tool(name, arguments)
-                    self.work_progress.observe(step, name, result)
+                    self.work_progress.observe(step, name, result, arguments=arguments,
+                                               declined=self._declined_action == self._action,
+                                               pending_write=journal_clear and self.tools.history.state["pending"] is not None)
                     if (name == "file_action" and result.get("approved") is True and result.get("changed") is True
                             and "error" not in result and not any(result.get(flag) for flag in ("outcome", "partial", "cancelled", "skipped"))):
                         selected = self._references_after_file_action(arguments)

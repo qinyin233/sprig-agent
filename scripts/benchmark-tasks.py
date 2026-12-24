@@ -272,6 +272,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "elapsed_ms": round(elapsed, 3), "active_ms": round(max(0, elapsed - approvals["wait_ms"]), 3),
                   "approvals": {**approvals, "wait_ms": round(approvals["wait_ms"], 3)},
                   "tools": tool_records, "edit_preflight": edit_preflight, "argument_errors": argument_errors,
+                  "work": agent.runtime_snapshot()["work"],
                   "requests": agent.usage_report(), "request_pacing": pacer.report(),
                   "tool_diagnostics": diagnostics.metadata()}
         if case_adapter is not None:

@@ -520,10 +520,13 @@ class MultiPatchTests(unittest.TestCase):
                              checks=() if steer else checks, check_after_edit=not steer, max_steps=3,
                              max_context_bytes=16384)
             with closing(ObservedTools(config, approve)) as tools:
-                history, complete = Agent(config, Provider(config), tools, lambda _: None, receive_input=receive).run(
-                    "Coordinate changes across three files")
+                agent = Agent(config, Provider(config), tools, lambda _: None, receive_input=receive)
+                history, complete = agent.run("Coordinate changes across three files")
                 self.assertIsNone(tools._patch_superseded)
         self.assertTrue(complete)
+        work = agent.runtime_snapshot()["work"]
+        self.assertEqual((work["edit_proposals"], work["first_change_step"]), (1, 2))
+        self.assertEqual(work["edit_outcomes"], {"partial" if steer else "changed": 1})
         self.assertEqual(dispatched.count("patch_files"), 1)
         self.assertEqual(len(captured), 3)
         self.assertNotIn("patch_files", offered(captured[0]["body"]))

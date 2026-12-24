@@ -15,6 +15,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import request_size
 from sprig_agent.provider import Provider
+from sprig_agent.runtime import runtime_label
 from sprig_agent.session import validate_history
 from sprig_agent.tools import Tools
 from tests.test_glob_protocols import answer
@@ -104,10 +105,11 @@ class FinalRepairTests(unittest.TestCase):
                 self.assertEqual([row["sprig_check"] for row in rows if "sprig_check" in row][-1], marker)
 
     def test_unavailable_sibling_blocks_batch_before_preflight_or_dispatch(self):
-        for name in ("read_file", "run", "question", "patch_files"):
+        for name in ("read_file", "run", "question", "patch_files", "lsp"):
             with self.subTest(tool=name):
                 proposal = write()
-                proposal["tool_calls"].extend(call("other", name, {"path": self.path.name})["tool_calls"])
+                args = {"action": "rename"} if name == "lsp" else {"path": self.path.name}
+                proposal["tool_calls"].extend(call("other", name, args)["tool_calls"])
                 provider = ScriptedProvider([*(inspect(i) for i in range(3)), proposal])
                 confirm, events = Mock(return_value=True), []
                 with closing(Tools(self.config, confirm)) as tools:
@@ -122,6 +124,12 @@ class FinalRepairTests(unittest.TestCase):
                 self.assertEqual([e.tool for e in events if e.outcome == "skipped"], ["edit_file", name])
                 self.assertTrue(all(json.loads(row["content"])["skipped"] for row in rows[-2:]))
                 self.assertEqual([row["tool_call_id"] for row in rows[-2:]], ["edit", "other"])
+                work = agent.runtime_snapshot()["work"]
+                self.assertEqual(work["edit_outcomes"], {"skipped": 2 if name in {"patch_files", "lsp"} else 1})
+                self.assertEqual(work["unoffered_calls"], 1)
+                self.assertIsNone(work["first_change_step"])
+                self.assertIn("尚未提出编辑", runtime_label(next(
+                    e for e in events if e.phase == "model" and e.step == 4), chinese=True))
                 self.assertEqual(rows, validate_history(rows))
 
     def test_no_forced_edit_and_normal_tools_return_on_continuation(self):

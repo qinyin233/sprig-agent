@@ -153,6 +153,7 @@ class QuestionTests(unittest.TestCase):
         results = {row["tool_call_id"]: json.loads(row["content"]) for row in rows if row["role"] == "tool"}
         self.assertTrue(results["before"]["skipped"])
         self.assertTrue(results["after"]["skipped"])
+        self.assertEqual(events[-1].snapshot()["work"]["edit_outcomes"], {"skipped": 1, "declined": 1})
         self.assertTrue(results["question"]["not_authorization"])
         self.assertTrue(any(row.phase == "question" and row.outcome == "waiting" for row in events))
         self.assertTrue(any(row.phase == "question" and row.outcome == "delivered" for row in events))

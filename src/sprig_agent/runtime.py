@@ -3,6 +3,8 @@
 from dataclasses import asdict, dataclass
 from typing import Literal
 
+from .work_progress import INSPECTION_REMINDER_ROUNDS, WorkSummary
+
 
 Phase = Literal["starting", "preparing", "model", "steering", "tool", "approval", "question", "check", "summary", "finished"]
 Outcome = Literal["running", "waiting", "approved", "rejected", "delivered", "completed", "passed",
@@ -23,9 +25,12 @@ class RuntimeEvent:
     check_index: int = 0
     check_total: int = 0
     reason: str | None = None
+    work: WorkSummary = WorkSummary()
 
     def snapshot(self):
-        return asdict(self)
+        data = asdict(self)
+        data["work"]["edit_outcomes"] = dict(self.work.edit_outcomes)
+        return data
 
 
 def tool_outcome(result):
@@ -43,6 +48,45 @@ def tool_outcome(result):
             or ("returncode" in result and (type(result["returncode"]) is not int or result["returncode"] != 0))):
         return "failed"
     return "completed"
+
+
+_EDIT_LABELS = {
+    "invalid_arguments": "参数解析失败", "skipped": "跳过", "declined": "拒绝批准",
+    "preflight_failed": "批量预检失败", "failed": "失败", "unchanged": "没有变更",
+    "combined": "合并到后续提案", "changed": "已改动", "partial": "部分完成",
+    "uncertain": "结果不确定", "unsettled": "尚无结果",
+}
+
+
+def work_label(snapshot, *, chinese=False):
+    work = snapshot.get("work") if snapshot else None
+    if not work or not work["model_responses"]:
+        return ""
+    offered = f"{work['text_edit_offered_rounds']}/{work['model_responses']}"
+    if chinese:
+        parts = [f"源码调查 {work['inspection_rounds']} 轮", f"提供文本编辑工具 {offered} 轮"]
+        if work['unoffered_calls']:
+            parts.append(f"请求未提供的工具 {work['unoffered_calls']} 次")
+        if work['approved_commands']:
+            parts.append(f"已批准模型命令 {work['approved_commands']} 次")
+        parts.append(f"编辑提案 {work['edit_proposals']} 次，首次第 {work['first_edit_step']} 轮"
+                     if work['edit_proposals'] else "未提出编辑")
+        if work['first_change_step'] is not None:
+            parts.append(f"首次确认改动第 {work['first_change_step']} 轮")
+    else:
+        parts = [f"inspection rounds {work['inspection_rounds']}", f"text edits offered {offered}"]
+        if work['unoffered_calls']:
+            parts.append(f"unoffered tool calls {work['unoffered_calls']}")
+        if work['approved_commands']:
+            parts.append(f"approved model commands {work['approved_commands']}")
+        parts.append(f"edit proposals {work['edit_proposals']}, first at step {work['first_edit_step']}"
+                     if work['edit_proposals'] else "no edit proposal")
+        if work['first_change_step'] is not None:
+            parts.append(f"first confirmed change at step {work['first_change_step']}")
+    if work['edit_outcomes']:
+        parts.append(", ".join(f"{_EDIT_LABELS[key] if chinese else key} {count}"
+                               for key, count in work['edit_outcomes'].items()))
+    return " | ".join(parts)
 
 
 def runtime_label(event, *, chinese=False):
@@ -71,4 +115,10 @@ def runtime_label(event, *, chinese=False):
         label += f" | #{event.action} {event.tool}"
     if event.check:
         label += f" | {checks.get(event.check, event.check)} {event.check_index}/{event.check_total}"
-    return label + " | " + budget + reason
+    label += " | " + budget + reason
+    if event.phase == "finished" and event.work.model_responses:
+        label += " | " + work_label(event.snapshot(), chinese=chinese)
+    elif (event.phase == "model" and event.work.inspection_rounds >= INSPECTION_REMINDER_ROUNDS
+          and not event.work.edit_proposals and event.work.text_edit_offered_rounds):
+        label += " | " + ("尚未提出编辑" if chinese else "no edit proposal yet")
+    return label

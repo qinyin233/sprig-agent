@@ -80,6 +80,33 @@ class RuntimeTests(unittest.TestCase):
         return Agent(config or self.config, provider, tools, lambda _: None, checkpoint=checkpoint,
                      on_event=on_event or self.events.append, cancel_event=cancel)
 
+    def test_status_distinguishes_inspection_only_limit_and_resets_on_continue(self):
+        path = "private-source-name.txt"
+        (self.root / path).write_text("private source", encoding="utf-8")
+        read = call("read", "read_file", path=path)
+        read["tool_calls"] += call("read-again", "read_file", path=path)["tool_calls"]
+        agent = self.make_agent([read, call("list", "list_files"), DONE])
+        history, done = agent.run("Investigate")
+        self.assertFalse(done)
+        output = []
+        with patch("builtins.input", side_effect=["/status", "/exit"]):
+            chat(agent, None, history, output.append, autostart=False)
+        status = json.loads(next(row for row in output if row.startswith("Runtime (")).split(": ", 1)[1])
+        self.assertEqual(status["reason"], "step_limit")
+        work = status["work"]
+        self.assertEqual((work["inspection_rounds"], work["inspection_calls"]), (2, 3))
+        self.assertEqual(work["edit_proposals"], 0)
+        self.assertIsNone(work["first_edit_step"])
+        self.assertIsNone(work["first_change_step"])
+        self.assertTrue(any("text edits offered 2/2" in row and "no edit proposal" in row for row in output))
+        self.assertIn("未提出编辑", runtime_label(agent.runtime_state, chinese=True))
+        self.assertNotIn("private", json.dumps(status))
+        self.assertNotIn("edit_proposals", json.dumps(history))
+        self.assertEqual(len(agent.provider.calls), 2)
+        agent.run(None, history)
+        self.assertEqual(agent.runtime_snapshot()["work"]["inspection_rounds"], 0)
+        self.assertNotIn("edit_proposals", json.dumps(agent.provider.calls))
+
     def test_real_http_stale_edit_repair_checks_and_private_checkpoint(self):
         config = repair_config(self.root, self.parent / "check.py")
         captured = []
@@ -106,6 +133,13 @@ class RuntimeTests(unittest.TestCase):
         check_results = [(e.check, e.outcome) for e in self.events if e.phase == "check" and e.outcome != "running"]
         self.assertEqual(check_results, [("edit-check", "failed"), ("edit-check", "passed"), ("acceptance", "passed")])
         self.assertEqual(self.events[-1].outcome, "passed")
+        work = agent.runtime_snapshot()["work"]
+        self.assertEqual((work["inspection_rounds"], work["edit_proposals"]), (3, 3))
+        self.assertEqual((work["first_edit_step"], work["first_change_step"]), (2, 4))
+        self.assertEqual(work["edit_outcomes"], {"failed": 1, "changed": 2})
+        self.assertEqual(work["approved_commands"], 0)  # Independent checks are not model commands.
+        self.assertNotIn("edit_proposals", json.dumps([saved, captured]))
+        self.assertEqual(next(e for e in self.events if e.phase == "approval").work.edit_proposals, 2)
         failures = [e for e in self.events if e.phase == "tool" and e.outcome == "failed" and e.tool == "edit_lines"]
         self.assertEqual(len(failures), 1)
         stale_action = failures[0].action
@@ -114,6 +148,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len({e.run_id for e in self.events}), 1)
         self.assertNotIn(agent.runtime_state.run_id, json.dumps(saved))
         self.assertNotIn("fixture-event-secret", json.dumps([e.snapshot() for e in self.events]))
+
+    def test_usable_responses_track_offered_edit_tools_even_when_text_claims_a_change(self):
+        for read_only in (True, False):
+            with self.subTest(read_only=read_only):
+                agent = self.make_agent([call("find", "list_files"), DONE],
+                                        config=replace(self.config, read_only=read_only))
+                agent.run("Inspect")
+                work = agent.runtime_snapshot()["work"]
+                self.assertEqual(work["model_responses"], 2)
+                self.assertEqual(work["text_edit_offered_rounds"], 0 if read_only else 2)
+                self.assertEqual((work["edit_proposals"], work["edit_outcomes"]), (0, {}))
 
     def test_observer_return_value_never_approves_and_model_prose_is_unverified(self):
         approve = Mock(return_value=False)
@@ -158,6 +203,9 @@ class RuntimeTests(unittest.TestCase):
             agent.run("Create")
         self.assertFalse((self.root / "new.txt").exists())
         self.assertEqual(agent.runtime_state.outcome, "cancelled")
+        work = agent.runtime_snapshot()["work"]
+        self.assertEqual(work["edit_outcomes"], {"unsettled": 1})
+        self.assertIsNone(work["first_change_step"])
         self.assertIsNone(agent.tools._action_observer)
 
     def test_budget_and_checkpoint_failures_never_report_a_sent_model_request(self):
@@ -205,9 +253,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual((self.root / "new.txt").read_text(), "written")
         event = agent.runtime_state
         self.assertEqual((event.outcome, event.reason, event.tool, event.action), ("failed", "checkpoint", "edit_file", 1))
+        self.assertEqual(agent.runtime_snapshot()["work"]["edit_outcomes"], {"changed": 1})
         self.assertEqual(len(self.prompts), 1)
         agent.checkpoint = lambda _: None
         agent.run(None, validate_history(saved))
+        self.assertEqual(agent.runtime_snapshot()["work"]["edit_proposals"], 0)
         self.assertEqual(len(self.prompts), 1)
         self.assertEqual(agent.runtime_state.outcome, "unverified")
 
@@ -267,6 +317,9 @@ class RuntimeTuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(app.agent.runtime_state.run_id, json.dumps(app.store.load("repair")))
             await self.send_text(pilot, "/status")
             self.assertIn('"phase": "finished"', app.transcript)
+            self.assertIn("编辑提案 3 次，首次第 2 轮", app.transcript)
+            self.assertIn("首次确认改动第 4 轮", app.transcript)
+            self.assertIn("失败 1", app.transcript)
             await self.send_text(pilot, "/new")
             await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen) and app.screen.query("#approve"))
             await self.click(pilot, "#approve")

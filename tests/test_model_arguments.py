@@ -180,6 +180,10 @@ class ArgumentRecoveryTests(unittest.TestCase):
             agent = Agent(self.config, provider, tools, self.fail_if_private)
             history, _ = agent.run("Update")
         rejected = json.loads(history[4]["content"])
+        work = agent.runtime_snapshot()["work"]
+        self.assertEqual(work["edit_proposals"], 3)
+        self.assertIsNone(work["first_change_step"])
+        self.assertEqual(work["edit_outcomes"], {"invalid_arguments": 1, "skipped": 1, "declined": 1})
         self.assertEqual(rejected["batch_preflight"], "failed")
         self.assertEqual(rejected["batch_writes_completed"], 0)
         self.assertLessEqual(len(history[4]["content"].encode()), 256)

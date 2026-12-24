@@ -39,7 +39,7 @@ from .message_origin import application_origin, user_request
 from .provider import Provider
 from .picker import PickerScreen
 from .question_ui import QuestionScreen
-from .runtime import runtime_label
+from .runtime import runtime_label, work_label
 from .session import SessionError, SessionStore, validate_history
 from .settings import public_config
 from .lsp_calls import display as lsp_display
@@ -642,7 +642,10 @@ class SprigApp(App[int]):
             labels = {"current": "与验收时一致", "stale": "验收已过期", "unavailable": "有文件不可读",
                       "unverified": "待验收"}
             self.append(f"[验收跟踪] {len(self.config.check_files)} 个文件 | {labels[self.agent.verification_state]}\n")
-        self.append(f"[待恢复要求: {len(self.recovered_inputs['pending'])}；运行状态仅当前进程]\n" + json.dumps(self.agent.runtime_snapshot(), ensure_ascii=False) + "\n")
+        snapshot = self.agent.runtime_snapshot()
+        if summary := work_label(snapshot, chinese=True):
+            self.append(f"[本次运行] {summary}\n")
+        self.append(f"[待恢复要求: {len(self.recovered_inputs['pending'])}；运行状态仅当前进程]\n" + json.dumps(snapshot, ensure_ascii=False) + "\n")
         self.append(f"[队列: {'已启动' if self._queue_running else '未启动/暂停'}；引导 {len(self._input_inbox.batch(delivery='steer'))} 条；排队 {len(self._input_inbox.batch(delivery='queue'))} 条]\n")
 
     def close_terminal_view(self):

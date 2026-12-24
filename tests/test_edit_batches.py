@@ -182,7 +182,9 @@ class EditBatchTests(unittest.TestCase):
     def test_noop_does_not_request_review_or_stop_the_later_write(self):
         calls = self.calls()[:2]
         calls[0] = edit("noop", "old🙂", "old🙂", "a.txt")
-        history, _ = self.agent(calls)
+        events = []
+        history, _ = self.agent(calls, on_event=events.append)
+        self.assertEqual(events[-1].snapshot()["work"]["edit_outcomes"], {"unchanged": 1, "changed": 1})
         self.assertEqual(self.results(history)[0], {"changed": False})
         self.assertTrue(self.results(history)[1]["changed"])
         self.assertEqual(len(self.prompts), 1)
@@ -283,7 +285,11 @@ class EditBatchTests(unittest.TestCase):
                 raise OSError("fixture checkpoint failure")
             return original(state)
         with patch.object(self.tools.history, "_save", side_effect=save):
-            history, _ = self.agent(self.calls())
+            events = []
+            history, _ = self.agent(self.calls(), on_event=events.append)
+        work = events[-1].snapshot()["work"]
+        self.assertEqual(work["edit_outcomes"], {"uncertain": 1, "skipped": 2})
+        self.assertIsNone(work["first_change_step"])
         results = self.results(history)
         self.assertIn("may have completed", results[0]["error"])
         self.assertTrue(results[1]["skipped"])
@@ -339,7 +345,9 @@ class EditBatchTests(unittest.TestCase):
             pending, queue[:] = list(queue), []
             return pending
         self.tools.approve = approve
-        history, _ = self.agent(self.calls(), receive_input=receive)
+        events = []
+        history, _ = self.agent(self.calls(), receive_input=receive, on_event=events.append)
+        self.assertEqual(events[-1].snapshot()["work"]["edit_outcomes"], {"changed": 1, "skipped": 2})
         results = self.results(history)
         self.assertTrue(results[0]["changed"])
         self.assertTrue(all(result["skipped"] for result in results[1:]))

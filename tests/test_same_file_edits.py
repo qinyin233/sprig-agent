@@ -227,8 +227,12 @@ class SameFileProtocolTests(unittest.TestCase):
                         config = Config(root, "fixture", wire_api=api, stream=stream, base_url=url, proxy="direct",
                                         checks=(check,), max_steps=2, max_context_bytes=16384)
                         with closing(Tools(config, lambda p: prompts.append(p) or True)) as tools:
-                            history, done = Agent(config, Provider(config), tools, lambda _: None).run("Fix both fees")
+                            agent = Agent(config, Provider(config), tools, lambda _: None)
+                            history, done = agent.run("Fix both fees")
                     self.assertTrue(done)
+                    work = agent.runtime_snapshot()["work"]
+                    self.assertEqual(work["edit_outcomes"], {"combined": 1, "changed": 1})
+                    self.assertEqual((work["edit_proposals"], work["first_change_step"]), (2, 2))
                     self.assertEqual(len(captured), 2)
                     self.assertEqual(len(prompts), 2)
                     self.assertIn("combined edit_lines calls 1, 2", prompts[0])
