@@ -113,6 +113,8 @@ def runtime_label(event, *, chinese=False):
     label = phases.get(event.phase, event.phase) + ": " + outcomes.get(event.outcome, event.outcome)
     if chinese and event.phase == "question" and event.outcome == "waiting":
         label = "澄清问题：等待回答"
+    if event.phase == "model" and event.reason == "repair_with_feedback":
+        label = ("可提交修改，留一轮修正" if chinese else "one follow-up for check feedback") + " | " + label
     if event.tool:
         label += f" | #{event.action} {event.tool}"
     if event.check:

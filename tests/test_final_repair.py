@@ -104,6 +104,64 @@ class FinalRepairTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), body)
                 self.assertEqual([row["sprig_check"] for row in rows if "sprig_check" in row][-1], marker)
 
+    def test_multi_file_investigation_leaves_a_response_to_repair_a_failed_check(self):
+        from tests.test_work_progress import READ_HINT
+
+        (self.root / "helper.txt").write_bytes(b"other\n")
+        check = (*self.check[:-1], "from pathlib import Path; body=Path('target.txt').read_bytes(); "
+                 "print('intermediate-value-failed' if body==b'interim\\n' else 'checked'); "
+                 "raise SystemExit(body!=b'after\\n')")
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(b"before\n")
+                requests, events, ids = [], [], []
+
+                def decide(data):
+                    # This scripted client keeps exploring while broad discovery is available.
+                    retry = "intermediate-value-failed" in json.dumps(data)
+                    names = {tool.get("function", tool)["name"] for tool in data["tools"]}
+                    if not retry and "grep" in names:
+                        return answer(protocol, stream, calls=[("more", "read_file", {"path": "helper.txt"})])
+                    prompt = (data["system"][0]["text"] if protocol == "messages" else
+                              data["input" if protocol == "responses" else "messages"][0]["content"])
+                    versions, _ = json.JSONDecoder().raw_decode(prompt.split(READ_HINT if retry else MARKER)[1])
+                    target = next(row for row in versions if row["path"] == self.path.name)
+                    ids.append(target["read_id"])
+                    edit = {"start_line": 1, "end_line": 1, "lines": ["after" if retry else "interim"]}
+                    return answer(protocol, stream, calls=[(f"fix{len(ids)}", "edit_lines",
+                                                           {**target, "edits": [edit]})])
+
+                replies = [answer(protocol, stream, calls=[(f"r{i}", "read_file", args)])
+                           for i, args in enumerate(({"path": "helper.txt"}, {"path": self.path.name},
+                                                     {"path": self.path.name, "line_numbers": True}))]
+                approve = Mock(side_effect=[True] * 5)
+                with backend(protocol, [*replies, decide, decide], requests, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url, checks=(check,),
+                                  max_steps=5, max_context_bytes=32768)
+                    with closing(Tools(cfg, approve)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None, on_event=events.append)
+                        history, done = agent.run("Fix the value using the fixed check")
+                self.assertTrue(done)
+                self.assertEqual(self.path.read_bytes(), b"after\n")
+                self.assertEqual(len(set(ids)), 2)
+                self.assertEqual(approve.call_count, 5)
+                self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                 ["baseline", "edit-check", "acceptance"])
+                self.assertEqual(agent.edit_check_status, "failed")
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(history, validate_history(history))
+                self.assertEqual(len(requests), 5)
+                for index, request in enumerate(requests):
+                    self.assertLessEqual(request["bytes"], cfg.max_context_bytes)
+                    names = {tool.get("function", tool)["name"] for tool in request["body"]["tools"]}
+                    if index == 3:
+                        self.assertEqual(names, {"edit_file", "edit_lines", "patch_files", "read_file"})
+                    else:
+                        self.assertIn("grep", names)
+                focused = [e for e in events if e.reason == "repair_with_feedback"]
+                self.assertEqual([(e.phase, e.step) for e in focused], [("model", 4)])
+                self.assertIn("留一轮修正", runtime_label(focused[0], chinese=True))
+
     def test_limit_after_inspection_uses_the_last_response_for_a_fresh_checked_edit(self):
         from tests.test_generation_options import output_limited
 
@@ -134,6 +192,51 @@ class FinalRepairTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"after\n")
         self.assertEqual(history[-2]["sprig_check"], "acceptance")
         self.assertEqual(history, validate_history(history))
+
+    def test_targeted_read_still_leaves_the_last_response_for_a_checked_proposal(self):
+        (self.root / "helper.txt").write_bytes(b"other\n")
+        provider = ScriptedProvider([inspect(1), inspect(2, "helper.txt"), inspect(3), inspect(4), write()])
+        cfg = replace(self.config, max_steps=5)
+        approve = Mock(side_effect=[True] * 3)
+        with closing(Tools(cfg, approve)) as tools:
+            history, done = Agent(cfg, provider, tools, lambda _: None).run("Fix the value")
+        self.assertTrue(done)
+        self.assertIn("Use read_file for a specific missing fact", provider.calls[3][0]["content"])
+        self.assertIn("Final response after investigation", provider.calls[4][0]["content"])
+        self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                         ["baseline", "acceptance"])
+        self.assertEqual(approve.call_count, 3)
+
+    def test_feedback_turn_never_authorizes_unavailable_tools_or_an_edit_check(self):
+        (self.root / "helper.txt").write_bytes(b"other\n")
+        cfg = replace(self.config, max_steps=5)
+        for mixed in (True, False):
+            with self.subTest(mixed=mixed):
+                self.path.write_bytes(b"before\n")
+                proposal = write()
+                if mixed:
+                    proposal["tool_calls"].extend(call("forbidden", "run", {"argv": list(self.check)})["tool_calls"])
+                replies = [inspect(1), inspect(2, "helper.txt"), inspect(3), proposal]
+                provider = ScriptedProvider(replies + ([inspect(5)] if mixed else []))
+                approve = Mock(side_effect=[True] if mixed else [True, True, False])
+                with closing(Tools(cfg, approve)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None)
+                    history, done = agent.run("Fix the value")
+                self.assertFalse(done)
+                self.assertTrue(agent.had_rejected_action)
+                self.assertIn(MARKER, provider.calls[3][0]["content"])
+                self.assertEqual(history, validate_history(history))
+                if mixed:
+                    approve.assert_called_once()
+                    skipped = [row for row in history if row.get("tool_call_id") in {"edit", "forbidden"}]
+                    self.assertEqual(len(skipped), 2)
+                    self.assertTrue(all(json.loads(row["content"])["skipped"] for row in skipped))
+                    self.assertEqual(self.path.read_bytes(), b"before\n")
+                else:
+                    self.assertEqual(approve.call_count, 3)
+                    self.assertEqual(len(provider.calls), 4)
+                    self.assertEqual(agent.edit_check_status, "blocked")
+                    self.assertEqual(self.path.read_bytes(), b"after\n")
 
     def test_unavailable_sibling_blocks_batch_before_preflight_or_dispatch(self):
         for name in ("read_file", "run", "question", "patch_files", "lsp"):
@@ -217,6 +320,44 @@ class FinalRepairTests(unittest.TestCase):
             (self.root / ".sprigignore").write_text(self.path.name + "\n", encoding="utf-8")
             self.assertIsNone(agent._focus_repair(rows, report))
             self.assertEqual(rows, original)
+
+    def test_feedback_turn_requires_two_visible_current_paths_and_budget_for_both(self):
+        helper = self.root / "helper.txt"
+        helper.write_bytes(b"other\n")
+        with closing(Tools(self.config, self.fail)) as tools:
+            rows = [{"role": "system", "content": "system"}, {"role": "user", "content": "fix"}]
+            for i, path in enumerate((self.path, self.path, helper)):
+                result = tools.execute("read_file", {"path": path.name, "offset": 1})
+                rows.extend([inspect(i, path.name), {"role": "tool", "tool_call_id": f"read{i}",
+                                                    "content": json.dumps(result)}])
+
+            def investigated(*disabled):
+                agent = Agent(replace(self.config, disabled_tools=disabled), None, tools, lambda _: None)
+                agent.baseline_status = "failed"
+                for step in range(1, 4):
+                    agent.work_progress.observe(step, "read_file", {})
+                return agent
+
+            for disabled in ("patch_files", "read_file"):
+                self.assertIsNone(investigated(disabled)._focus_repair(rows, {}, with_feedback=True))
+            agent = investigated()
+            self.assertIsNone(agent._focus_repair(rows[:-2], {}, with_feedback=True))
+            size = request_size(self.config, rows, agent.schemas)
+            report = {"budget_bytes": size, "before_bytes": size, "after_bytes": size}
+            selected = copy.deepcopy(rows)
+            schemas = agent._focus_repair(selected, report, with_feedback=True)
+            self.assertEqual(request_size(self.config, selected, schemas), report["after_bytes"])
+            self.assertLess(report["after_bytes"], size)
+            tight = {"budget_bytes": report["after_bytes"] - 1, "before_bytes": size, "after_bytes": size}
+            original = copy.deepcopy((rows, tight))
+            self.assertIsNone(agent._focus_repair(rows, tight, with_feedback=True))
+            self.assertEqual((rows, tight), original)
+            helper.write_bytes(b"changed\n")
+            self.assertIsNone(agent._focus_repair(rows, {}, with_feedback=True))
+            helper.write_bytes(b"other\n")
+            (self.root / ".sprigignore").write_text(helper.name + "\n", encoding="utf-8")
+            self.assertIsNone(agent._focus_repair(rows, {}, with_feedback=True))
+            self.assertEqual(rows, original[0])
 
     def test_only_initial_failed_investigation_qualifies(self):
         for reason in ("passed", "disabled", "brief", "action", "steer", "refused", "no_source", "edit_disabled"):

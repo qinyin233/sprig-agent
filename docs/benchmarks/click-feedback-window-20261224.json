@@ -1,0 +1,137 @@
+{
+  "scope": "Eight offline Sprig runs with scripted decisions and known Click reference edits. No live model, ranking or success-rate estimate.",
+  "date": "2026-12-24",
+  "platform": "Windows",
+  "python": "3.12",
+  "before_commit": "111d81c77ce6617a6d7f02d3347f66fb1f97f970",
+  "src_git_tree": {
+    "before": "8abddc1012fa9faddad00c461b3a78fb89de4e02",
+    "after": "33af23965a6d557c2eb5a76f71fa29599bfcbe28"
+  },
+  "case": "click-command-suggestions",
+  "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+  "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+  "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+  "settings": {
+    "max_steps": 8,
+    "max_context_bytes": 131072,
+    "max_tokens": 4096,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "compact_context": true,
+    "preserve_reasoning": true,
+    "recover_output_limit": true,
+    "model_commands": "checks-only",
+    "stream": false,
+    "timeout": 60
+  },
+  "fixture_policy": "Scripted provider. The test stub accepts each fixture write and fixed check separately in a disposable directory. No model commands.",
+  "reads": {
+    "format": "read_file [path, offset, limit] for steps 1 through 6, then the optional step 7",
+    "plan": [
+      ["src/click/__init__.py", 33, 10],
+      ["src/click/core.py", 29, 10],
+      ["src/click/core.py", 1937, 32],
+      ["src/click/exceptions.py", 21, 18],
+      ["src/click/exceptions.py", 210, 40],
+      ["src/click/parser.py", 360, 15],
+      ["src/click/exceptions.py", 200, 50]
+    ]
+  },
+  "proposal": "Use the repository fixture replacements for exceptions.py first. Submit remaining reference edits together only if a subsequent request sees the failed edit check.",
+  "policies": {
+    "findings": "Read once more then answer with text only.",
+    "read": "Read once more if read_file is offered, then propose on step 8.",
+    "early": "Propose on step 7 regardless of the tool list.",
+    "narrow": "Read once more if grep is offered, otherwise propose on step 7."
+  },
+  "runs": [
+    {
+      "policy": "findings",
+      "version": "before",
+      "first_change_step": null,
+      "scores_visible_on_step_8": [635],
+      "writes": 0,
+      "checks_including_post_check": 3,
+      "checks_passed": 635,
+      "public_exception_contract": false
+    },
+    {
+      "policy": "findings",
+      "version": "after",
+      "first_change_step": null,
+      "scores_visible_on_step_8": [635],
+      "writes": 0,
+      "checks_including_post_check": 3,
+      "checks_passed": 635,
+      "public_exception_contract": false
+    },
+    {
+      "policy": "read",
+      "version": "before",
+      "first_change_step": 8,
+      "scores_visible_on_step_8": [635],
+      "writes": 1,
+      "checks_including_post_check": 3,
+      "checks_passed": 640,
+      "public_exception_contract": false
+    },
+    {
+      "policy": "read",
+      "version": "after",
+      "first_change_step": 8,
+      "scores_visible_on_step_8": [635],
+      "writes": 1,
+      "checks_including_post_check": 3,
+      "checks_passed": 640,
+      "public_exception_contract": false
+    },
+    {
+      "policy": "early",
+      "version": "before",
+      "first_change_step": 7,
+      "scores_visible_on_step_8": [635, 640],
+      "writes": 4,
+      "checks_including_post_check": 4,
+      "checks_passed": 642,
+      "public_exception_contract": true
+    },
+    {
+      "policy": "early",
+      "version": "after",
+      "first_change_step": 7,
+      "scores_visible_on_step_8": [635, 640],
+      "writes": 4,
+      "checks_including_post_check": 4,
+      "checks_passed": 642,
+      "public_exception_contract": true
+    },
+    {
+      "policy": "narrow",
+      "version": "before",
+      "first_change_step": 8,
+      "scores_visible_on_step_8": [635],
+      "writes": 1,
+      "checks_including_post_check": 3,
+      "checks_passed": 640,
+      "public_exception_contract": false
+    },
+    {
+      "policy": "narrow",
+      "version": "after",
+      "first_change_step": 7,
+      "scores_visible_on_step_8": [635, 640],
+      "writes": 4,
+      "checks_including_post_check": 4,
+      "checks_passed": 642,
+      "public_exception_contract": true
+    }
+  ],
+  "all_runs": {
+    "model_http_requests": 0,
+    "verifier_intact": true,
+    "collected": 642,
+    "skipped": 0,
+    "baseline": 635
+  }
+}

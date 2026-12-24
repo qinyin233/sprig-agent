@@ -1081,17 +1081,20 @@ class Agent:
                 position=prompt_end)
         return schemas
 
-    def _focus_repair(self, messages, report, *, recovering_output=False):
-        """After pure investigation, use the last response for a proposal or findings."""
+    def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False):
+        """Narrow the last request, or leave one response for checked multi-file repairs."""
         progress = self.work_progress
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_before_task
                 or not self.config.check_after_edit or self.baseline_status != "failed" or self.had_rejected_action
                 or not progress.only_prolonged_inspection or self.tools.jobs.unsettled()):
             return None
-        edits = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
-        if not any(schema["function"]["name"] == "edit_lines" for schema in edits):
+        schemas = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
+        if not any(schema["function"]["name"] == "edit_lines" for schema in schemas):
             return None
         rows = list(islice(self._visible_edit_reads(messages, include_resumed=True), MAX_RESUME_READS))
+        read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
+        if with_feedback and (len(rows) < 2 or read is None or not self.config.tool_enabled("patch_files")):
+            return None
         refresh = not rows and self._command_reads is not None
         if refresh:
             # Only a proven non-launch can reach this branch. Even then, the
@@ -1110,27 +1113,34 @@ class Agent:
             sources = [(row["path"], known[row["read_id"]][1], row["read_id"]) for row in rows]
             verified = self.tools.verified_read_sources(sources)
             current = [row for row, source in zip(rows, sources) if source[:2] in verified]
-        if not current:
+        minimum = 2 if with_feedback else 1
+        if len(current) < minimum:
             return None
         if len(current) > 1 and self.config.tool_enabled("patch_files"):
-            edits.append(copy.deepcopy(PATCH_FILES_SCHEMA))
+            schemas.append(copy.deepcopy(PATCH_FILES_SCHEMA))
+        if with_feedback:
+            schemas.append(read)
+            opening = ("\nOne response left for check feedback. Only the listed tools are available. "
+                       "Use read_file for a specific missing fact. ")
+            approval = "Every write and check still needs fresh approval. "
+        else:
+            opening = "\nFinal response after investigation. Only the listed edit tools are available. "
+            approval = "Every write and independent final check still needs fresh approval. "
         proposal = (_SMALL_EDIT if recovering_output else
                     "For a requested fix supported by observed source, propose the changes together now. ")
         advice = (
-            "\nFinal response after investigation. Only the listed edit tools are available. "
-            f"{proposal}"
-            "Every write and independent final check still needs fresh approval. "
+            f"{opening}{proposal}{approval}"
             "For a review or insufficient evidence, give findings and specific gaps as text. Do not guess. "
             "Rechecked versions for observed lines only: ")
         limit = min(report["budget_bytes"], report["after_bytes"])
-        for count in range(len(current), 0, -1):
+        for count in range(len(current), minimum - 1, -1):
             note = advice + json.dumps(current[:count], **JSON_OPTIONS)
             system = {**messages[0], "content": messages[0]["content"] + note}
             if not redact(system["content"], self.config.secrets).endswith(note):
                 continue
-            if count == 1 and edits[-1]["function"]["name"] == "patch_files":
-                edits.pop()
-            size = request_size(self.config, [system, *messages[1:]], edits, check_cancelled=self._check_cancelled)
+            if count == 1 and schemas[-1]["function"]["name"] == "patch_files":
+                schemas.pop()
+            size = request_size(self.config, [system, *messages[1:]], schemas, check_cancelled=self._check_cancelled)
             if size <= limit:
                 messages[0] = system
                 report["before_bytes"] += size - report["after_bytes"]
@@ -1138,7 +1148,7 @@ class Agent:
                 report["within_budget"] = True
                 if refresh:
                     self._keep_resumed_reads(current[:count])
-                return edits
+                return schemas
         if refresh:
             self._keep_resumed_reads(())
         return None
@@ -1516,8 +1526,10 @@ class Agent:
             report["budget_bytes"] = min(report["budget_bytes"], request_ceiling)
         # The focused request may fit even if the normal tool list would not.
         schemas = None
-        if step == self.config.max_steps:
-            schemas = self._focus_repair(messages, report, recovering_output=recovering_output)
+        remaining = self.config.max_steps - step
+        if remaining in (0, 1):
+            schemas = self._focus_repair(messages, report, with_feedback=remaining == 1,
+                                         recovering_output=recovering_output)
         if not report["within_budget"]:
             raise ProviderError(
                 f"context byte budget exceeded ({report['after_bytes']} of {report['budget_bytes']} bytes); "
@@ -1528,10 +1540,14 @@ class Agent:
             raise ProviderError("recovered request is no longer smaller than the rejected request. "
                                 "Use /context to inspect the current request.", code="request_budget")
         if schemas:
-            self._final_edit_tools = frozenset(schema["function"]["name"] for schema in schemas)
-            self.emit("[budget] Last response after inspection. Only edit proposals or a text answer are available.")
+            self._repair_tools = frozenset(schema["function"]["name"] for schema in schemas)
+            if remaining:
+                self.emit("[budget] One response left after this one for check feedback. "
+                          "Edit proposals, targeted file reads or a text answer are available.")
+            else:
+                self.emit("[budget] Last response after inspection. Only edit proposals or a text answer are available.")
         else:
-            self._final_edit_tools = None
+            self._repair_tools = None
             schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
                                              recovering_output=recovering_output, records=records)
         self._offered_schemas = schemas
@@ -1554,7 +1570,7 @@ class Agent:
             self.tools.skills.mark_served(self._prepared_skills)
         if self.on_request_ready is not None:
             self.on_request_ready()
-        self._event("model")
+        self._event("model", reason="repair_with_feedback" if self._repair_tools and remaining else None)
         check_request()
         def retry_notice(info):
             self.emit(f"[provider retry] HTTP {info['status']}; waiting {info['delay_seconds']:.2f}s; "
@@ -1784,7 +1800,7 @@ class Agent:
         self._verification_stamp = None
         self.verification_state = "unverified"
         self._offered_schemas = self.schemas
-        self._final_edit_tools = None
+        self._repair_tools = None
         self._explore_used = False
         self.work_progress = WorkProgress()
         self.had_rejected_action = False
@@ -2086,11 +2102,11 @@ class Agent:
                         continue
                     return messages, status == "passed"
                 return messages, True
-            if self._final_edit_tools and any(call["function"]["name"] not in self._final_edit_tools for call in calls):
+            if self._repair_tools and any(call["function"]["name"] not in self._repair_tools for call in calls):
                 # A provider may still emit a tool from an earlier turn. Reject
                 # the whole response before question handling or edit preflight.
                 self.had_rejected_action = True
-                self._skip_batch(messages, calls, "Final response included an unavailable tool. No calls in this batch were executed.",
+                self._skip_batch(messages, calls, "Response included an unavailable tool. No calls in this batch were executed.",
                                  requests, unavailable=True)
                 continue
             # Keep independent text reads useful. Never start an action or ask

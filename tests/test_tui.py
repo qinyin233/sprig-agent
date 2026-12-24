@@ -610,6 +610,49 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(json.loads(app.messages[5]["content"])["approved"])
             self.assertEqual((self.root / "src/a.py").read_text(), "value = 1\n")
 
+    async def test_enter_during_repair_focus_discards_old_edit_and_restores_discovery(self):
+        from dataclasses import replace
+
+        self.config = replace(self.config, max_steps=5, check_before_task=True, check_after_edit=True,
+                              checks=((sys.executable, "-I", "-B", "-c", "raise SystemExit(1)"),))
+        paths = ("one.txt", "two.txt", "three.txt")
+        for name in paths:
+            (self.root / name).write_bytes(b"before\n")
+        reads = [call(f"r{i}", "read_file", {"path": name}) for i, name in enumerate(paths)]
+        stale = call("stale-edit", "edit_file", {"path": paths[0], "old": "before", "new": "after"})
+        provider = ScriptedProvider([*reads, stale, call("discover", "list_files", {})])
+        release, offered = threading.Event(), []
+        original = provider.complete
+
+        def complete(messages, tools, on_text=None):
+            offered.append({tool["function"]["name"] for tool in tools})
+            if len(offered) == 4:
+                release.wait(15)
+            return original(messages, tools, on_text)
+
+        provider.complete = complete
+        app = self.app(provider)
+        async with app.run_test(size=(110, 36)) as pilot:
+            try:
+                await self.send_text(pilot, "Fix the file")
+                await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen))
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: len(offered) == 4)
+                self.assertIn("留一轮修正", str(app.query_one("#state", Static).render()))
+                self.assertNotIn("list_files", offered[3])
+                await self.send_text(pilot, "只列出文件，先别修改")
+                await self.until(pilot, lambda: app.pending_tasks)
+            finally:
+                release.set()
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual(len(offered), 5)
+            self.assertIn("list_files", offered[-1])
+            self.assertIn("只列出文件，先别修改", provider.calls[-1][-1]["content"])
+            self.assertNotIn("stale-edit", json.dumps(app.messages))
+            self.assertEqual(app.messages[-1]["tool_call_id"], "discover")
+            self.assertIn("one.txt", app.messages[-1]["content"])
+            self.assertEqual((self.root / paths[0]).read_bytes(), b"before\n")
+
     async def test_edit_check_requires_new_approval_and_rejection_stops_before_next_response(self):
         from dataclasses import replace
         self.config = replace(self.config, check_after_edit=True,
