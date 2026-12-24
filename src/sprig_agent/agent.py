@@ -2201,6 +2201,8 @@ class Agent:
                     self._event("tool", outcome, reason=error["argument_error"] if error else None, **activity)
                     if "error" in result:
                         self.emit(f"[tool error] {result['error']}")
+                        if name in INSPECTIONS and visible.get("suggested_paths"):
+                            self.emit("[path suggestions] " + json.dumps(visible["suggested_paths"], ensure_ascii=False))
                         if name == "patch_files" and (hint := patch_format_hint(visible)):
                             hint = redact(hint, self.config.secrets)
                             if len(hint.encode("utf-8")) <= self.config.max_output:

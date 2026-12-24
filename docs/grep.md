@@ -149,7 +149,7 @@ Click 检索词为 `No such command`、`No such option:`、`Did you mean {possib
 
 在固定 Click 初始快照的 `src/click/core.py` 上，用同一正则定位六个 `invoke` 或 `resolve_command` 声明。普通 grep 和随后一次编号读取共返回 4699 字节 JSON。单次搜索读取返回 2163 字节，包含相同的四段源码和相同文件版本。该离线测量只统计工具结果，不包括模型请求、token 或任务完成率。[固定快照](repository-task-benchmark.md)
 
-当指定路径不存在时，检索返回 `error`，并可在 `suggested_directory` 提供已确认的最近上级目录，工作区根目录表示为 `.`。可用 `list_files` 查看该目录，再显式选择检索路径。排除规则、敏感路径检查和输出大小限制同样约束此提示。
+指定路径不存在时，检索返回 `error`，并可在 `suggested_directory` 中提供最近的有效上级目录，工作区根目录表示为 `.`。启用 `list_files` 时，`suggested_paths` 还可提供最多三个[候选路径](text-transfer.md#路径不存在时)。模型需要显式选择路径重新检索。排除规则、敏感路径检查和输出大小限制同样约束此提示。
 
 旧会话和嵌入调用的 `search(query, regex=false, ...)` 仍按字面值搜索，显式 `regex=true` 才启用正则。新模型请求只公布 `grep`，配置同时接受两个名称。
 

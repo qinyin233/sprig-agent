@@ -43,9 +43,30 @@ Chat Completions、Messages、Responses 各测流式和非流式，表中每行�
 
 六种组合的结果一致，默认预算下最大请求从 26,726 增至 26,993 字节。复测 16,384 字节预算时，仍有 16 份全文、19 份完整行页，未发生预算错误。另用两个带中文和 CRLF 的临时文件验证，第一次请求读取两份文件，第二次请求提交跨文件补丁。两次写入和一次固定检查分别获批。回环服务给出预设的工具调用，这些数据不能用来推断真实模型的任务完成率。
 
-## 按行读取与输入上限
+## 路径不存在时
 
-文件名或父目录找不到时，文本和图片读取可在 `suggested_directory` 中给出已打开的上一级工作区目录。可先在该目录运行 `list_files`，再按实际文件名发起读取。提示受隐私规则和输出上限约束。
+例如模型尝试读取 `src/workers.py`，实际文件是 `src/worker.py`。在启用 `list_files` 时，模型可以收到如下错误，CLI 和 TUI 也会显示候选路径。
+
+```json
+{
+  "error": "Workspace path not found.",
+  "suggested_directory": "src",
+  "suggested_paths": ["src/worker.py"],
+  "guidance": "Check the path before retrying. Names only, no file contents read."
+}
+```
+
+候选只说明查到了相应的目录项。模型要另发一次请求选定路径，方可读取内容、取得适用的 `read_id`。图片传输、写入和命令仍需逐次批准。路径不合适时，可用 `list_files` 查看最近的有效上级目录 `suggested_directory`。只读调查的目录提示保留已批准范围的完整工作区相对路径。
+
+`read_file`、`grep`、`search`、`glob`、`list_files` 和 `project_map` 共用该逻辑。Sprig 在第一个缺失的路径分量处比较名称，考虑大小写、Unicode 规范形式、扩展名、相邻字符颠倒和单字符错误。比如写错中间目录时，只有余下路径也存在的候选才能返回。另会核对常见的根目录与 `src/` 布局差异。写入和命令不会触发候选扫描。
+
+每次只枚举最近的有效上级目录，最多检查 512 个名称，探测 12 条候选路径，返回最多 3 条。遇到 250 毫秒的时间预算会停止继续查找。隐藏项、受保护或排除的路径、链接以及含有敏感值的名称不参与推荐。返回前重新加载忽略规则。空间不足时按完整路径减少建议条数，必要时只保留错误信息。
+
+设计参考了 OpenCode 的[缺失目录处理](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/tool/plugin/read.ts#L251-L304)和[文件名排序](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/tool/plugin/read.ts#L309-L338)。Sprig 只提供工作区内的候选，不自动替换请求目标。
+
+在[固定的三轮本地 HTTP 测试](../tests/test_path_suggestions.py)中，[旧版](https://github.com/qinyin233/sprig-agent/commit/e03ac92c8baae1d62eb466841435ffea6c9dadaa)在路径报错后需要先列目录，第三轮才读到文件。新版在第二轮读取，第三轮提议修改，写入和验收单独批准。三个协议各测 JSON 和 SSE，六组都完成了这条流程。[仓库导航测试](../benchmarks/repositories/navigation_checks.py)另外使用 Click 的 17 个和 Requests 的 18 个 Python 源码模块，分别模拟漏写 `src/` 和交换文件名中第一对不同的相邻字符。70 次首选建议均命中，重新读取的文件摘要一致。以上都是受控测试，真实模型仍可能选择其他路径或继续调查。
+
+## 按行读取与输入上限
 
 密集搜索可先用 `search(output_mode="files")` 只发现匹配文件，或用 `output_mode="count"` 得到已完整扫描文件的匹配行数，再有针对性地读取源码。两者不返回正文，仍先完整校验受限文件，不扩大扫描限额；详见[精简搜索模式](compact-search.md)。
 

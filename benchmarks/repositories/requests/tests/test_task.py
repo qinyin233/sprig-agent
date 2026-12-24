@@ -103,6 +103,10 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
             self.assertNotIn("error", result)
             self.assertIn("JSONDecodeError", json.dumps(result))
 
+    def test_missing_paths_for_every_source_module(self):
+        from benchmarks.repositories.navigation_checks import check_missing_paths
+        self.assertEqual(check_missing_paths(self, entry.bench, self.adapter.files), 36)
+
     def test_source_navigation_at_every_raise(self):
         from benchmarks.repositories.navigation_checks import check_raise_sites
         checked, first_page = check_raise_sites(self, entry.bench, self.adapter.files)

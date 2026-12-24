@@ -52,6 +52,7 @@ from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SE
 from .syntax import IndexUnavailable
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
+from .path_suggestions import suggest_paths, visible_path
 
 MAX_FILE = 512 * 1024
 MAX_READ = 8 * 1024 * 1024
@@ -483,11 +484,12 @@ class Tools:
         try:
             if identities is not None:
                 identities.append(directory.identity())
-            for index, part in enumerate(parts):
+            for part in parts:
                 try:
                     directory = directory.child(part)
                 except FileNotFoundError:
-                    raise _WorkspacePathMissing(parts[:index]) from None
+                    # A scoped investigation may already start below the root.
+                    raise _WorkspacePathMissing(directory.path.relative_to(self.root.path).parts) from None
                 opened.append(directory)
                 if identities is not None:
                     identities.append(directory.identity())
@@ -576,21 +578,28 @@ class Tools:
         with self._directory(parts[:-1]) as parent:
             yield parent, self._scope_stat(parent, parts)
 
-    def _missing_path_result(self, error):
+    def _missing_path_result(self, error, name, arguments):
         self._check_cancelled()
         result = {"error": str(error)}
         directory = "/".join(error.directory_parts) or "."
-        if (self.policy.excluded(error.directory_parts) or "\n" in directory or terminal_text(directory) != directory
-                or redact(directory, self.config.secrets) != directory):
+        if self.policy.excluded(error.directory_parts) or not visible_path(self, directory):
             return result
-        try:
-            self.policy.check_text(directory)
-        except ValueError:
-            return result
+        budget = self._wire_budget_for(name)
         hint = {**result, "suggested_directory": directory}
-        if self.config.tool_enabled("list_files"):
-            hint["guidance"] = "Use list_files at suggested_directory to choose a path."
-        return hint if encoded_size(hint) <= self.config.max_output else result
+        if not self.config.tool_enabled("list_files"):
+            return hint if self._search_result_fits(hint, budget) else result
+        if name in {"read_file", "grep", "search", *DISCOVERY_RESULT_FIELDS} and arguments.get("path"):
+            try:
+                paths = suggest_paths(self, name, arguments["path"], error.directory_parts, skip_directory)
+            except (OSError, ValueError, ToolError):
+                return result
+            for count in range(len(paths), 0, -1):
+                candidate = {**hint, "suggested_paths": paths[:count],
+                             "guidance": "Check the path before retrying. Names only, no file contents read."}
+                if self._search_result_fits(candidate, budget):
+                    return candidate
+        hint["guidance"] = "Use list_files at suggested_directory to choose a path."
+        return hint if self._search_result_fits(hint, budget) else result
 
     @staticmethod
     def _revision(info):
@@ -648,7 +657,7 @@ class Tools:
                 if budget is not None:
                     result = self._fit_discovery_result(result, DISCOVERY_RESULT_FIELDS[name], budget)
         except _WorkspacePathMissing as exc:
-            result = self._missing_path_result(exc)
+            result = self._missing_path_result(exc, name, arguments)
         except MissingExecutable as exc:
             if name == "run" and self.instructions.model_action_active:
                 return CommandNotStarted.missing(exc.program, self.config)

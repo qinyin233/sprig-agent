@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import io
 import json
+from pathlib import PurePosixPath
 from unittest.mock import Mock
 
 from sprig_agent.agent import Agent
@@ -12,6 +13,33 @@ from sprig_agent.check_sources import locations
 from sprig_agent.config import Config
 from sprig_agent.context import request_size
 from sprig_agent.tools import Tools
+
+
+def check_missing_paths(test, bench, files):
+    """Probe every source module with a missing layout prefix and a transposition."""
+    checked = 0
+    with bench.disposable() as root:
+        bench.suite.seed(root, files)
+        with closing(Tools(Config(root, "offline"), test.fail)) as tools:
+            for path, raw in files.items():
+                if not path.startswith("src/") or not path.endswith(".py"):
+                    continue
+                file = PurePosixPath(path)
+                i = next(i for i in range(len(file.stem) - 1) if file.stem[i] != file.stem[i + 1])
+                miss = file.name[:i] + file.name[i:i + 2][::-1] + file.name[i + 2:]
+                for guess in (path.removeprefix("src/"), str(file.with_name(miss))):
+                    with test.subTest(path=path, guess=guess):
+                        test.assertNotIn(guess, files)
+                        tools.read_versions.clear()
+                        result = tools.execute("read_file", {"path": guess, "limit": 1})
+                        test.assertIn("error", result)
+                        test.assertFalse(tools.read_versions.snapshot())
+                        first = result["suggested_paths"][0]
+                        test.assertEqual(first, path)
+                        page = tools.execute("read_file", {"path": first, "limit": 1})
+                        test.assertEqual(page["sha256"], hashlib.sha256(raw).hexdigest())
+                        checked += 1
+    return checked
 
 
 def _find_source(test, tools, path, query, cache, target):

@@ -50,6 +50,10 @@ class ClickRepositoryTests(unittest.TestCase):
         self.assertEqual([(row["collected"], row["checks_passed"], row["skipped"]) for row in report["results"]],
                          [(642, 635, 0), (642, 642, 0)])
 
+    def test_missing_paths_for_every_source_module(self):
+        from benchmarks.repositories.navigation_checks import check_missing_paths
+        self.assertEqual(check_missing_paths(self, driver.bench, self.adapter.files), 34)
+
     def test_source_navigation_at_every_raise(self):
         from benchmarks.repositories.navigation_checks import check_raise_sites
         checked, first_page = check_raise_sites(self, driver.bench, self.adapter.files)
