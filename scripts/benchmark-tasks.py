@@ -26,6 +26,7 @@ from sprig_agent.config import Config, environment_api_key, redact, terminal_tex
 from sprig_agent.edit_batch import EditPreview
 from request_pacing import PacedProvider, RequestPacer
 from tool_diagnostics import ToolDiagnostics
+from sprig_agent.model_json import ARGUMENT_ERRORS
 from sprig_agent.provider import Provider, ProviderError
 from sprig_agent.policy import command_environment
 from sprig_agent.tools import Tools
@@ -223,7 +224,16 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                 return result
 
         tools = MeasuredTools(config, fresh_approval)
-        agent = Agent(config, provider, tools, emit or (lambda _: None), emit_delta=emit_delta)
+        argument_errors = []
+
+        def record_rejection(event):
+            # These model calls never reach MeasuredTools.execute. Keep them
+            # separate from dispatched tools and approval counts.
+            if event.phase == "tool" and event.outcome == "failed" and event.reason in ARGUMENT_ERRORS:
+                argument_errors.append({"step": event.step, "tool": event.tool, "reason": event.reason})
+
+        agent = Agent(config, provider, tools, emit or (lambda _: None), emit_delta=emit_delta,
+                      on_event=record_rejection)
         started = time.perf_counter()
         outcome, completed = "stopped", False
         try:
@@ -261,7 +271,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "outcome": outcome if valid else "verifier_modified", "acceptance_passed": completed and valid,
                   "elapsed_ms": round(elapsed, 3), "active_ms": round(max(0, elapsed - approvals["wait_ms"]), 3),
                   "approvals": {**approvals, "wait_ms": round(approvals["wait_ms"], 3)},
-                  "tools": tool_records, "edit_preflight": edit_preflight,
+                  "tools": tool_records, "edit_preflight": edit_preflight, "argument_errors": argument_errors,
                   "requests": agent.usage_report(), "request_pacing": pacer.report(),
                   "tool_diagnostics": diagnostics.metadata()}
         if case_adapter is not None:

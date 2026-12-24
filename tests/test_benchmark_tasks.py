@@ -325,6 +325,29 @@ class BenchmarkTests(unittest.TestCase):
                 key.assert_not_called()
                 run.assert_not_called()
 
+    def test_argument_errors_record_only_model_step_and_allowlisted_categories(self):
+        class Rejected:
+            def __init__(self, config):
+                pass
+
+            def complete(self, messages, tools, on_text=None):
+                return {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": "a", "type": "function", "function": {
+                        "name": "edit_lines", "arguments": '{"path":"private-path","edits":['}},
+                    {"id": "b", "type": "function", "function": {
+                        "name": "private-name", "arguments": '{"private":0,"private":1}'}}]}
+
+        report = benchmark.run_case(suite.cases()["py-interval"], {"model": "offline", "max_steps": 1},
+                                    provider_factory=Rejected, confirm=self.fail)
+        self.assertEqual(report["argument_errors"], [
+            {"step": 1, "tool": "edit_lines", "reason": "syntax"},
+            {"step": 1, "tool": "unknown", "reason": "duplicate_key"}])
+        self.assertFalse(report["acceptance_passed"])
+        self.assertEqual(report["tools"], [])
+        self.assertEqual(report["edit_preflight"], [])
+        self.assertEqual(report["approvals"]["requests"], 0)
+        self.assertNotIn("private", json.dumps(report))
+
     def test_actual_search_diagnostics_count_misses_repeats_and_regex_without_query_text(self):
         class Searches:
             def __init__(self, config):

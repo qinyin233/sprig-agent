@@ -245,7 +245,7 @@ class ProviderTests(ConfigCase):
         provider, opener, _ = self.provider(raw=raw)
         # JSON's native recursion threshold differs between Python versions.
         # Inject the parser failure without changing the process recursion limit.
-        with patch("sprig_agent.provider.json.loads", side_effect=RecursionError()) as parse:
+        with patch("sprig_agent.provider.model_json", side_effect=RecursionError()) as parse:
             with self.assertRaises(ProviderError):
                 provider.complete([], [])
         parse.assert_called_once_with(raw)
@@ -380,20 +380,22 @@ class AgentTests(ConfigCase):
         messages, complete = agent.run("Read")
         self.assertTrue(complete)
         tools.execute.assert_not_called()
-        self.assertEqual(json.loads(messages[-2]["content"]), {"error": "tool arguments are not valid JSON"})
+        failure = json.loads(messages[-2]["content"])
+        self.assertEqual(failure["argument_error"], "syntax")
+        self.assertIn("line 1, column 2", failure["error"])
+        self.assertNotIn("{broken", json.dumps(self.requests[1]))
 
     def test_deeply_nested_argument_json_becomes_error_without_execution(self):
         arguments = "[" * 2000 + "0" + "]" * 2000
         agent, _, tools = self.runner([
             assistant(calls=[call(arguments=arguments)]), assistant("Stopped")
         ])
-        with patch("sprig_agent.agent.json.loads", side_effect=RecursionError()) as parse:
+        with patch("sprig_agent.model_json.model_json", side_effect=RecursionError()) as parse:
             messages, complete = agent.run("Read")
-        parse.assert_called_once_with(arguments)
+        parse.assert_called_with(arguments)
         self.assertTrue(complete)
         tools.execute.assert_not_called()
-        self.assertEqual(json.loads(messages[-2]["content"]),
-                         {"error": "tool arguments are not valid JSON"})
+        self.assertEqual(json.loads(messages[-2]["content"])["argument_error"], "too_deep")
         self.assertEqual(self.requests[1][-1], messages[-2])
 
     def test_real_hostile_nested_arguments_become_error_without_execution(self):
@@ -404,17 +406,17 @@ class AgentTests(ConfigCase):
         messages, complete = agent.run("Read")
         self.assertTrue(complete)
         tools.execute.assert_not_called()
-        self.assertEqual(json.loads(messages[-2]["content"]),
-                         {"error": "tool arguments are not valid JSON"})
+        self.assertEqual(json.loads(messages[-2]["content"])["argument_error"], "too_deep")
         self.assertEqual(self.requests[1][-1], messages[-2])
 
-    def test_nonobject_arguments_are_passed_to_tool_validation(self):
+    def test_nonobject_arguments_stop_before_tool_dispatch(self):
         agent, _, tools = self.runner([
             assistant(calls=[call(arguments="null")]), assistant("Stopped")
-        ], [{"error": "tool arguments must be an object"}])
+        ])
         messages, complete = agent.run("Read")
         self.assertTrue(complete)
-        tools.execute.assert_called_once_with("read_file", None)
+        tools.execute.assert_not_called()
+        self.assertEqual(json.loads(messages[-2]["content"])["argument_error"], "not_object")
         self.assertIn("must be an object", messages[-2]["content"])
 
     def test_max_steps_returns_incomplete_with_last_tool_result(self):

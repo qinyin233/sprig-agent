@@ -1,0 +1,115 @@
+"""Decode model data without silently choosing between conflicting instructions."""
+
+import json
+import math
+
+OMITTED_ARGUMENTS_KEY = "invalid_arguments_omitted"
+
+
+class _InvalidValue(ValueError):
+    pass
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise _InvalidValue("duplicate_key")
+        result[key] = value
+    return result
+
+
+def _finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise _InvalidValue("nonfinite_number")
+    return value
+
+
+def model_json(raw):
+    """Check the envelope too, before a Messages input object loses duplicate keys."""
+    return json.loads(raw, object_pairs_hook=_unique, parse_constant=_finite, parse_float=_finite)
+
+
+def _validate(value, depth=0):
+    # Bound recursion independently of the interpreter's JSON decoder and avoid
+    # allocating a second list proportional to the width of a large array.
+    if isinstance(value, str):
+        if not value.isascii():
+            value.encode("utf-8")
+    elif isinstance(value, (dict, list)):
+        if depth >= 64:
+            raise _InvalidValue("too_deep")
+        if isinstance(value, dict):
+            for key in value:
+                _validate(key, depth + 1)
+            value = value.values()
+        for child in value:
+            _validate(child, depth + 1)
+
+
+_HINTS = {
+    "duplicate_key": "Use each object key only once.",
+    "nonfinite_number": "Use finite JSON numbers.",
+    "invalid_unicode": "Use valid Unicode without unpaired surrogates.",
+    "too_deep": "Keep objects and arrays within 64 levels.",
+    "not_object": "Send one JSON object with named fields.",
+    "omitted": "Replace the history marker with a fresh proposal.",
+    "syntax": "Check quotes, commas and brackets.",
+    "escape": "Escape backslashes and quotes.",
+    "control": "Escape control characters and newlines.",
+    "unfinished_string": "Close strings. Split large edits.",
+    "extra_data": "Send one JSON object per tool call.",
+}
+ARGUMENT_ERRORS = frozenset(_HINTS)
+
+
+def tool_arguments(function):
+    """Return an executable object or a bounded, content-free rejection. Never repair input."""
+    name = function["name"]
+    position = ""
+    try:
+        value = model_json(function["arguments"])
+        _validate(value)
+        if not isinstance(value, dict):
+            raise _InvalidValue("not_object")
+        if OMITTED_ARGUMENTS_KEY in value:
+            raise _InvalidValue("omitted")
+        return name, value, None
+    except json.JSONDecodeError as exc:
+        position = f" at line {exc.lineno}, column {exc.colno}"
+        if exc.msg.startswith("Invalid control character"):
+            reason = "control"
+        elif "escape" in exc.msg:
+            reason = "escape"
+        elif exc.msg.startswith("Unterminated string"):
+            reason = "unfinished_string"
+        elif exc.msg == "Extra data":
+            reason = "extra_data"
+        else:
+            reason = "syntax"
+    except _InvalidValue as exc:
+        reason = str(exc)
+    except RecursionError:
+        reason = "too_deep"
+    except UnicodeError:
+        reason = "invalid_unicode"
+    except ValueError:
+        reason = "syntax"
+    hint = _HINTS[reason]
+    if name == "edit_lines" and reason in ("syntax", "escape", "control", "unfinished_string"):
+        hint += " Prefer lines[]."
+    if reason == "omitted":
+        return name, None, {"error": hint, "argument_error": reason}
+    problem = "tool arguments must be an object" if reason == "not_object" else "tool arguments are not valid JSON"
+    return name, None, {"error": f"{problem}{position}. {hint} Propose again.", "argument_error": reason}
+
+
+def argument_receipts(calls, requests):
+    """Account for known failures while sizing a preceding valid read."""
+    return {call["id"]: json.dumps(error, ensure_ascii=False)
+            for call, (_, _, error) in zip(calls, requests) if error}
+
+
+def edit_batch_error(error):
+    return {**error, "batch_preflight": "failed", "batch_writes_completed": 0}

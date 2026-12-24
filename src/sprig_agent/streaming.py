@@ -1,9 +1,9 @@
 """Bounded SSE decoding and Chat Completions delta assembly."""
 
-import json
 import re
 
 from .config import redact
+from .model_json import model_json
 from .provider import (MAX_RESPONSE, MAX_TOOL_CALLS, ProviderError, completion_failure, context_limit_failure,
                        is_context_limit, validate_message)
 
@@ -117,7 +117,7 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
                 output.write("".join(refusal))
             output.finish()
             return result
-        chunk = json.loads(event)
+        chunk = model_json(event)
         if isinstance(chunk, dict) and is_context_limit(chunk.get("error"), "chat_completions"):
             raise context_limit_failure()
         if not isinstance(chunk, dict) or "error" in chunk:

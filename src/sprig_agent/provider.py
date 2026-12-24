@@ -14,6 +14,7 @@ import urllib.request
 
 from .config import redact
 from .json_budget import JsonBudgetExceeded
+from .model_json import model_json
 from .metrics import FAILURE_CODES, TRANSPORT_FAILURE_CODES, MeasuredResponse, Measurements, RequestMeasurement
 from .transport import HTTPHandler, HTTPSHandler, IOBudget, RequestDeadline, TRANSPORT_PHASES
 
@@ -169,6 +170,14 @@ def validate_message(message, *, preserve_reasoning=False, wire_api="chat_comple
                 or not isinstance(function.get("name"), str)
                 or not isinstance(function.get("arguments"), str)):
             raise ProviderError("invalid or duplicate function call")
+        # Inner JSON escape sequences can be diagnosed by the tool loop. A
+        # broken envelope string itself cannot be checkpointed or sent back.
+        try:
+            for field in (call_id, function["name"], function["arguments"]):
+                if not field.isascii():
+                    field.encode("utf-8")
+        except UnicodeError:
+            raise ProviderError("invalid Unicode in tool call") from None
         ids.add(call_id)
         calls.append({"id": call_id, "type": "function", "function": {
             "name": function["name"], "arguments": function["arguments"]}})
@@ -376,7 +385,7 @@ class Provider:
                 budget.check()
             if len(raw) > MAX_RESPONSE:
                 raise ProviderError("provider response exceeds 2 MiB", code="response_limit")
-            data = json.loads(raw)
+            data = model_json(raw)
             if isinstance(data, dict) and is_context_limit(data.get("error"), config.wire_api):
                 raise context_limit_failure(status)
             if config.wire_api != "chat_completions":

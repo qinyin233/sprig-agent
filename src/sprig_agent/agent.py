@@ -15,6 +15,7 @@ from .context import latest_failed_check, prepare_context, request_breakdown, re
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
+from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
@@ -29,7 +30,7 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
                       summary_fields, summary_inspections, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
-from .work_progress import WorkProgress, request_guidance
+from .work_progress import INSPECTIONS, WorkProgress, request_guidance
 from .read_budget import read_budget, read_cost_cache
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
 from .questions import QUESTION_SCHEMA
@@ -61,22 +62,6 @@ _REVALIDATED_NOTICE = (
     "\nRevalidated source. Use these new read_id values for previously observed lines only. "
     "Read any other lines before editing. Writes require fresh approval.\n")
 
-
-def tool_arguments(function):
-    try:
-        arguments = json.loads(function["arguments"])
-        # Python versions differ in their JSON recursion limit.
-        pending = [(arguments, 0)]
-        while pending:
-            value, depth = pending.pop()
-            if isinstance(value, (dict, list)):
-                if depth >= 64:
-                    raise ValueError("tool arguments are too deeply nested")
-                children = value.values() if isinstance(value, dict) else value
-                pending.extend((child, depth + 1) for child in children)
-        return function["name"], arguments, None
-    except (ValueError, RecursionError):
-        return function["name"], None, {"error": "tool arguments are not valid JSON"}
 
 SYSTEM_PROMPT = """You are Sprig, a small coding assistant operating in a user-selected workspace.
 Inspect before editing. Make the smallest correct change and verify it with appropriate tests.
@@ -679,18 +664,41 @@ class Agent:
                        "as arguments. Read retained result pages without reissuing a tool call; never automatically retry uncertain delivery.")
         return prompt
 
-    def _question_batch(self, messages, calls):
+    def _skip_batch(self, messages, calls, reason, requests=()):
+        """Settle every ID before dispatch when part of a proposed action is unusable."""
+        self._command_reads = None
+        skipped = {"approved": False, "skipped": True, "error": reason}
+        edit_batch = len(requests) > 1 and all(name in ("edit_file", "edit_lines") for name, _, _ in requests)
+        if edit_batch:
+            skipped = {"error": reason, "skipped": True, "changed": False, "batch_writes_completed": 0}
+        for index, call in enumerate(calls):
+            name = call["function"]["name"]
+            error = requests[index][2] if requests else None
+            if error and edit_batch:
+                error = edit_batch_error(error)
+            with self._tool_activity(name) as activity:
+                result = redact(error or skipped, self.config.secrets)
+                messages.append({"role": "tool", "tool_call_id": call["id"],
+                                 "content": json.dumps(result, ensure_ascii=False)})
+            self.work_progress.observe(self._step, name, result)
+            self._event("tool", tool_outcome(result), reason=error["argument_error"] if error else None, **activity)
+            if error:
+                self.emit(f"[tool error] {result['error']}")
+        self._checkpoint(messages)
+        self.emit(reason)
+        self._steer(messages)
+
+    def _question_batch(self, messages, calls, requests):
         """Clarification invalidates every sibling proposal, including earlier ones."""
         chosen = next(call for call in calls if call["function"]["name"] == "question")
         answered = False
         failure = None
-        for call in calls:
+        for call, (name, arguments, _) in zip(calls, requests):
             self._check_cancelled()
             if call is chosen:
-                name, arguments, error = tool_arguments(call["function"])
                 with self._tool_activity("question") as activity:
                     self._event("question", "waiting", **activity)
-                    result = error if error is not None else self._execute_model_tool(name, arguments)
+                    result = self._execute_model_tool(name, arguments)
                 answered = result.get("answered") is True
                 failure = result.get("error")
                 self._event("question", "delivered" if answered else "incomplete", **activity)
@@ -1309,13 +1317,15 @@ class Agent:
         with self.tools.instructions.model_action(), self.tools.guard_patch(superseded):
             return self.tools.execute("patch_files", arguments), pending
 
-    def _page_wire_budget(self, messages, pending_calls, step, errors, *, byte_page=False, upcoming=(), read_costs=None):
+    def _page_wire_budget(self, messages, pending_calls, step, errors, *, byte_page=False, upcoming=(), read_costs=None,
+                          rejected=None):
         # Complete the protocol batch for sizing only. Existing results count
         # in full unless ordinary request projection can elide them.
         placeholders = {name: json.dumps({"error": error}, ensure_ascii=False) for name, error in errors.items()}
-        page_count = sum(call["function"]["name"] in placeholders for call in pending_calls)
+        rejected = rejected or {}
+        page_count = sum(call["id"] not in rejected and call["function"]["name"] in placeholders for call in pending_calls)
         history = [*messages, *({"role": "tool", "tool_call_id": call["id"],
-                                "content": placeholders.get(call["function"]["name"], "{}")}
+                                "content": rejected.get(call["id"], placeholders.get(call["function"]["name"], "{}"))}
                                for call in pending_calls)]
         name = pending_calls[0]["function"]["name"]
         # This or an earlier call in the batch may have discovered new
@@ -1334,7 +1344,7 @@ class Agent:
         if scopes and available < 0:
             # An impossible forecast would discard an earlier valid read,
             # even when the later search turns out to have no matches.
-            return self._page_wire_budget(messages, pending_calls, step, errors, byte_page=byte_page)
+            return self._page_wire_budget(messages, pending_calls, step, errors, byte_page=byte_page, rejected=rejected)
         if (byte_page or name in DISCOVERY_RESULT_FIELDS) and step < self.config.max_steps:
             # Reserve space for a subsequent cursor request or targeted read.
             available -= min(1024, max(0, available - 1024 * page_count))
@@ -2019,26 +2029,26 @@ class Agent:
                 # A provider may still emit a tool from an earlier turn. Reject
                 # the whole response before question handling or edit preflight.
                 self.had_rejected_action = True
-                reason = "Final response included an unavailable tool. No calls in this batch were executed."
-                result = json.dumps({"approved": False, "skipped": True, "error": reason})
-                for call in calls:
-                    with self._tool_activity(call["function"]["name"]) as activity:
-                        messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
-                    self._event("tool", "skipped", **activity)
-                self._checkpoint(messages)
-                self.emit("[budget] " + reason)
-                self._steer(messages)
+                self._skip_batch(messages, calls, "Final response included an unavailable tool. No calls in this batch were executed.")
+                continue
+            requests = [tool_arguments(call["function"]) for call in calls]
+            # Keep independent text reads useful. Never start an action or ask
+            # for approval on a partially decoded response.
+            if any(error for _, _, error in requests) and any(
+                    name not in INSPECTIONS or (name == "read_file" and args and args.get("image") is True)
+                    for name, args, _ in requests):
+                self._skip_batch(messages, calls, "Invalid arguments. No calls ran. Submit a fresh batch.", requests)
                 continue
             if any(call["function"]["name"] == "question" for call in calls):
-                if self._question_batch(messages, calls):
+                if self._question_batch(messages, calls, requests):
                     last_edit_end = None
                     self.work_progress.reset_inspections()
                     continue
                 return messages, False
             edited, batch_steered = False, False
             batch_completed = only_passed_checks = True
-            requests = [tool_arguments(call["function"]) for call in calls]
             read_costs = read_cost_cache(requests) if isinstance(self.tools, Tools) else None
+            rejected = argument_receipts(calls, requests)
             page_errors = {}
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
@@ -2078,7 +2088,7 @@ class Agent:
                             measure = partial(
                                 self._page_wire_budget, messages, calls[index:], min(step + 1, self.config.max_steps), page_errors,
                                 byte_page=name == "read_file" and "cursor" in arguments,
-                                upcoming=requests[index + 1:] if lazy else (), read_costs=read_costs)
+                                upcoming=requests[index + 1:] if lazy else (), read_costs=read_costs, rejected=rejected)
                             result = self._execute_model_tool(name, arguments,
                                                               page_wire_budget=measure if lazy else measure())
                         elif name == "patch_files":
@@ -2123,7 +2133,7 @@ class Agent:
                     batch_completed = batch_completed and outcome == "completed"
                     only_passed_checks = (only_passed_checks and name == "run_check" and outcome == "completed"
                                           and result.get("approved") is True and result.get("returncode") == 0)
-                    self._event("tool", outcome, **activity)
+                    self._event("tool", outcome, reason=error["argument_error"] if error else None, **activity)
                     if "error" in result:
                         self.emit(f"[tool error] {result['error']}")
                         if name == "patch_files" and (hint := patch_format_hint(visible)):

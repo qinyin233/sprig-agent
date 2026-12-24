@@ -4,7 +4,7 @@ from collections import deque
 from typing import NamedTuple
 from .command_logs import IDENTIFIER as LOG_IDENTIFIER
 from .config import redact
-from .context_edits import combined_edit_path, edit_path, fit_edit_bodies
+from .context_edits import combined_edit_path, edit_path, fit_edit_bodies, omit_invalid_arguments
 from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
@@ -614,7 +614,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
     """Keep the saved transcript intact; never discard user instructions or refusals."""
     if compact_recent_edits is None:
         compact_recent_edits = config.compact_recent_edits
-    selected = redact(messages, config.secrets)
+    selected = omit_invalid_arguments(redact(messages, config.secrets), check_cancelled)
     before = size = request_size(config, selected, tools, check_cancelled=check_cancelled)
     changes, retained_reads, folded = [], [], []
     retained_bytes = 0

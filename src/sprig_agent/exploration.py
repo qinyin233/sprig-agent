@@ -10,6 +10,8 @@ import uuid
 
 from .config import TOOL_NAMES, redact
 from .context import request_size
+from .context_edits import omit_invalid_arguments
+from .model_json import argument_receipts, tool_arguments
 from .json_budget import encoded_size
 from .provider import Provider, ProviderError, validate_message
 from .read_budget import read_budget, read_cost_cache
@@ -115,24 +117,29 @@ def _prompt(child, system, offered, *, upcoming=()):
     return prompt if offered else prompt + FINAL_PROMPT
 
 
-def _read_budget(child, system, messages, pending, next_tools, check, upcoming=(), read_costs=None):
+def _read_budget(child, system, messages, pending, next_tools, check, upcoming=(), read_costs=None, rejected=None):
     # Keep the entire batch valid for native protocols. Recompute after each
     # result so a short read leaves its unused share for the remaining calls.
     config = child.config
     scopes = tuple(child.upcoming_read_scopes(upcoming))
     prompt = _prompt(child, system, next_tools, upcoming=scopes)
     placeholder = "{}"
+    rejected = rejected or {}
+    count = sum(call["id"] not in rejected for call in pending)
     projected = [{"role": "system", "content": prompt}, *messages[1:],
-                 *({"role": "tool", "tool_call_id": call["id"], "content": placeholder} for call in pending)]
+                 *({"role": "tool", "tool_call_id": call["id"], "content": rejected.get(call["id"], placeholder)}
+                   for call in pending)]
+    if rejected:
+        projected = omit_invalid_arguments(projected, check)
     free = config.max_context_bytes - request_size(config, projected, next_tools, check_cancelled=check)
     if scopes and free < 0:
-        return _read_budget(child, system, messages, pending, next_tools, check)
+        return _read_budget(child, system, messages, pending, next_tools, check, rejected=rejected)
     if next_tools:
-        free -= min(1024, max(0, free - 1024 * len(pending)))
+        free -= min(1024, max(0, free - 1024 * count))
     size = encoded_size(redact(placeholder, config.secrets))
     if pending[0]["function"]["name"] == "read_file":
-        return read_budget(free, len(pending), size, upcoming, child.estimate_read_file, read_costs)
-    return size + free // len(pending)
+        return read_budget(free, count, size, upcoming, child.estimate_read_file, read_costs)
+    return size + free // count
 
 
 def _previous_report(parent, identity):
@@ -207,7 +214,6 @@ def explore(parent, arguments, *, wire_budget=None):
 
 
 def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget):
-    from .agent import tool_arguments
 
     tools, config = parent.tools, parent.config
     version = tools._conversation_version
@@ -297,17 +303,19 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                 messages.append(reply)
                 next_tools = schemas if step + 2 < requests else []
                 parsed = [tool_arguments(call["function"]) for call in calls]
+                rejected = argument_receipts(calls, parsed)
                 read_costs = read_cost_cache(parsed)
                 for index, call in enumerate(calls):
                     check_scope()
                     name, args, error = parsed[index]
                     budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check,
-                                     parsed[index + 1:], read_costs)
+                                     parsed[index + 1:], read_costs, rejected)
                     with child.limit_page(name, budget):
                         result = error if error is not None else _read(child, parts, name, args)
                     check_scope()
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(result, ensure_ascii=False)})
+                messages = omit_invalid_arguments(messages, check)
     except (ProviderError, OSError, ToolError, ValueError):
         return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration request or scope failed"}
     return {"approved": True, "status": "incomplete", "model_calls": count,

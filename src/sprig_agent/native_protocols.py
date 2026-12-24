@@ -8,6 +8,7 @@ import copy
 import json
 
 from .json_budget import encoded_size, JsonBudgetExceeded
+from .model_json import model_json
 from .provider import (MAX_RESPONSE, MAX_TOOL_CALLS, ProviderError, completion_failure, context_limit_failure,
                        is_context_limit, validate_message)
 
@@ -180,7 +181,7 @@ def payload(config, messages, tools, *, check_cancelled=None):
             else:
                 blocks = (content if isinstance(content, list) else [{"type": "text", "text": content}]) if content else []
                 for call in message.get("tool_calls", []):
-                    arguments = json.loads(call["function"]["arguments"])
+                    arguments = model_json(call["function"]["arguments"])
                     _require(isinstance(arguments, dict))
                     blocks.append({"type": "tool_use", "id": call["id"], "name": call["function"]["name"], "input": arguments})
             _require(role in ("user", "assistant") and bool(blocks))
@@ -242,7 +243,7 @@ def _messages_stream(events, emit, measurement):
     message, active, fragments, stopped, counts = None, None, [], False, {}
     tool_inputs = {}
     for raw in events:
-        event = json.loads(raw)
+        event = model_json(raw)
         _require(isinstance(event, dict))
         kind = event.get("type")
         if kind == "ping":
@@ -314,7 +315,7 @@ def _messages_stream(events, emit, measurement):
                 if message["stop_reason"] == "model_context_window_exceeded":
                     raise context_limit_failure()
                 for index, arguments in tool_inputs.items():
-                    message["content"][index]["input"] = json.loads(arguments)
+                    message["content"][index]["input"] = model_json(arguments)
                 result = parse_response("messages", message)
                 measurement.observe_finish("tool_calls" if result.get("tool_calls") else "stop")
                 return result
@@ -326,7 +327,7 @@ def _messages_stream(events, emit, measurement):
 def _responses_stream(events, emit, measurement):
     added, done, text, arguments = {}, {}, {}, {}
     for raw in events:
-        event = json.loads(raw)
+        event = model_json(raw)
         _require(isinstance(event, dict))
         kind = event.get("type")
         if kind in ("error", "response.failed", "response.incomplete"):
