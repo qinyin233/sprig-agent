@@ -17,6 +17,8 @@ import subprocess
 import threading
 import time
 
+from .command_launch import MissingExecutable
+
 
 kernel = c.WinDLL("kernel32", use_last_error=True)
 security = c.WinDLL("advapi32", use_last_error=True)
@@ -581,7 +583,7 @@ def run_command(argv, directory, env, seconds, cap, cancel_event=None, on_output
         program = str(Path(directory) / program)
     executable = shutil.which(program, path=env.get("PATH"))
     if executable is None:
-        raise FileNotFoundError("command executable was not found")
+        raise MissingExecutable(argv[0])
     if Path(executable).suffix.lower() in {".bat", ".cmd"}:
         raise ValueError("batch files require explicit cmd.exe /c approval")
     check_command_launcher(executable)

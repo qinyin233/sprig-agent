@@ -20,6 +20,7 @@ import time
 import uuid
 
 from .config import MODEL_COMMAND_ERROR, TOOL_NAMES, redact, terminal_text
+from .command_launch import CommandNotStarted, MissingExecutable
 from .command_sandbox import Launch, Sandbox
 from .changes import ChangeError, ChangeHistory, unpack
 from .filesystem import Directory, is_link
@@ -79,6 +80,7 @@ def schema(name, description, properties, required=()):
 
 
 STRING = {"type": "string"}
+COMMAND_PLATFORM = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}.get(sys.platform, "POSIX")
 GREP_SYMBOL_HELP = ". symbols: enclosing code"
 TOOL_SCHEMAS = [
     schema("list_files", "One dir, no links/private paths.",
@@ -106,7 +108,7 @@ TOOL_SCHEMAS = [
     schema("project_map", "Syntactic calls, versioned source.",
            {"path": STRING, "query": {"type": "string", "minLength": 1, "maxLength": 256},
             "include_calls": {"type": "boolean"}, "include_source": {"type": "boolean"}}),
-    schema("edit_file", "Unique old/new (old='' creates) OR <=32 edits in original text. Full diff approval, atomic write, undo. Reread mismatches.",
+    schema("edit_file", "Unique old/new (old='' creates) or <=32 edits on original. Full diff approval, atomic write, undo. Reread on mismatch.",
            {"path": STRING, "old": STRING, "new": STRING,
             "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
                       "items": {"type": "object", "properties": {"old": STRING, "new": STRING},
@@ -126,10 +128,10 @@ TOOL_SCHEMAS = [
                "status": {"enum": ["pending", "in_progress", "completed"]}},
                "required": ["step", "status"], "additionalProperties": False}},
             "explanation": {"type": "string", "maxLength": 512}}, ["plan"]),
-    schema("file_action", "mkdir; delete/move UTF-8 <=512KiB with read_id. No overwrite/recursive delete; move asks twice and may leave both files.",
+    schema("file_action", "mkdir; delete/move UTF-8 <=512KiB with read_id. No overwrite/recursive delete. Move asks twice, may leave both.",
            {"action": {"enum": ["mkdir", "delete", "move"]}, "path": STRING, "destination": STRING,
             "read_id": STRING}, ["action", "path"]),
-    schema("run", "Approve argv; NOT sandboxed.",
+    schema("run", f"{COMMAND_PLATFORM} argv, no shell. NOT sandboxed.",
            {"argv": {"type": "array", "items": STRING, "minItems": 1}, "cwd": STRING,
             "timeout": {"type": "number", "exclusiveMinimum": 0, "maximum": 120},
             "backup": {"type": "array", "items": STRING}}, ["argv"]),
@@ -645,6 +647,10 @@ class Tools:
                     result = self._fit_discovery_result(result, DISCOVERY_RESULT_FIELDS[name], budget)
         except _WorkspacePathMissing as exc:
             result = self._missing_path_result(exc)
+        except MissingExecutable as exc:
+            if name == "run" and self.instructions.model_action_active:
+                return CommandNotStarted.missing(exc.program, self.config)
+            result = {"error": str(exc)}
         except (OSError, ToolError, ChangeError, TypeError, ValueError) as exc:
             result = {"error": str(exc)}
         if isinstance(result, (EditPreview, ImageReadResult)):
@@ -2971,9 +2977,16 @@ class Tools:
                 self.read_versions.clear()
             return self._finish_foreground(result, stream, preview, capture, memory_generation)
         with launch as command:
-            process = subprocess.Popen(command.argv, cwd=command.cwd, env=command.env, stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True, shell=False, pass_fds=command.pass_fds)
+            try:
+                process = subprocess.Popen(command.argv, cwd=command.cwd, env=command.env, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           start_new_session=True, shell=False, pass_fds=command.pass_fds)
+            except FileNotFoundError as exc:
+                # A missing cwd or sandbox launcher is not evidence about argv[0].
+                if (self.config.command_sandbox != "off" or exc.filename != argv[0]
+                        or exc.filename == os.fspath(command.cwd)):
+                    raise
+                raise MissingExecutable(argv[0]) from None
         output = bytearray()
         reason = None
         deadline = time.monotonic() + seconds

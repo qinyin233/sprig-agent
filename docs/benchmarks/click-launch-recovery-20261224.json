@@ -1,0 +1,168 @@
+{
+  "scope": "One live USTC trial. The same pinned upstream snapshots and budget as click-live-work-20261224. This is not a paired or causal model comparison.",
+  "platform": "Windows",
+  "runtime_git_tree": "e3fa8610c8cde3b23e1888554e1825873ccf1a39",
+  "model_commands": "default",
+  "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+  "recorded_at_utc": "2026-12-24T11:17:13.744682+00:00",
+  "case": "click-command-suggestions",
+  "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+  "verifier_sha256": "33daf01d24c3fb6f3f5015342494e824868a7a9df83ca6729372dac6c93c6511",
+  "verifier_intact": true,
+  "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+  "driver_sha256": "fd6f7e6348717b7d4efbbb9cff2ef12bd97457f4f6edb53bb522c0e1415bef60",
+  "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+  "python": "3.12.12",
+  "model": "deepseek-flash-2",
+  "wire_api": "chat_completions",
+  "stream": false,
+  "max_steps": 8,
+  "generation_options": {
+    "max_tokens": 4096
+  },
+  "max_context_bytes": 131072,
+  "check_before_task": true,
+  "baseline_status": "failed",
+  "check_after_edit": true,
+  "preserve_reasoning": true,
+  "recover_output_limit": true,
+  "compact_context": true,
+  "request_deadline_seconds": 180.0,
+  "request_timeout_seconds": 120.0,
+  "command_timeout_seconds": 60.0,
+  "outcome": "not_completed",
+  "acceptance_passed": false,
+  "elapsed_ms": 215176.314,
+  "active_ms": 192378.464,
+  "approvals": {
+    "requests": 3,
+    "accepted": 3,
+    "rejected": 0,
+    "wait_ms": 22797.85
+  },
+  "argument_errors": [
+    {
+      "step": 3,
+      "tool": "read_file",
+      "reason": "duplicate_key"
+    }
+  ],
+  "work": {
+    "model_responses": 7,
+    "text_edit_offered_rounds": 7,
+    "unoffered_calls": 0,
+    "inspection_rounds": 5,
+    "inspection_calls": 12,
+    "command_proposals": 0,
+    "approved_commands": 0,
+    "command_exit_codes": 0,
+    "edit_proposals": 2,
+    "first_edit_step": 7,
+    "first_change_step": 8,
+    "edit_outcomes": {
+      "failed": 1,
+      "changed": 1
+    }
+  },
+  "independent_post_check": {
+    "status": "failed",
+    "collected": 642,
+    "checks_passed": 638,
+    "skipped": 0,
+    "public_exception_contract": false
+  },
+  "requests": {
+    "attempts": 8,
+    "outcomes": {
+      "success": 7,
+      "error": 1,
+      "cancelled": 0
+    },
+    "failures": {
+      "output_limit": 1
+    },
+    "request_bytes": 409853,
+    "response_bytes": 43480,
+    "usage": {
+      "prompt_tokens": {
+        "reported_sum": 111512,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 111512
+      },
+      "completion_tokens": {
+        "reported_sum": 9020,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 9020
+      },
+      "total_tokens": {
+        "reported_sum": 120532,
+        "known_requests": 8,
+        "unknown_requests": 0,
+        "complete_sum": 120532
+      }
+    },
+    "completion_tokens_by_step": [
+      44,
+      115,
+      290,
+      228,
+      1417,
+      4096,
+      2137,
+      693
+    ]
+  },
+  "dispatch_counts_including_baseline_and_acceptance": {
+    "run": 2,
+    "list_files": 1,
+    "glob": 1,
+    "grep": 4,
+    "read_file": 6,
+    "edit_lines": 2
+  },
+  "offline_oracle_calibration": [
+    {
+      "phase": "base",
+      "collected": 642,
+      "checks_passed": 635,
+      "skipped": 0,
+      "public_exception_contract": false,
+      "other_failures": 0
+    },
+    {
+      "phase": "reference",
+      "collected": 642,
+      "checks_passed": 642,
+      "skipped": 0,
+      "public_exception_contract": true,
+      "other_failures": 0
+    }
+  ],
+  "operator_observations": {
+    "first_model_tool": "list_files",
+    "output_limit_step": 6,
+    "first_edit_error": "missing_line_ending",
+    "approved_independent_post_checks": 1,
+    "stop_reason": "step_limit",
+    "changed_files": [
+      "src/click/exceptions.py"
+    ],
+    "checked_after_edit": {
+      "passed": 638,
+      "repeated_failures": 4,
+      "new_failures": 0,
+      "remaining_command_suggestions": 2,
+      "remaining_unknown_options": 2,
+      "public_exception_contract": false
+    }
+  },
+  "before_independent_post_check": {
+    "base_files": 52,
+    "unchanged": 51,
+    "extra_files": 0,
+    "candidate_digest": "a3daf77dcfd2e187c7c407390c99f7383439fee8535823c590ab77b4179cf8ea",
+    "initial_digest": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08"
+  }
+}

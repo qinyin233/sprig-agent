@@ -3,6 +3,8 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 
+from .command_launch import CommandNotStarted
+
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
 COMMANDS = frozenset({"run", "run_check"})
@@ -105,11 +107,16 @@ class WorkProgress:
     def prolonged_inspection(self):
         return self.inspection_rounds >= INSPECTION_REMINDER_ROUNDS
 
-    def reset_inspections(self):
+    @property
+    def only_prolonged_inspection(self):
+        return self.only_inspected and self.total_inspection_rounds >= INSPECTION_REMINDER_ROUNDS
+
+    def _reset_reminder(self):
         self.inspection_rounds = 0
         self._last_inspection_step = None
-        # New guidance, an answer or an approved action changes the task.
-        # Later reads cannot restore the initial baseline's relevance.
+
+    def reset_inspections(self):
+        self._reset_reminder()
         self.only_inspected = False
 
     def model_response(self, step, schemas, requests):
@@ -135,6 +142,12 @@ class WorkProgress:
             self.edit_outcomes["skipped"] += pending
 
     def observe(self, step, name, result, *, arguments=None, declined=False, pending_write=False):
+        if name == "run" and isinstance(result, CommandNotStarted):
+            # Count the approval. A proven launch failure cannot invalidate
+            # the baseline by itself or restore an invalidated one.
+            self.approved_commands += 1
+            self._reset_reminder()
+            return
         if name not in INSPECTIONS and name != "update_plan":
             self.only_inspected = False
         if not isinstance(result, dict):
