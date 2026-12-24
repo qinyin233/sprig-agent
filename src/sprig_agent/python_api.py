@@ -1,7 +1,9 @@
-"""Bounded, static call-shape comparisons for approved Python edits."""
+"""Bounded, source-free comparisons of approved Python edits."""
 import ast
 from dataclasses import dataclass
 from inspect import Parameter, Signature
+
+from .python_imports import module_imports, removed_imports
 
 
 MAX_DECLARATIONS = 512
@@ -17,6 +19,22 @@ class Declaration:
     asynchronous: bool
     signature: Signature
     receiver_keyword: str | None
+    final_return: int | None
+    fallthrough: int | None
+
+
+def _open_end(last):
+    """Recognize common fallthroughs, leaving complex control flow inconclusive."""
+    if isinstance(last, ast.If):
+        return not last.orelse and not isinstance(last.test, ast.Constant)
+    if isinstance(last, ast.Expr):
+        expr = last.value.value if isinstance(last.value, ast.Await) else last.value
+        if not isinstance(expr, ast.Call):
+            return False
+        target = expr.func
+        name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+        return name not in {"exit", "_exit", "quit", "abort", "fail", "assert_never"}
+    return isinstance(last, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Pass))
 
 
 def _declaration(node, method):
@@ -57,7 +75,11 @@ def _declaration(node, method):
         # ast.parse accepts duplicate names. The receiver was removed above.
         return None
     receiver = positional[0].arg if skip and not args.posonlyargs else None
-    return Declaration(node.lineno, kind, binding, isinstance(node, ast.AsyncFunctionDef), signature, receiver)
+    last = node.body[-1]
+    returned = (isinstance(last, ast.Return) and last.value is not None
+                and not (isinstance(last.value, ast.Constant) and last.value.value is None))
+    return Declaration(node.lineno, kind, binding, isinstance(node, ast.AsyncFunctionDef), signature, receiver,
+                       last.lineno if returned else None, last.end_lineno if _open_end(last) else None)
 
 
 def declarations(tree, check_cancelled):
@@ -159,10 +181,36 @@ def _risks(old, new):
     return risks, rejected
 
 
-def compare(before, after, check_cancelled):
+class EditReview:
+    """Consume the existing parses in order without retaining either syntax tree."""
+
+    def __init__(self, check_cancelled, *, creating):
+        self.check = check_cancelled
+        self.before = {} if creating else None
+        self.imports = None
+        self.report = None
+
+    def observe(self, tree):
+        try:
+            current = declarations(tree, self.check)
+            if self.before is None:
+                self.before = current
+                self.imports = module_imports(tree, self.check)
+            else:
+                try:
+                    removed = removed_imports(self.imports, tree, self.check)
+                except ValueError:  # Reference walk exceeded its budget. Keep the signature review.
+                    removed = []
+                self.report = compare(self.before, current, self.check, removed)
+        except (MemoryError, RecursionError, TypeError, ValueError):
+            self.before = None  # Optional feedback must not obscure syntax or the edit.
+
+
+def compare(before, after, check_cancelled, removed=()):
     if before is None or after is None:
         return None
     changes = []
+    returns = []
     for key in dict.fromkeys((*before, *after)):
         check_cancelled()
         old, new = before.get(key), after.get(key)
@@ -173,6 +221,9 @@ def compare(before, after, check_cancelled):
             item["before_line"] = old.line
         if new:
             item["line"] = new.line
+        if old and new and old.final_return and new.fallthrough:
+            returns.append({"kind": new.kind, "before_line": old.final_return, "line": new.fallthrough,
+                            "change": "final_return_removed", "risks": ["possible_implicit_none"]})
         if not old:
             item["change"] = "added"
         elif not new:
@@ -187,19 +238,33 @@ def compare(before, after, check_cancelled):
         else:
             continue
         changes.append(item)
-    if not changes:
+    if not (changes or removed or returns):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
+    # Keep one example of each regression even during a broad cleanup.
+    changes = [*removed[:1], *returns[:1], *changes, *removed[1:], *returns[1:]]
+    advice = []
+    if removed:
+        advice.append("Check remaining references to deleted imports.")
+    if returns:
+        advice.append("Check whether a previously valid path now returns None.")
+    if not advice:
+        advice.append("Check direct calls, keyword arguments and defaults against the requested contract.")
     return {"changes": changes[:MAX_CHANGES], "omitted": max(0, len(changes) - MAX_CHANGES),
-            "review": "Static comparison only. Check direct calls, keyword arguments and defaults "
-                      "against the requested contract."}
+            "review": "Static comparison only. " + " ".join(advice)}
 
 
 def summary(review):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["kind"] == "import":
+            labels.append(f"L{item['line']} uses import removed from old L{item['before_line']}")
+            continue
+        if item["change"] == "final_return_removed":
+            labels.append(f"L{item['line']} {item['kind']} may fall through (old return L{item['before_line']})")
+            continue
         line = item.get("line") or item["before_line"]
         label = f"L{line} {item['kind']} {item['change'].replace('_', ' ')}"
         if item.get("risks"):

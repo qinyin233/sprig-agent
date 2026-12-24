@@ -2442,20 +2442,15 @@ class Tools:
         if language is None:
             return None, None
 
-        collect = language == "python" and self._api_reviews is not None and self.config.tool_enabled("read_file")
-        signatures = [{}] if before is None else []
-
-        def observe(tree):
-            from .python_api import declarations
-            try:
-                signatures.append(declarations(tree, self._check_cancelled))
-            except (MemoryError, RecursionError, TypeError, ValueError):
-                signatures.append(None)
+        review = None
+        if language == "python" and self._api_reviews is not None and self.config.tool_enabled("read_file"):
+            from .python_api import EditReview
+            review = EditReview(self._check_cancelled, creating=before is None)
 
         def inspect(text):
             try:
                 return self.index.syntax.diagnostics(text, language, self._check_cancelled,
-                                                     on_python=observe if collect else None)
+                                                     on_python=review.observe if review else None)
             except (IndexUnavailable, RecursionError, MemoryError):
                 return {"status": "unavailable", "reason": "parse_limit"}
             except (ImportError, ValueError, RuntimeError):
@@ -2466,14 +2461,7 @@ class Tools:
                   "sha256": hashlib.sha256(data).hexdigest(), "not_acceptance": True}
         if language == "python":
             report["python_version"] = ".".join(map(str, sys.version_info[:3]))
-        review = None
-        if collect and len(signatures) == 2:
-            from .python_api import compare
-            try:
-                review = compare(*signatures, self._check_cancelled)
-            except (MemoryError, RecursionError, TypeError, ValueError):
-                pass  # Optional analysis must not obscure the write or parser result.
-        return report, review
+        return report, review.report if review else None
 
     def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING, line_edits=_MISSING, line_patch=_MISSING):
         self._require_tool("edit_file")

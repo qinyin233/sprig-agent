@@ -123,6 +123,29 @@ class SignatureTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             compare({}, declarations(ast.parse(old), lambda: None), Mock(side_effect=KeyboardInterrupt))
 
+    def test_value_return_can_disappear_into_a_final_assignment_or_call(self):
+        for end in ("result = run(data)", "run(data)", "await run(data)", "pass"):
+            with self.subTest(end=end):
+                review = delta("async def work(data): return data", "async def work(data): " + end)
+                self.assertEqual(review["changes"][0]["change"], "final_return_removed")
+
+    def test_no_return_warning_for_equivalent_exits_or_unknown_control_flow(self):
+        for old, new in (
+            ("return", "pass"), ("return None", "pass"),
+            ("return value", "return value or fallback"),
+            ("return value", "raise ValueError()"),
+            ("return value", "if value: return value\n    else: raise ValueError"),
+            ("return value", "if True: return value"),
+            ("return value", "while True: pass"),
+            ("return value", "try: return value\n    finally: close()"),
+            ("return value", "yield value"),
+            ("return value", "sys.exit(1)"),
+            ("return value", "..."),
+        ):
+            with self.subTest(old=old, new=new):
+                prefix = "def get(value):\n    "
+                self.assertIsNone(delta(prefix + old, prefix + new))
+
     def test_receipts_require_an_exact_completed_file_and_digest(self):
         evidence = [("lib.py", "abc", {"changes": []})]
         receipt = {"approved": True, "changed": True, "path": "lib.py", "sha256": "abc"}
@@ -145,6 +168,170 @@ class ApiReviewTests(unittest.TestCase):
         self.module.write_bytes(self.old.encode())
         self.config = Config(self.root, "fixture", proxy="direct", max_steps=4)
         self.args = {"path": self.module.name, "old": self.old, "new": self.new}
+
+    def test_deleted_import_points_to_surviving_load_without_disclosing_names(self):
+        first = "from private_backend import Halt as PrivateStop\n"
+        body = "def stop():\n    raise PrivateStop(0)\n"
+        self.module.write_bytes((first + body).encode())
+        provider = ScriptedProvider([call("edit", "edit_file", {
+            "path": "lib.py", "old": first, "new": ""}), response()])
+        output = []
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            history, _ = Agent(self.config, provider, tools, output.append).run("Change the imports")
+        self.assertEqual(self.module.read_bytes(), body.encode())
+        receipt = json.loads(provider.calls[1][-1]["content"])
+        self.assertEqual(receipt["syntax"]["after"]["status"], "parsed")
+        self.assertEqual(receipt[KEY]["changes"], [
+            {"kind": "import", "change": "removed", "before_line": 1,
+             "line": 2, "risks": ["still_referenced"]}])
+        terminal, = [line for line in output if MARKER in line]
+        self.assertIn("L2 uses import removed from old L1", terminal)
+        for name in ("private_backend", "PrivateStop", "Halt"):
+            self.assertNotIn(name, terminal + json.dumps(receipt[KEY]))
+        self.assertNotIn(KEY, json.dumps(history))
+
+    def test_oversized_reference_walk_does_not_hide_independent_signature_risk(self):
+        header = "import helper\ndef load(name): return helper.load(name)\n"
+        changed = "def load(label): return helper.load(label)\n"
+        large = "\n" * 6 + "data = [" + "0," * 100_001 + "]\n"
+        self.module.write_bytes((header + large).encode())
+        provider = ScriptedProvider([call("edit", "edit_file", {
+            "path": "lib.py", "old": header, "new": changed}), response()])
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            Agent(self.config, provider, tools, lambda _: None).run("Change the signature")
+        receipt = json.loads(provider.calls[1][-1]["content"])
+        self.assertTrue(receipt["changed"])
+        change, = receipt[KEY]["changes"]
+        self.assertIn("named_parameter_lost", change["risks"])
+
+    def test_removed_import_has_to_leave_a_runtime_reference_without_another_binding(self):
+        for old, replacement, body in (
+            ("import local as value", "", "def f(value): return value()"),
+            ("import local as value", "", "def f():\n    value = object()\n    return value"),
+            ("from io import open", "", "def f(): return open('example')"),
+            ("from app import Halt", "from other import Halt", "def f(): raise Halt()"),
+            ("from app import Halt", "from other import *", "def f(): raise Halt()"),
+            ("from app import Halt", "class Halt(Exception): pass", "def f(): raise Halt()"),
+            ("from app import Halt", "def Halt(): pass", "def f(): return Halt()"),
+            ("import pkg.sub", "import pkg.other", "def f(): return pkg.other"),
+            ("import pkg.sub", "", "def f():\n    import pkg.sub\n    return pkg.sub"),
+            ("import pkg", "", "def f(): return [pkg for pkg in range(5)]"),
+            ("import pkg", "", "def f(): return (lambda pkg: pkg)(1)"),
+            ("import pkg", "", "def f():\n    try: pass\n    except ValueError as pkg: return pkg"),
+            ("import pkg", "", "def f(x):\n    match x:\n        case [pkg]: return pkg"),
+            ("from app import Name", "", "def f(a: Name) -> Name: return a"),
+            ("import api", "", "if TYPE_CHECKING:\n    marker = api.Spec"),
+            ("import api", "", "def f(): return 'api.Spec'"),
+        ):
+            with self.subTest(body=body, replacement=replacement):
+                self.module.write_bytes((old + "\n\n" + body + "\n").encode())
+                provider = ScriptedProvider([call("edit", "edit_file", {
+                    "path": "lib.py", "old": old + "\n\n", "new": replacement + "\n"}), response()])
+                with closing(Tools(self.config, lambda _: True)) as tools:
+                    Agent(self.config, provider, tools, lambda _: None).run("Change imports")
+                receipt = json.loads(provider.calls[1][-1]["content"])
+                self.assertTrue(receipt["changed"])
+                self.assertFalse(any(item["kind"] == "import"
+                                     for item in receipt.get(KEY, {}).get("changes", [])))
+
+    def test_unrelated_local_bindings_do_not_hide_a_missing_module_import(self):
+        first = "import backend.transport as client\n"
+        body = ("def helper(client): return client\n"
+                "def nested():\n"
+                "    client = object()\n"
+                "    def wrapped(): return client\n"
+                "    return wrapped\n"
+                "class Service:\n"
+                "    def send(self): return client.send()\n")
+        self.module.write_bytes((first + body).encode())
+        provider = ScriptedProvider([call("edit", "edit_file", {
+            "path": "lib.py", "old": first, "new": ""}), response()])
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            Agent(self.config, provider, tools, lambda _: None).run("Refactor")
+        receipt = json.loads(provider.calls[1][-1]["content"])
+        self.assertEqual(receipt[KEY]["changes"], [
+            {"kind": "import", "before_line": 1, "line": 7,
+             "change": "removed", "risks": ["still_referenced"]}])
+
+    def test_surviving_import_uses_in_defaults_and_iterables_are_evaluated_outside(self):
+        first = "from pkg import fallback\n"
+        for body in ("def get(fallback=fallback): return fallback\n",
+                     "items = [fallback for fallback in fallback]\n"):
+            with self.subTest(body=body):
+                self.module.write_bytes((first + body).encode())
+                provider = ScriptedProvider([call("edit", "edit_file", {
+                    "path": "lib.py", "old": first, "new": ""}), response()])
+                with closing(Tools(self.config, lambda _: True)) as tools:
+                    Agent(self.config, provider, tools, lambda _: None).run("Change imports")
+                receipt = json.loads(provider.calls[1][-1]["content"])
+                self.assertEqual(receipt[KEY]["changes"][0]["line"], 1)
+
+    def test_removed_final_return_points_to_end_of_function_after_guard_change(self):
+        old = ("class Router:\n"
+               "    def resolve(self, request):\n"
+               "        if not request: raise ValueError\n"
+               "        return request, self\n")
+        new = ("class Router:\n"
+               "    def resolve(self, request):\n"
+               "        if not request:\n"
+               "            options = self.choices()\n"
+               "            raise ValueError(options)\n")
+        self.module.write_bytes(old.encode())
+        provider = ScriptedProvider([call("edit", "edit_file", {
+            "path": "lib.py", "old": old, "new": new}), response()])
+        output = []
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            history, _ = Agent(self.config, provider, tools, output.append).run("Improve the error")
+        receipt = json.loads(provider.calls[1][-1]["content"])
+        self.assertEqual(receipt[KEY]["changes"], [
+            {"kind": "method", "change": "final_return_removed", "before_line": 4,
+             "line": 5, "risks": ["possible_implicit_none"]}])
+        terminal, = [line for line in output if MARKER in line]
+        self.assertIn("L5 method may fall through (old return L4)", terminal)
+        self.assertNotIn(KEY, json.dumps(history))
+
+    def test_last_round_receives_both_regressions_even_with_many_removed_declarations(self):
+        first = "from builtins import LookupError as Missing\n"
+        retired = "def a(): pass\ndef b(): pass\ndef c(): pass\n"
+        body = "def resolve(value):\n    if not value: raise Missing()\n"
+        last = "    return value\n"
+        old = first + retired + body + last
+        check = (sys.executable, "-I", "-B", "-c",
+                 "import runpy\nf = runpy.run_path('lib.py')['resolve']\n"
+                 "assert f(5) == 5\ntry: f(0)\nexcept LookupError: pass\nelse: raise AssertionError")
+        for protocol in PROTOCOLS:
+            for stream in (False, True):
+                self.module.write_bytes(old.encode())
+                captured, approvals = [], []
+
+                def repair(payload):
+                    edited = next((row for row in values(payload) if KEY in row), {})
+                    changes = edited.get(KEY, {}).get("changes", [])
+                    if (not any(c.get("risks") == ["still_referenced"] for c in changes)
+                            or not any(c["change"] == "final_return_removed" for c in changes)):
+                        return answer(protocol, stream, text="Missing diagnostic")
+                    return answer(protocol, stream, calls=[("repair", "edit_lines", {
+                        "path": "lib.py", "read_id": edited["read_id"], "edits": [
+                            {"start_line": 1, "end_line": 0, "new": first},
+                            {"start_line": 3, "end_line": 2, "new": last}]})])
+
+                replies = [answer(protocol, stream, calls=[("clean", "edit_file", {
+                    "path": "lib.py", "old": old, "new": body})]), repair]
+                with self.subTest(protocol=protocol, stream=stream), backend(
+                        protocol, replies, captured, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url,
+                                  max_steps=2, compact_context=True, checks=(check,), check_after_edit=True)
+                    with closing(Tools(cfg, lambda text: approvals.append(text) or True)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Remove unused definitions")
+                    sent = list(values(captured[1]["body"]))
+                    self.assertTrue(any(row.get("returncode") == 1 for row in sent))
+                    note, = [row[KEY] for row in sent if KEY in row]
+                    self.assertEqual((len(note["changes"]), note["omitted"]), (3, 2))
+                    self.assertIn("final_return_removed", [c["change"] for c in note["changes"]])
+                    self.assertTrue(done)
+                    self.assertEqual((len(captured), len(approvals)), (2, 4))
+                    self.assertEqual(self.module.read_bytes(), (first + body + last).encode())
+                    self.assertNotIn(KEY, json.dumps(history))
 
     def test_three_protocols_direct_keyword_repair_after_passing_fixed_check(self):
         for protocol in PROTOCOLS:
@@ -350,6 +537,27 @@ class ApiReviewTuiTests(unittest.IsolatedAsyncioTestCase):
     until = ui.TuiTests.until
     click = ui.TuiTests.click
     send_text = ui.TuiTests.send_text
+
+    async def test_return_warning_leaves_the_repair_as_a_separate_rejectable_diff(self):
+        original = "def get(value):\n    if not value: raise ValueError\n    return value\n"
+        proposal = original.replace("    return value\n", "")
+        self.root.joinpath("lib.py").write_bytes(original.encode())
+        provider = ScriptedProvider([
+            call("edit", "edit_file", {"path": "lib.py", "old": original, "new": proposal}),
+            call("repair", "edit_file", {"path": "lib.py", "old": proposal, "new": original}),
+            response("Stopped")])
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.send_text(pilot, "Simplify get")
+            await self.until(pilot, lambda: app.approval is not None)
+            self.assertNotIn(MARKER, app.transcript)
+            await self.click(pilot, "#approve")
+            await self.until(pilot, lambda: app.approval is not None and "may fall through" in app.transcript)
+            self.assertEqual(self.root.joinpath("lib.py").read_bytes(), proposal.encode())
+            await self.click(pilot, "#reject")
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual(self.root.joinpath("lib.py").read_bytes(), proposal.encode())
+            self.assertNotIn(KEY, json.dumps(app.messages))
 
     async def test_enter_and_approval_surface_constructor_feedback_locally(self):
         code = "class Failure(Exception):\n    def __init__(self, *, code): pass\n"

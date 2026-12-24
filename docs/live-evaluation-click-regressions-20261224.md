@@ -66,6 +66,21 @@ Windows 和 WSL Linux 的五行结果相同，均无跳过。两处错误会影�
 
 同名模型在 Sprig 中曾于 [8 轮](live-evaluation-click-eight-20261222.md)和 [16 轮](live-evaluation-click-controls-20261212.md)完成此任务，也出现过[只完成一部分](live-evaluation-click-final-20261223.md)的情况。每个客户端本次只跑一次，提示模板、工具、历史处理和编辑后反馈均不同，模型输出也未固定。不能由此估计稳定成功率，或把差异全部归因于某个模型或客户端。
 
+## 后续的固定输入回放
+
+用留存的三份候选源码在 Windows 上重建上表的四种编辑结果。每次固定前两份文件，只通过 Sprig 的 `read_file` 和 `edit_lines` 修改 `core.py`。逐组核对 52 个初始路径的内容摘要和下一轮请求中的[静态风险提示](edit-syntax.md#编辑时误删相邻行)。本地 HTTP 服务提供相同的固定回复。三种协议各测流式和非流式、开启和关闭压缩，共 12 种组合。
+
+| 预期提示 | [旧版 0d4e489](https://github.com/qinyin233/sprig-agent/commit/0d4e489487c5f06a2bd4e85613b6a90dcc3cfed8) 完全匹配 | 新版完全匹配 | 第三次请求增加的字节 |
+| --- | ---: | ---: | ---: |
+| 两处都删，提示两项 | 0/12 | 12/12 | 462 |
+| 保留导入，只提示返回值 | 0/12 | 12/12 | 295 |
+| 保留返回值，只提示导入 | 0/12 | 12/12 | 264 |
+| 两处都保留，无提示 | 12/12 | 12/12 | 0 |
+
+每对的前两次请求字节数一致，新版最大请求 12,106 字节，低于 16,384 字节上限。上述数字只衡量提示是否送到，未改变真实模型的 399/642 成绩。
+
+另取截至 `0d4e489`、沿第一父提交向前的 100 个修改过 `src/sprig_agent` 文件的非合并提交，逐个比较修改前后同路径的 Python 文件，共 382 组。再比较固定 Click 和 Requests 初始快照与参考快照中同路径有变化的 Python 文件，分别为 6 组和 2 组。这 390 组均未出现两种新提示。没有逐项标注真实错误，不能据此估计检出率或误报率。
+
 ## 复测条件
 
 运行时 Sprig 源码对应 [3935d6d](https://github.com/qinyin233/sprig-agent/commit/3935d6dc2396213b70b53af1a51f2d0124d689e6)。按[仓库任务说明](repository-task-benchmark.md#运行)准备固定快照和各自的 uv 环境，使用 `--check-before-task --independent-post-check`，请求超时 120 秒、命令超时 60 秒。Sprig 额外使用 `--request-deadline 180 --preserve-reasoning --compact-context --recover-output-limit --check-after-edit`。两次真实运行共用原生 Windows 版本的验收包。离线 Linux 包使用 Git 中的 LF 换行，已核对把 Windows 包内的项目 Python 文件统一为 LF 后，两个包的摘要一致。
