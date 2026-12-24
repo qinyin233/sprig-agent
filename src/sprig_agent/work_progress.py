@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
-APPROVAL_ACTIONS = FILE_CHANGES | {"run", "run_check", "mcp", "web_fetch", "job", "lsp"}
+COMMANDS = frozenset({"run", "run_check"})
+APPROVAL_ACTIONS = FILE_CHANGES | COMMANDS | {"mcp", "web_fetch", "job", "lsp"}
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
 INSPECTION_REMINDER_ROUNDS = 3
 
@@ -18,7 +19,9 @@ class WorkSummary:
     unoffered_calls: int = 0
     inspection_rounds: int = 0
     inspection_calls: int = 0
+    command_proposals: int = 0
     approved_commands: int = 0
+    command_exit_codes: int = 0
     edit_proposals: int = 0
     first_edit_step: int | None = None
     first_change_step: int | None = None
@@ -89,6 +92,8 @@ class WorkProgress:
         self.total_inspection_rounds = 0
         self._last_counted_step = None
         self.file_changes = 0
+        self.command_proposals = self.command_approvals = self.command_exit_codes = 0
+        # Existing model reminders count positive receipts, not local approval events.
         self.approved_commands = 0
         self.edit_proposals = 0
         self.first_edit_step = self.first_change_step = None
@@ -113,10 +118,15 @@ class WorkProgress:
         if offered.intersection({"edit_file", "edit_lines", "patch_files"}):
             self.text_edit_offered_rounds += 1
         self.unoffered_calls += sum(name not in offered for name, _, _ in requests)
+        self.command_proposals += sum(name in COMMANDS for name, _, _ in requests)
         count = sum(_edit(name, args) for name, args, _ in requests)
         if count and self.first_edit_step is None:
             self.first_edit_step = step
         self.edit_proposals += count
+
+    def approved(self, name):
+        if name in COMMANDS:
+            self.command_approvals += 1
 
     def skip_remaining(self):
         """Guidance or clarification explicitly settles all remaining sibling calls."""
@@ -138,8 +148,10 @@ class WorkProgress:
             # An approved attempt can have uncertain effects. Reset exploration
             # without inferring a file change or check success from its output.
             self.reset_inspections()
-            if name in {"run", "run_check"}:
+            if name in COMMANDS:
                 self.approved_commands += 1
+                if type(result.get("returncode")) is int:
+                    self.command_exit_codes += 1
             if _edit(name, result) and _confirmed_change(result):
                 self.file_changes += 1
             return
@@ -163,7 +175,8 @@ class WorkProgress:
         return WorkSummary(model_responses=self.model_responses, text_edit_offered_rounds=self.text_edit_offered_rounds,
                            unoffered_calls=self.unoffered_calls,
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
-                           approved_commands=self.approved_commands, edit_proposals=self.edit_proposals,
+                           command_proposals=self.command_proposals, approved_commands=self.command_approvals,
+                           command_exit_codes=self.command_exit_codes, edit_proposals=self.edit_proposals,
                            first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,
                            edit_outcomes=tuple(outcomes.items()))
 

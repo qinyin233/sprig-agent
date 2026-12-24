@@ -67,8 +67,9 @@ def work_label(snapshot, *, chinese=False):
         parts = [f"源码调查 {work['inspection_rounds']} 轮", f"提供文本编辑工具 {offered} 轮"]
         if work['unoffered_calls']:
             parts.append(f"请求未提供的工具 {work['unoffered_calls']} 次")
-        if work['approved_commands']:
-            parts.append(f"已批准模型命令 {work['approved_commands']} 次")
+        if work['command_proposals']:
+            parts.append(f"模型命令提案 {work['command_proposals']} 次，批准 {work['approved_commands']} 次，"
+                         f"收到退出码 {work['command_exit_codes']} 次")
         parts.append(f"编辑提案 {work['edit_proposals']} 次，首次第 {work['first_edit_step']} 轮"
                      if work['edit_proposals'] else "未提出编辑")
         if work['first_change_step'] is not None:
@@ -77,8 +78,9 @@ def work_label(snapshot, *, chinese=False):
         parts = [f"inspection rounds {work['inspection_rounds']}", f"text edits offered {offered}"]
         if work['unoffered_calls']:
             parts.append(f"unoffered tool calls {work['unoffered_calls']}")
-        if work['approved_commands']:
-            parts.append(f"approved model commands {work['approved_commands']}")
+        if work['command_proposals']:
+            parts.append(f"model commands {work['command_proposals']} proposed, {work['approved_commands']} approved, "
+                         f"{work['command_exit_codes']} exit codes")
         parts.append(f"edit proposals {work['edit_proposals']}, first at step {work['first_edit_step']}"
                      if work['edit_proposals'] else "no edit proposal")
         if work['first_change_step'] is not None:

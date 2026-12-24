@@ -35,7 +35,7 @@ TUI 侧栏现在显示准备上下文、等待模型响应、工具处理、等�
 | `text_edit_offered_rounds` | 上述回复对应的请求中，至少提供了 `edit_file`、`edit_lines`、`patch_files` 之一的轮数。工具列在请求中仍须通过路径、版本和批准检查 |
 | `unoffered_calls` | 模型提出的调用中，工具名未在该次请求提供的次数。一个回复可有多次调用 |
 | `inspection_rounds`、`inspection_calls` | [源码调查工具](work-progress.md)成功返回的轮数和调用次数。同轮成功两次算一轮，重置连续调查提醒时保留本次累计值 |
-| `approved_commands` | 模型提出的 `run`、`run_check` 获得明确批准回执的次数。基线、编辑后检查、最终验收和独立复验另计 |
+| `command_proposals`、`approved_commands`、`command_exit_codes` | 模型提出 `run`、`run_check` 的调用数、实际批准次数和直接收到整数退出码的次数。基线、编辑后检查、最终验收和独立复验另计 |
 | `edit_proposals` | 直接编辑工具、`file_action` 或能识别为重命名、应用代码操作的 LSP 调用数。一次多文件补丁算一次提案 |
 | `first_edit_step`、`first_change_step` | 第一次提出编辑、第一次从编辑结果确认改动所在的循环步骤，从 1 开始。未观察到时为 `null` |
 | `edit_outcomes` | 按提案分类，省略零值。各项合计等于 `edit_proposals` |
@@ -44,6 +44,8 @@ TUI 侧栏现在显示准备上下文、等待模型响应、工具处理、等�
 - `declined` 只记实际审批拒绝。`failed` 包括版本失效、策略拦截等其他失败。`unchanged` 表示结果相同，`combined` 表示合到后续调用，最终改动记在后者上。
 - `changed` 表示明确完成改动。`partial` 表示已确认一部分文件写入后停止。这两类可确定首次改动。文件可能随后被撤销或再次修改。
 - `unsettled` 表示等待结果或运行中断而没有取得回执。`uncertain` 表示执行结果不确定，例如文件可能替换成功，但备份记录仍待结算。先检查实际文件和变更记录。
+
+批准后可能遇到启动失败、取消，也可能启动后台任务。只有直接取得整数退出码才增加 `command_exit_codes`，其中包括非零退出码。收到退出码的次数少于批准次数时，先看命令回执或后台任务状态。缺少 `command_proposals` 的旧版报告仅从工具回执读取 `approved_commands`，可能[漏记启动前的批准](live-evaluation-click-regressions-20261224.md#在真实运行中核对编辑提案)。
 
 这些计数不推断命令、外部程序或人工操作造成的文件变化。要确认候选是否仍和起点一致，需要另行比对文件。要判断任务是否完成，还要查看验收结果。
 

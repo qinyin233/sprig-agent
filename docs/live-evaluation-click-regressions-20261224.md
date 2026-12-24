@@ -143,6 +143,16 @@ Windows 和 WSL Linux 的五行结果相同，均无跳过。两处错误会影�
 
 基线失败，四次写入完成。最终验收通过，另行批准的复验为 **642/642**，零跳过，公开异常检查通过。共零次 HTTP 请求。该对照只验证 Sprig 能接收、写入并验收一份已知正确的补丁。脚本提前知道应读的位置和正确答案，无法据此判断真实模型是否得到了足够的上下文，也不能把 642 算入模型成绩。数据见同一份[数值记录](benchmarks/click-model-commands-20261224.json)中的 `offline_control`。
 
+## 在真实运行中核对编辑提案
+
+上面两次追加试验之后，又用 USTC `deepseek-flash-2` 和 Sprig 默认命令模式跑了一次。仍为原生 Windows、8 轮、非流式 Chat Completions、每轮最多 4,096 个输出 token、131,072 字节请求正文。[这一次的数值与版本](benchmarks/click-live-work-20261224.json)与[固定回复对照](runtime-status.md#click-同分对照)使用同一份任务、初始文件和验收包。两者的模型输入来源和命令设置不同。
+
+8 个请求均成功，服务报告 123,425 个 token。每轮都提供了文本编辑工具。模型成功调用文件读取 12 次、检索 9 次、通配符查找 2 次，分布在全部 8 轮。另有一次检索路径无效，第 4 轮还有一次检索参数解析失败。**编辑提案为 0 次**，因此没有补丁进入预检或等待批准。模型用尽轮次后，在独立复验前逐字节核对全部 52 份文件，均与起点一致，没有新增文件。独立复验仍为 635/642，零跳过，公开异常契约失败。
+
+运行中还出现一次命令启动失败。操作者批准了基线和模型提出的一次目录列表命令，后者所需的 `ls` 在当前环境中找不到。独立复验另外批准。原始报告的 `approvals.accepted` 是 2，`work.approved_commands` 却是 0。当时后者只看模型命令的工具回执，启动错误的回执没有批准字段。原始数字按当时记录保留。后续[运行状态](runtime-status.md#任务停在原分数时看什么)改为直接观察批准，并把命令提案和退出码另列。
+
+这次可以排除审批拒绝或预检阻塞了编辑。工具调用错误、已有上下文和模型如何分配剩余轮次都有可能影响后续选择。仅凭这一份轨迹，无法量化各因素的贡献。
+
 ## 复测条件
 
 运行时 Sprig 源码对应 [3935d6d](https://github.com/qinyin233/sprig-agent/commit/3935d6dc2396213b70b53af1a51f2d0124d689e6)。按[仓库任务说明](repository-task-benchmark.md#运行)准备固定快照和各自的 uv 环境，使用 `--check-before-task --independent-post-check`，请求超时 120 秒、命令超时 60 秒。Sprig 额外使用 `--request-deadline 180 --preserve-reasoning --compact-context --recover-output-limit --check-after-edit`。两次真实运行共用原生 Windows 版本的验收包。离线 Linux 包使用 Git 中的 LF 换行，已核对把 Windows 包内的项目 Python 文件统一为 LF 后，两个包的摘要一致。

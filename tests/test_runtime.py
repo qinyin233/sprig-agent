@@ -160,6 +160,27 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(work["text_edit_offered_rounds"], 0 if read_only else 2)
                 self.assertEqual((work["edit_proposals"], work["edit_outcomes"]), (0, {}))
 
+    def test_command_approval_is_visible_even_if_launch_fails(self):
+        missing = "sprig-missing-command-private-bf04ce52f2"
+        actions = [call("a", "run", argv=[missing]), call("b", "run", argv=[missing]),
+                   call("c", "run_check", index=1), DONE]
+        cfg = replace(self.config, max_steps=4, check_before_task=True,
+                      checks=((sys.executable, "-I", "-B", "-c", "pass"),))
+        # Baseline, missing program, refusal, model-requested check, acceptance.
+        approve = Mock(side_effect=[True, True, False, True, True])
+        agent = self.make_agent(actions, approve=approve, config=cfg)
+        history, done = agent.run("Run checks")
+        self.assertTrue(done)
+        self.assertEqual(approve.call_count, 5)
+        failed = next(row for row in history if row.get("tool_call_id") == "a")
+        self.assertIn("error", json.loads(failed["content"]))
+        work = agent.runtime_snapshot()["work"]
+        self.assertEqual(work["approved_commands"], 2)
+        self.assertEqual((work["command_proposals"], work["command_exit_codes"]), (3, 1))
+        self.assertNotIn(missing, json.dumps(work))
+        self.assertNotIn("command_proposals", json.dumps(agent.provider.calls))
+        self.assertIn("批准 2 次", runtime_label(agent.runtime_state, chinese=True))
+
     def test_observer_return_value_never_approves_and_model_prose_is_unverified(self):
         approve = Mock(return_value=False)
         def observe(event):

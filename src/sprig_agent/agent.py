@@ -215,6 +215,8 @@ class Agent:
     def _event(self, phase, outcome="running", **metadata):
         if not self._running:
             return  # Recovery/local controls cannot overwrite a terminal run.
+        if phase == "approval" and outcome == "approved" and metadata.get("check") is None:
+            self.work_progress.approved(metadata.get("tool"))
         if phase in {"approval", "tool"} and outcome == "rejected":
             self.had_rejected_action = True
             if phase == "approval":
