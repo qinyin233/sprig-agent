@@ -60,6 +60,32 @@ def stream_body(delta, reason="stop"):
     return b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in events) + b"data: [DONE]\n\n"
 
 
+def output_limited(protocol, streaming, discarded):
+    from tests.test_native_protocols import native, sse, stream_events
+
+    if protocol == "chat_completions":
+        call = {"id": discarded[0], "type": "function", "function": {
+            "name": discarded[1], "arguments": json.dumps(discarded[2])}}
+        limited = (stream_body({"tool_calls": [{"index": 0, **call}]}, "length") if streaming
+                   else envelope({"role": "assistant", "tool_calls": [call]}, "length"))
+    else:
+        raw = native(protocol, calls=[discarded])
+        if protocol == "messages":
+            raw["stop_reason"] = "max_tokens"
+            limited = raw
+            if streaming:
+                events = stream_events(protocol, raw)
+                fragment = next(event["delta"] for event in events if event["type"] == "content_block_delta"
+                                and event["delta"]["type"] == "input_json_delta")
+                fragment["partial_json"] = '{"path":"discarded'
+                limited = sse(events)
+        else:
+            partial = {**raw, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+            limited = partial if not streaming else sse([
+                *stream_events(protocol, raw)[:-1], {"type": "response.incomplete", "response": partial}])
+    return limited
+
+
 class GenerationOptionsTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -172,7 +198,7 @@ class GenerationOptionsTests(unittest.TestCase):
 
     def test_opt_in_recovers_with_remaining_budget_and_fresh_tool_approval(self):
         from tests.test_glob_protocols import answer
-        from tests.test_native_protocols import backend, native, sse, stream_events
+        from tests.test_native_protocols import backend
 
         target = self.root / "target.py"
         discarded = ("discarded", "edit_file", {"path": target.name, "old": "old\n", "new": "discarded\n"})
@@ -183,26 +209,7 @@ class GenerationOptionsTests(unittest.TestCase):
             for streaming in (False, True):
                 with self.subTest(protocol=protocol, streaming=streaming):
                     target.write_bytes(b"old\n")
-                    if protocol == "chat_completions":
-                        call = {"id": discarded[0], "type": "function", "function": {
-                            "name": discarded[1], "arguments": json.dumps(discarded[2])}}
-                        limited = (stream_body({"tool_calls": [{"index": 0, **call}]}, "length") if streaming
-                                   else envelope({"role": "assistant", "tool_calls": [call]}, "length"))
-                    else:
-                        raw = native(protocol, calls=[discarded])
-                        if protocol == "messages":
-                            raw["stop_reason"] = "max_tokens"
-                            limited = raw
-                            if streaming:
-                                events = stream_events(protocol, raw)
-                                fragment = next(event["delta"] for event in events if event["type"] == "content_block_delta"
-                                                and event["delta"]["type"] == "input_json_delta")
-                                fragment["partial_json"] = '{"path":"discarded'
-                                limited = sse(events)
-                        else:
-                            partial = {**raw, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
-                            limited = partial if not streaming else sse([
-                                *stream_events(protocol, raw)[:-1], {"type": "response.incomplete", "response": partial}])
+                    limited = output_limited(protocol, streaming, discarded)
 
                     captured, saved, displayed = [], [], []
                     def repair(payload):
@@ -232,6 +239,11 @@ class GenerationOptionsTests(unittest.TestCase):
                     self.assertNotIn(hint, json.dumps(captured[1]["body"]))
                     self.assertIn("previous model response exceeded", json.dumps(captured[2]["body"]))
                     self.assertIn("model request 3 of 4", json.dumps(captured[2]["body"]))
+                    self.assertIn("Propose a single focused next action", json.dumps(captured[2]["body"]))
+                    self.assertIn("edits[].lines", json.dumps(captured[2]["body"]))
+                    self.assertIn("Per-response output-token limit: 2048", json.dumps(captured[2]["body"]))
+                    self.assertNotIn("Propose a single focused next action", json.dumps(captured[3]["body"]))
+                    self.assertNotIn("Propose a single focused next action", json.dumps(saved))
                     self.assertNotIn('"discarded"', json.dumps(captured[2]["body"]))
                     self.assertFalse(any('"discarded"' in entry for entry in saved))
                     self.assertEqual([row["id"] for message in history for row in message.get("tool_calls", [])
@@ -243,6 +255,63 @@ class GenerationOptionsTests(unittest.TestCase):
                     self.assertEqual(agent.usage_report()["failures"], {"output_limit": 1})
                     self.assertEqual(agent.usage_report()["session_usage"]["attempts"], 4)
                     self.assertEqual(agent.usage_report()["recent"][1]["finish_reason"], "length")
+
+    def test_retry_fits_the_original_wire_budget_without_dropping_input(self):
+        from tests.test_glob_protocols import answer
+        from tests.test_native_protocols import backend
+
+        task = "Explain the logs in Chinese.\n" + "原始内容🐣" * 320
+        discarded = ("unsafe", "run", {"argv": ["never-run-this"]})
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streaming in (False, True):
+                with self.subTest(protocol=protocol, stream=streaming):
+                    captured = []
+                    approve = Mock()
+                    replies = [output_limited(protocol, streaming, discarded),
+                               answer(protocol, streaming, text="Complete")]
+                    with backend(protocol, replies, captured, stream=streaming) as url:
+                        cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol,
+                                      stream=streaming, read_only=True, max_steps=2, recover_output_limit=True)
+                        with closing(Tools(cfg, approve)) as tools:
+                            agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                            rows = [{"role": "system", "content": ""}, {"role": "user", "content": task}]
+                            cap = agent.context_preview(rows)["after_bytes"]
+                        cfg = replace(cfg, max_context_bytes=cap)
+                        with closing(Tools(cfg, approve)) as tools:
+                            history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run(task)
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertEqual(captured[0]["bytes"], cap)
+                    self.assertLessEqual(captured[1]["bytes"], cap)
+                    self.assertEqual(captured[0]["body"]["tools"], captured[1]["body"]["tools"])
+                    retry = json.dumps(captured[1]["body"], ensure_ascii=False)
+                    self.assertIn(json.dumps(task, ensure_ascii=False)[1:-1], retry)
+                    self.assertIn("previous model response exceeded", retry)
+                    self.assertIn("Give concise findings", retry)
+                    self.assertNotIn("For code changes", retry)
+                    self.assertNotIn("never-run-this", retry + json.dumps(history))
+                    approve.assert_not_called()
+
+    def test_old_notices_are_projected_as_facts_without_rewriting_saved_or_human_text(self):
+        from sprig_agent.message_origin import application_message
+
+        receipt = ("Application notice: the previous model response exceeded its output-token limit and was discarded. "
+                   "No tool calls from that response executed.")
+        old = (receipt + " Propose a single focused next action within the same limit. "
+               "For code changes, use revision-pinned line edits for a small change supported by existing reads. "
+               "Any write or command still needs fresh approval.")
+        rows = [{"role": "system", "content": "system"}, {"role": "user", "content": "Change"},
+                application_message(old)]
+        agent = Agent(self.config, None, Mock(), lambda _: None)
+        retry = agent._request_messages(rows, 1)
+        self.assertIn("Propose a single focused next action", retry[-1]["content"])
+        self.assertNotIn("For code changes", retry[-1]["content"])
+        for human in (old, receipt, "Review only"):
+            with self.subTest(human=human):
+                request = agent._request_messages([*rows, {"role": "user", "content": human}], 1)
+                self.assertEqual(request[-2]["content"], receipt)
+                self.assertEqual(request[-1], {"role": "user", "content": human})
+                self.assertEqual(rows[-1], application_message(old))
 
     def test_recovery_stops_when_budget_or_single_recovery_is_exhausted(self):
         from tests.test_native_protocols import backend, sse
@@ -310,6 +379,29 @@ class GenerationOptionsTests(unittest.TestCase):
                 self.assertTrue(checkpointed)
                 if not cancel:
                     self.assertEqual(captured[1]["body"]["messages"][-1]["content"], "New user direction")
+                    self.assertNotIn("Propose a single focused next action", json.dumps(captured[1]["body"]))
+
+    def test_recovery_cannot_discard_new_guidance_to_fit_the_previous_budget(self):
+        from tests.test_native_protocols import backend
+
+        captured, pending, saved = [], [], []
+        direction = "New user direction. " * 1024
+
+        def checkpoint(history):
+            saved.append(history[-1]["content"])
+            if "previous model response exceeded" in saved[-1]:
+                pending.append(direction)
+
+        limited = envelope({"role": "assistant", "content": "Partial"}, "length")
+        with backend("chat_completions", [limited], captured) as url:
+            cfg = replace(self.config, base_url=url, proxy="direct", max_steps=2,
+                          max_context_bytes=16384, recover_output_limit=True)
+            with closing(Tools(cfg, self.fail)) as tools, self.assertRaises(ProviderError) as caught:
+                Agent(cfg, Provider(cfg), tools, lambda _: None, checkpoint,
+                      receive_input=lambda: [pending.pop()] if pending else []).run("Inspect")
+        self.assertEqual(caught.exception.code, "request_budget")
+        self.assertEqual(saved[-1], direction)
+        self.assertEqual(len(captured), 1)
 
     def test_session_requires_same_explicit_generation_configuration(self):
         controlled = replace(self.config, max_tokens=2048, thinking=True)

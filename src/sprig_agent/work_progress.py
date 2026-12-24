@@ -66,7 +66,25 @@ def _edit_outcome(name, result, declined):
     return "changed" if _confirmed_change(result) else "failed"
 
 
-def request_guidance(config, step):
+def request_guidance(config, step, *, recovering_output=False):
+    limit = f"\nPer-response output-token limit: {config.max_tokens}." if config.max_tokens is not None else ""
+    if recovering_output:
+        # Make room for the receipt instead of stacking incompatible requests
+        # to batch changes and to retry a smaller action.
+        last = "Last response. You cannot review new tool results. " if step == config.max_steps else ""
+        return (last + "Respect refusals. Writes and commands need fresh approval. Report gaps and avoid guessing."
+                + limit)
+    guidance = (_step_guidance(config, step)
+                + "Budget pressure never authorizes writes or commands, overrides rejection, or justifies guessing. "
+                  "If unfinished, state what remains; do not claim completion without evidence.")
+    if limit:
+        guidance += (limit + " Keep proposals small enough to finish. Prefer edit_lines with read_id when old text is large; "
+                     "read the relevant complete lines first. Avoid repeating entire files. Split large changes "
+                     "only if turns remain. An incomplete response never executes tool calls.")
+    return guidance
+
+
+def _step_guidance(config, step):
     remaining = config.max_steps - step
     if config.checks and not config.read_only:
         if remaining == 0:

@@ -104,6 +104,37 @@ class FinalRepairTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), body)
                 self.assertEqual([row["sprig_check"] for row in rows if "sprig_check" in row][-1], marker)
 
+    def test_limit_after_inspection_uses_the_last_response_for_a_fresh_checked_edit(self):
+        from tests.test_generation_options import output_limited
+
+        requests = []
+        replies = [answer("chat_completions", False, calls=[
+            (f"read{i}", "read_file", {"path": self.path.name, "offset": 1})]) for i in range(3)]
+        replies.append(output_limited("chat_completions", False, (
+            "discarded", "edit_file", {"path": self.path.name, "old": "before", "new": "wrong"})))
+
+        def propose(data):
+            prompt = data["messages"][0]["content"]
+            source, = json.JSONDecoder().raw_decode(prompt.split(MARKER, 1)[1])[0]
+            return answer("chat_completions", False, calls=[("fresh", "edit_lines", {
+                **source, "edits": [{"start_line": 1, "end_line": 1, "lines": ["after"]}]})])
+
+        with backend("chat_completions", [*replies, propose], requests) as url:
+            cfg = replace(self.config, base_url=url, max_steps=5, max_tokens=512, recover_output_limit=True)
+            approve = Mock(side_effect=[True, True, True])
+            with closing(Tools(cfg, approve)) as tools:
+                history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Fix the value")
+        self.assertTrue(done)
+        self.assertEqual(len(requests), 5)
+        prompt = requests[-1]["body"]["messages"][0]["content"]
+        self.assertIn("edits[].lines", prompt)
+        self.assertNotIn("together now", prompt)
+        self.assertNotIn("wrong", json.dumps(history))
+        self.assertEqual(approve.call_count, 3)
+        self.assertEqual(self.path.read_bytes(), b"after\n")
+        self.assertEqual(history[-2]["sprig_check"], "acceptance")
+        self.assertEqual(history, validate_history(history))
+
     def test_unavailable_sibling_blocks_batch_before_preflight_or_dispatch(self):
         for name in ("read_file", "run", "question", "patch_files", "lsp"):
             with self.subTest(tool=name):

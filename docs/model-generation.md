@@ -32,7 +32,9 @@ PowerShell 的已有 Agnes 启动器原样传递这些选项：
 
 要显式尝试思考预设，在上面加 `--thinking`。它可能增加输出用量与延迟；未选预设不能推断服务的默认思考模式。输出上限过低可能截断较长的工具参数，需按任务调整，不能用短回复当作修复完成。
 
-在 Sprig 中，只有完整且有效的响应才能提交工具意图。流式文字可以提前显示，收到输出上限时整条响应按未完成处理，历史保留应用提示。默认可用新消息或 `/continue` 恢复。Chat Completions 的 `reasoning_content` 处理见[推理历史兼容](reasoning-protocol.md)，Messages 和 Responses 的原生连续性字段见[三协议支持](provider-protocols.md)。
+## 回复达到输出上限后如何继续
+
+Sprig 只执行来自完整有效回复的工具调用。流式文字可以提前显示。服务报告输出截断时，历史只记录这次截断以及其中的工具均未执行。默认可用新消息或 `/continue` 恢复。Chat Completions 的 `reasoning_content` 处理见[推理历史兼容](reasoning-protocol.md)，Messages 和 Responses 的原生连续性字段见[三协议支持](provider-protocols.md)。
 
 ```toml
 [agent]
@@ -41,7 +43,15 @@ recover_output_limit = true
 
 开启后，只有服务明确报告输出 token 达到上限时才触发恢复。每轮任务最多恢复一次，且必须还有 `max_steps` 额度。应用丢弃截断的文字和工具参数，在下一步带上提示，请模型重新生成一个较小的提案。恢复请求沿用当前模型、生成上限和请求字节上限，也会接收期间排队的新引导。完整的新提案走正常审批和验收。该设置绑定保存的会话，可用 `--recover-output-limit` 或 `--no-recover-output-limit` 选择。
 
-恢复时，如果请求中仍有可用于编辑的源码观察，Sprig 会在预算容许时提示相应的 `read_id`，方便模型直接提出小范围修改。写入前仍核对文件版本及用户批准。
+如果截断记录仍是会话最后一条消息，自动重试和手动 `/continue` 都会暂时用简短提示替换常规的任务进度和批量修改建议。只读模式下提示模型简短报告发现和缺口。可编辑时，如果请求中仍有源码和对应的 `read_id`，Sprig 会在预算允许时提醒模型用 `edit_lines` 的 `edits[].lines` 提议小范围整行修改。写入前仍核对版本并逐次请求批准。
+
+在 TUI 输入新要求并按 Enter 后，下一次请求以新要求为准。旧会话中的应用提示也只在发送时精简，保存的历史和用户输入原文保持不变。如果加入新要求后仍超过请求上限，Sprig 会按原有上下文策略处理。无法容纳时会在发出任务请求前停止。
+
+[OpenCode 的步骤处理](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/step.ts#L420-L423)单独识别输出截断，[会话循环](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/llm.ts#L480-L507)检查最近三条用户或助手消息，连续三次截断后停止。Sprig 保留用户显式开启、每轮任务至多一次的自动恢复策略。
+
+在 Windows 的[本地 HTTP 回归测试](../tests/test_generation_options.py)中，将请求上限设为包含中文长文本的首个只读请求的实际字节数。三个协议分别测试 JSON 和 SSE。[旧版](https://github.com/qinyin233/sprig-agent/commit/444cd756db5f329b702bee7a94e9c42563d33711)的 6 次重试都因提示多占 373 或 376 字节而未发出。修复后 6 次均可发出，请求比首个请求少 71 或 74 字节，任务原文和工具列表完整。[最后一轮编辑测试](../tests/test_final_repair.py)另外核对了新提案的审批和验收。这些用例使用固定响应，不能据此推算真实模型在 Click 上的成绩。
+
+## 协议、会话和基准
 
 三种协议分别识别 Chat Completions 的 `finish_reason=length`、Messages 的 `stop_reason=max_tokens`，以及 Responses 的 `status=incomplete` 和 `incomplete_details.reason=max_output_tokens`。[Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Messages](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#max_tokens) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
@@ -51,4 +61,4 @@ recover_output_limit = true
 
 本地测试使用真实 loopback HTTP，覆盖三协议 JSON/SSE 的显式关闭字段、字节预算、隐私、截断后不执行工具和会话绑定。mini 使用锁定的真实 SDK 核对实际请求中的输出上限、采样、推理强度及扩展字段。这些是实现和协议证据，不能证明服务端执行了思考开关或复杂任务成功率提高。历史报告不补写参数；`thinking:false` 只能说明当时未选 Sprig 预设，不能改写为服务端关闭思考的证据。
 
-远程原生 OS 检查须以实际提交 SHA 和对应 Actions 作业为准。当前 CI 冻结规则见 [AGENTS.md](../AGENTS.md)；本地检查不替代待运行的原生 CI。
+远程原生 OS 检查须以实际提交 SHA 和对应 Actions 作业为准。提交和 CI 规则见 [AGENTS.md](../AGENTS.md)。
