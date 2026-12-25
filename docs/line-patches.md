@@ -61,6 +61,19 @@ Sprig 在第一次审批前验证全部目标、读取版本和 hunk。通过后
 
 可用 `[tools].patch_files=false` 或 `--disable-tool patch_files` 禁用。运行还要求启用 `read_file`、`edit_file`、`edit_lines` 和允许写入。逐文件审批、隐私、文件大小和换行规则沿用现有编辑后端。
 
+### 多文件补丁的参数错误
+
+Sprig 在读写目标文件前先检查文件列表。参数有误时，`changed` 为 `false`，`edit_failure.reason` 为 `patch_manifest`，具体问题见 `issue`。若错误属于某个条目，`index` 表示它在数组中的位置，从 1 开始。此时没有批次编号，也没有进入逐文件预检。
+
+| `issue` | 重新提案的方式 |
+| --- | --- |
+| `files_field`、`files_array` | 顶层只放 `files`，值直接使用 JSON 数组。不要把整个数组再编码成字符串。 |
+| `empty_files`、`single_file`、`too_many_files` | 多文件补丁一次提交 2–16 个不同文件。只有一个文件时，把该条目的 `path`、`read_id`、`patch` 直接交给 `edit_lines`。 |
+| `file_entry`、`file_path`、`read_id`、`patch_text` | 每个条目只含三个字段。按提示检查路径、读取标识的格式和补丁正文。标识对应的实际版本仍需在预检时核对。 |
+| `duplicate_path` | 将同一目标的所有修改合并到一份补丁，保持原文件中的先后顺序。 |
+
+Sprig 不会替模型转换参数或重放失败的调用。下一次提案仍受当前版本、用户权限和逐文件审批约束。基准报告只在这类错误中记录固定分类，省略出错的参数值。原始会话仍遵循会话保存设置。
+
 ## 预检失败后修正补丁
 
 当 `edit_lines` 的补丁定位失败时，查看 `edit_failure.hunk` 和 `reason`。段号从 1 开始。多文件补丁还会给出从 1 开始的 `stopped_file`，对应原提案的文件顺序。预检失败时尚未写入任何文件，修正后应重新提交完整提案。若是在审批或写入期间停止，先核对已完成的文件。

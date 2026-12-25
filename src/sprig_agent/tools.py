@@ -143,8 +143,9 @@ GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: H
                          {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
                           "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
-PATCH_FILES_SCHEMA = schema("patch_files", "Preflight each file with its read_id and approve each diff. Each bare @@ hunk needs unique original lines "
-                            "and a change. No file headers or fences. Replacement example\n@@\n-old\n+new\nInsertion example\n@@\n existing\n+added",
+PATCH_FILES_SCHEMA = schema("patch_files", f"Send files as a JSON array for 2-{MAX_BATCH_FILES} distinct paths. For one file use edit_lines. "
+                            "Preflight all, approve each diff. Bare @@ needs unique original lines and a change. No headers or fences. "
+                            "Replace\n@@\n-old\n+new\nInsert\n@@\n existing\n+added",
                             {"files": {"type": "array", "minItems": 2, "maxItems": MAX_BATCH_FILES, "items": {
                                 "type": "object", "properties": {"path": STRING, "read_id": STRING, "patch": STRING},
                                 "required": ["path", "read_id", "patch"], "additionalProperties": False}}}, ["files"])
@@ -637,10 +638,8 @@ class Tools:
                 if deferred is not None:
                     return deferred
             if name == "patch_files":
-                from .multi_patch import apply
-                if set(arguments) != {"files"}:
-                    raise ToolError("patch_files requires exactly the files array")
-                return redact(apply(self, arguments["files"], superseded=self._patch_superseded), self.config.secrets)
+                from .multi_patch import apply_request
+                return redact(apply_request(self, arguments, superseded=self._patch_superseded), self.config.secrets)
             method = {"list_files": self.list_files, "glob": self.glob, "read_file": self.read_file,
                       "search": self.search, "grep": self.grep, "project_map": self.project_map,
                       "edit_file": self.edit_file, "edit_lines": self.edit_lines,

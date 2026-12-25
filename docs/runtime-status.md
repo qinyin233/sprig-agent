@@ -41,7 +41,7 @@ TUI 侧栏现在显示准备上下文、等待模型响应、工具处理、等�
 | `first_edit_step`、`first_change_step` | 第一次提出编辑、第一次从编辑结果确认改动所在的循环步骤，从 1 开始。未观察到时为 `null` |
 | `edit_outcomes` | 按提案分类，省略零值。各项合计等于 `edit_proposals` |
 
-- `invalid_arguments` 表示参数未能解析，`preflight_failed` 表示批量预检失败，`skipped` 表示未执行。上述三类可能在真正调用工具前出现。
+- `invalid_arguments` 表示参数未能解析，或 [`patch_files` 的文件列表](line-patches.md#多文件补丁的参数错误)在逐文件预检前就不符合要求。`preflight_failed` 表示进入批量预检后失败，`skipped` 表示未执行。三者都不会为这条提案写入文件。
 - `declined` 只记实际审批拒绝。`failed` 包括版本失效、策略拦截等其他失败。`unchanged` 表示结果相同，`combined` 表示合到后续调用，最终改动记在后者上。
 - `changed` 表示明确完成改动。`partial` 表示已确认一部分文件写入后停止。这两类可确定首次改动。文件可能随后被撤销或再次修改。
 - `unsettled` 表示等待结果或运行中断而没有取得回执。`uncertain` 表示执行结果不确定，例如文件可能替换成功，但备份记录仍待结算。先检查实际文件和变更记录。

@@ -57,6 +57,13 @@ class ToolDiagnostics:
                     and all(type(i) is int and 1 <= i <= 32 for i in indices)):
                 summary["added_line_endings"] = len(indices)
         if name == "patch_files":
+            if isinstance(failure, dict) and failure.get("reason") == "patch_manifest":
+                summary["edit_failure_reason"] = "patch_manifest"
+                issue = failure.get("issue")
+                if isinstance(issue, str) and issue in {
+                        "files_field", "files_array", "empty_files", "single_file", "too_many_files",
+                        "file_entry", "file_path", "read_id", "patch_text", "duplicate_path"}:
+                    summary["patch_manifest_issue"] = issue
             for key in ("requested_files", "changed_files", "unchanged_files", "stopped_file"):
                 if type(result.get(key)) is int and 0 <= result[key] <= 16:
                     summary[key] = result[key]

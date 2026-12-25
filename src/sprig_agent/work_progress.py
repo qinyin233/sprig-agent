@@ -41,7 +41,9 @@ def _confirmed_change(result):
 
 
 def _edit_outcome(name, result, declined):
-    if "argument_error" in result:
+    failure = result.get("edit_failure")
+    if "argument_error" in result or (name == "patch_files" and isinstance(failure, dict)
+                                      and failure.get("reason") == "patch_manifest"):
         return "invalid_arguments"
     if result.get("skipped"):
         return "skipped"

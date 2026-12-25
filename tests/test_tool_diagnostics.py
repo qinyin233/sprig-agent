@@ -11,6 +11,20 @@ spec.loader.exec_module(module)
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_patch_manifest_issues_are_allowlisted_and_scoped(self):
+        issues = ("files_field", "files_array", "empty_files", "single_file", "too_many_files",
+                  "file_entry", "file_path", "read_id", "patch_text", "duplicate_path")
+        tracker = module.ToolDiagnostics()
+        for issue in (*issues, "private-text", {}, []):
+            result = {"error": "private-error", "edit_failure": {
+                "reason": "patch_manifest", "issue": issue, "extra": "private-source"}}
+            row = tracker.record("patch_files", {"files": "private-files"}, result)
+            expected = {"error": True, "edit_failure_reason": "patch_manifest"}
+            if issue in issues:
+                expected["patch_manifest_issue"] = issue
+            self.assertEqual(row, expected)
+            self.assertEqual(tracker.record("edit_lines", {}, result), {"error": True})
+
     def test_grep_default_regex_literal_and_legacy_diagnostics_do_not_publish_patterns(self):
         tracker = module.ToolDiagnostics()
         result = {"matches": [], "truncated": False, "timed_out": False}

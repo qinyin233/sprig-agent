@@ -59,6 +59,40 @@ class MultiPatchTests(unittest.TestCase):
     def live_manifest(self, tools):
         return manifest({path: tools.read_file(path)["read_id"] for path in FILES})
 
+    def test_bad_manifests_give_bounded_corrections_without_preflight_or_writes(self):
+        original = self.source()
+        with closing(Tools(replace(self.config, max_output=256), self.fail)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            private = "never-echo-this"
+            variants = [
+                ({"files": [], "extra": private}, "files_field", None),
+                ({"files": json.dumps([first, second])}, "files_array", None),
+                ({"files": []}, "empty_files", None),
+                ({"files": [first]}, "single_file", None),
+                ({"files": [first] * 17}, "too_many_files", None),
+                ({"files": [first, {**second, private: True}]}, "file_entry", 2),
+                ({"files": [first, {**second, "path": None}]}, "file_path", 2),
+                ({"files": [first, {**second, "read_id": private}]}, "read_id", 2),
+                ({"files": [first, {**second, "patch": ""}]}, "patch_text", 2),
+                ({"files": [first, {**first, "path": "./registry.py"}]}, "duplicate_path", 2),
+            ]
+            for arguments, issue, index in variants:
+                with self.subTest(issue=issue):
+                    result = tools.execute("patch_files", arguments)
+                    self.assertFalse(result.get("changed", True))
+                    self.assertNotIn("batch_id", result)
+                    self.assertNotIn("stopped_file", result)
+                    failure = result["edit_failure"]
+                    self.assertEqual(failure["reason"], "patch_manifest")
+                    self.assertEqual(failure["issue"], issue)
+                    self.assertEqual(failure.get("index"), index)
+                    raw = json.dumps(result)
+                    self.assertLessEqual(len(raw.encode()), 256)
+                    for value in (private, first["patch"], first["read_id"], first["path"]):
+                        self.assertNotIn(value, raw)
+            self.assertEqual(self.source(), original)
+            self.assertEqual(tools.review_changes()["records"], [])
+
     def test_invalid_last_patch_or_stale_id_never_opens_first_approval(self):
         approvals = []
         source = self.source()
@@ -78,6 +112,45 @@ class MultiPatchTests(unittest.TestCase):
             self.assertIsNone(tools._edit_batch)
             self.assertEqual(approvals, [])
             self.assertEqual(self.source(), source)
+
+    def test_invalid_manifest_needs_a_fresh_request_and_approval_for_each_correction(self):
+        reads = [(f"read{i}", "read_file", {"path": name}) for i, name in enumerate(FILES)]
+        for protocol, stream in product(("chat_completions", "responses", "messages"), (True, False)):
+            with self.subTest(protocol=protocol, stream=stream):
+                prepare(self.root)
+                requests, approvals, files = [], [], []
+
+                def wrong(payload):
+                    ids = {item["path"]: item["read_id"] for item in values(payload)
+                           if "content" in item and "read_id" in item}
+                    files.extend(manifest(ids))
+                    args = [files[0]] if stream else json.dumps(files[:2])
+                    return answer(protocol, stream, calls=[("bad", "patch_files", {"files": args})])
+
+                def correct(payload):
+                    self.assertEqual(approvals, [])
+                    failure = next(item for item in values(payload) if item.get("reason") == "patch_manifest")
+                    self.assertEqual(failure["issue"], "single_file" if stream else "files_array")
+                    tool, args = ("edit_lines", files[0]) if stream else ("patch_files", {"files": files[:2]})
+                    return answer(protocol, stream, calls=[("fix", tool, args)])
+
+                replies = [answer(protocol, stream, calls=reads), wrong, correct,
+                           answer(protocol, stream, text="Done")]
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol,
+                                  stream=stream, max_steps=4, max_context_bytes=16384)
+                    with closing(Tools(cfg, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Update the registry")
+                self.assertTrue(done)
+                self.assertTrue(all(r["bytes"] <= 16384 for r in requests))
+                self.assertEqual(len(approvals), 1 if stream else 2)
+                self.assertIn("edit_lines" if stream else "JSON array", tool_result(history, "bad")["error"])
+                self.assertTrue(tool_result(history, "fix")["changed"])
+                self.assertEqual(agent.runtime_snapshot()["work"]["edit_outcomes"],
+                                 {"invalid_arguments": 1, "changed": 1})
+                self.assertEqual(self.source()[0], b'REGISTRY = "new"\n')
+                self.assertEqual(self.source()[1], b'COMMAND = "old"\r\n' if stream else b'COMMAND = "new"\r\n')
 
     def test_minimum_output_preserves_failed_file_and_hunk_without_a_partial_write(self):
         (self.root / "dispatch.py").write_bytes(b"item\n" * 8)

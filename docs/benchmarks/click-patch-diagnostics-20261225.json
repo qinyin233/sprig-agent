@@ -1,0 +1,292 @@
+{
+  "scope": "One live USTC Click trial after adding patch input diagnostics. The final response hit the output limit. No complete patch was dispatched, so this run does not measure error recovery. The previous two trials are in click-skipped-repair-20261225.json.",
+  "inputs": {
+    "platform": "Windows",
+    "provider": "USTC",
+    "model_commands": "default",
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_steps": 8,
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "max_context_bytes": 131072,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "recover_output_limit": true,
+    "compact_context": true,
+    "request_deadline_seconds": 180.0,
+    "request_timeout_seconds": 120.0,
+    "command_timeout_seconds": 60.0,
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+    "base_files": 52,
+    "pytest": "8.4.2"
+  },
+  "live": {
+    "recorded_at_utc": "2026-12-25T06:32:45.842818+00:00",
+    "src_git_tree": "00327e62afa9b37da57da54f4151edd559fb546e",
+    "python": "3.12.12",
+    "verifier_sha256": "051d616d6b3a009e3adfe7555bf2ba0ea80083fd1c2e121b6fbcee7466cd4254",
+    "driver_sha256": "741bf774211493597c55c5d8eb80aebf2f3d3c9c82b4114be5ad9f83462ed330",
+    "uv_lock_sha256": "bca1d95eb67947202b0d42eebc02e25cb6d5443252c207a1ce20790d520115ca",
+    "tool_diagnostics_sha256": "05b34e4091c0bcffcc7acb6b6b1a49caed680872e2b6c8b3339e70939d11f63a",
+    "verifier_intact": true,
+    "calibration": [635, 642],
+    "active_ms": 277774.165,
+    "usage": {
+      "prompt_tokens": 98271,
+      "completion_tokens": 9383,
+      "total_tokens": 107654
+    },
+    "schema_sets": {
+      "1": ["edit_file", "edit_lines", "file_action", "glob", "grep", "list_files", "project_map", "read_file", "run", "run_check", "update_plan"],
+      "2": ["edit_file", "edit_lines", "file_action", "glob", "grep", "list_files", "patch_files", "project_map", "read_file", "run", "run_check", "update_plan"],
+      "3": ["edit_file", "edit_lines", "patch_files", "read_file"],
+      "4": ["edit_file", "edit_lines", "patch_files"]
+    },
+    "rounds": [
+      {
+        "step": 1,
+        "schema_set": 1,
+        "calls": ["read_file", "read_file", "read_file", "project_map"],
+        "request_bytes": 12669,
+        "http": 200,
+        "prompt_tokens": 3349,
+        "completion_tokens": 238,
+        "total_tokens": 3587
+      },
+      {
+        "step": 2,
+        "schema_set": 2,
+        "calls": ["grep", "grep", "read_file"],
+        "request_bytes": 19169,
+        "http": 200,
+        "prompt_tokens": 5230,
+        "completion_tokens": 266,
+        "total_tokens": 5496
+      },
+      {
+        "step": 3,
+        "schema_set": 2,
+        "calls": ["grep", "read_file", "read_file"],
+        "request_bytes": 28977,
+        "http": 200,
+        "prompt_tokens": 7909,
+        "completion_tokens": 254,
+        "total_tokens": 8163
+      },
+      {
+        "step": 4,
+        "schema_set": 2,
+        "calls": ["grep", "grep", "read_file"],
+        "request_bytes": 38731,
+        "http": 200,
+        "prompt_tokens": 10535,
+        "completion_tokens": 1457,
+        "total_tokens": 11992
+      },
+      {
+        "step": 5,
+        "schema_set": 2,
+        "calls": ["read_file", "grep", "grep"],
+        "request_bytes": 51369,
+        "http": 200,
+        "prompt_tokens": 13935,
+        "completion_tokens": 1255,
+        "total_tokens": 15190
+      },
+      {
+        "step": 6,
+        "schema_set": 2,
+        "calls": ["grep", "grep", "read_file"],
+        "request_bytes": 68252,
+        "http": 200,
+        "prompt_tokens": 18387,
+        "completion_tokens": 633,
+        "total_tokens": 19020
+      },
+      {
+        "step": 7,
+        "schema_set": 3,
+        "calls": ["read_file", "unoffered", "unoffered"],
+        "request_bytes": 70320,
+        "http": 200,
+        "prompt_tokens": 18912,
+        "completion_tokens": 1184,
+        "total_tokens": 20096,
+        "unavailable": ["grep", "grep"]
+      },
+      {
+        "step": 8,
+        "schema_set": 4,
+        "calls": [],
+        "request_bytes": 75194,
+        "http": 200,
+        "prompt_tokens": 20014,
+        "completion_tokens": 4096,
+        "total_tokens": 24110,
+        "error": "output_limit",
+        "finish_reason": "length"
+      }
+    ],
+    "work": {
+      "model_responses": 7,
+      "text_edit_offered_rounds": 7,
+      "unoffered_calls": 2,
+      "inspection_rounds": 6,
+      "inspection_calls": 17,
+      "command_proposals": 0,
+      "approved_commands": 0,
+      "command_exit_codes": 0,
+      "edit_proposals": 0,
+      "first_edit_step": null,
+      "first_change_step": null,
+      "edit_outcomes": {}
+    },
+    "argument_errors": [
+      {
+        "step": 3,
+        "tool": "grep",
+        "reason": "syntax"
+      }
+    ],
+    "dispatched_edits": [],
+    "preflight_preview_count": 0,
+    "in_run_approvals": {
+      "requests": 1,
+      "accepted": 1,
+      "rejected": 0,
+      "wait_ms": 11886.343
+    },
+    "file_comparison_before_post_check": {
+      "changed": [],
+      "absent": [],
+      "other": 0
+    },
+    "acceptance_passed": false,
+    "independent_post_check": {
+      "status": "failed",
+      "collected": 642,
+      "checks_passed": 635,
+      "skipped": 0,
+      "public_exception_contract": false
+    }
+  },
+  "offline": {
+    "scope": "Offline scripted recovery, no model. Same six reads as click-skipped-repair-20261225.json, then either a quoted array or a singleton list. A new proposal uses precomputed reference diff hunks and current read IDs. A test callback approves four files, acceptance and independent verification separately.",
+    "runs": [
+      {
+        "diagnostic": {
+          "error": true,
+          "edit_failure_reason": "patch_manifest",
+          "patch_manifest_issue": "files_array"
+        },
+        "corrected_calls": "1 x patch_files",
+        "request_bytes": [
+          12658,
+          13943,
+          15945,
+          20079,
+          22196,
+          23641,
+          22247,
+          32233
+        ],
+        "fresh_approvals": [
+          "check",
+          "write",
+          "write",
+          "write",
+          "write",
+          "check",
+          "check"
+        ],
+        "work": {
+          "model_responses": 8,
+          "text_edit_offered_rounds": 8,
+          "unoffered_calls": 0,
+          "inspection_rounds": 6,
+          "inspection_calls": 6,
+          "command_proposals": 0,
+          "approved_commands": 0,
+          "command_exit_codes": 0,
+          "edit_proposals": 2,
+          "first_edit_step": 7,
+          "first_change_step": 8,
+          "edit_outcomes": {
+            "invalid_arguments": 1,
+            "changed": 1
+          }
+        },
+        "independent_post_check": {
+          "status": "passed",
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "public_exception_contract": true
+        },
+        "verifier_intact": true,
+        "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+        "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08"
+      },
+      {
+        "diagnostic": {
+          "error": true,
+          "edit_failure_reason": "patch_manifest",
+          "patch_manifest_issue": "single_file"
+        },
+        "corrected_calls": "4 x edit_lines",
+        "request_bytes": [
+          12658,
+          13943,
+          15945,
+          20079,
+          22196,
+          23641,
+          22247,
+          27124
+        ],
+        "fresh_approvals": [
+          "check",
+          "write",
+          "write",
+          "write",
+          "write",
+          "check",
+          "check"
+        ],
+        "work": {
+          "model_responses": 8,
+          "text_edit_offered_rounds": 8,
+          "unoffered_calls": 0,
+          "inspection_rounds": 6,
+          "inspection_calls": 6,
+          "command_proposals": 0,
+          "approved_commands": 0,
+          "command_exit_codes": 0,
+          "edit_proposals": 5,
+          "first_edit_step": 7,
+          "first_change_step": 8,
+          "edit_outcomes": {
+            "invalid_arguments": 1,
+            "changed": 4
+          }
+        },
+        "independent_post_check": {
+          "status": "passed",
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "public_exception_contract": true
+        },
+        "verifier_intact": true,
+        "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+        "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08"
+      }
+    ]
+  }
+}

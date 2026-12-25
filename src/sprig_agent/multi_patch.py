@@ -9,19 +9,41 @@ from .edit_match import with_edit_failure
 from .revisions import valid_read_id
 
 
+class _ManifestError(ValueError):
+    """A correction for the caller, without echoing any argument values."""
+
+    def __init__(self, issue, message, index=None):
+        self.failure = {"reason": "patch_manifest", "issue": issue}
+        if index is not None:
+            self.failure["index"] = index
+            message = f"patch file {index} {message}"
+        super().__init__(message)
+
+
 def patch_set(files):
     """Validate the manifest without reading, resolving or modifying files."""
-    if not isinstance(files, list) or not 2 <= len(files) <= MAX_BATCH_FILES:
-        raise ValueError(f"patch_files takes 2–{MAX_BATCH_FILES} independent files")
+    if not isinstance(files, list):
+        raise _ManifestError("files_array", f"Send files as a JSON array of 2-{MAX_BATCH_FILES} objects "
+                            "with path, read_id and patch.")
+    if not files:
+        raise _ManifestError("empty_files", f"Supply 2-{MAX_BATCH_FILES} distinct files in the files array.")
+    if len(files) == 1:
+        raise _ManifestError("single_file", "For one file, call edit_lines directly with path, read_id and patch.")
+    if len(files) > MAX_BATCH_FILES:
+        raise _ManifestError("too_many_files", f"Use at most {MAX_BATCH_FILES} distinct files per patch_files call.")
     paths = set()
     for index, entry in enumerate(files, 1):
-        if (not isinstance(entry, dict) or set(entry) != {"path", "read_id", "patch"}
-                or not isinstance(entry["path"], str) or not 1 <= len(entry["path"]) <= 4096
-                or not valid_read_id(entry["read_id"]) or not isinstance(entry["patch"], str) or not entry["patch"]):
-            raise ValueError(f"patch file {index} requires a path, read_id and nonempty patch")
+        if not isinstance(entry, dict) or set(entry) != {"path", "read_id", "patch"}:
+            raise _ManifestError("file_entry", "requires exactly path, read_id and patch.", index)
+        if not isinstance(entry["path"], str) or not 1 <= len(entry["path"]) <= 4096:
+            raise _ManifestError("file_path", "requires a nonempty path of at most 4096 characters.", index)
+        if not valid_read_id(entry["read_id"]):
+            raise _ManifestError("read_id", "requires a read_id from a current read of this file.", index)
+        if not isinstance(entry["patch"], str) or not entry["patch"]:
+            raise _ManifestError("patch_text", "requires nonempty patch text with @@ hunks.", index)
         key = path_key(PurePosixPath(entry["path"]).parts)
         if key in paths:
-            raise ValueError(f"patch file {index} repeats an earlier target")
+            raise _ManifestError("duplicate_path", "repeats an earlier target. Combine its hunks into one patch.", index)
         paths.add(key)
     return files
 
@@ -63,11 +85,17 @@ def _bounded(tools, summary, details, error=None, failure=None):
     return summary
 
 
-def apply(tools, files, *, superseded=None):
+def apply_request(tools, arguments, *, superseded=None):
     tools._require_tool("patch_files")
     if tools.config.read_only:
         return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
-    requests = [("edit_lines", item, None) for item in patch_set(files)]
+    try:
+        if set(arguments) != {"files"}:
+            raise _ManifestError("files_field", "patch_files requires exactly the files array.")
+        files = patch_set(arguments["files"])
+    except _ManifestError as exc:
+        return with_edit_failure(tools.config, {"error": str(exc), "changed": False}, exc.failure)
+    requests = [("edit_lines", item, None) for item in files]
     summary = {"requested_files": len(requests), "changed_files": 0, "unchanged_files": 0, "changed": False}
     with tools.edit_batch(requests, model_action=tools.instructions.model_action_active) as blocked:
         if blocked is not None:
