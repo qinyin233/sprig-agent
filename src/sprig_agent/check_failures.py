@@ -3,6 +3,8 @@
 import json
 import re
 
+from .node_checks import node_report
+
 
 def _unique(pairs):
     value = {}
@@ -95,25 +97,34 @@ def complete_output(result):
     return text.strip() or None
 
 
-def failure_list(result):
-    """Only complete, bounded reports with distinct, unmasked identifiers."""
+def failure_details(result):
+    """Return comparable identifiers and, separately, current Node test locations."""
     text, code = complete_output(result), result.get("returncode")
     if not text or code not in (0, 1):
-        return None
+        return None, ()
+    cases = ()
     if text.startswith("{"):
         report = _json_report(text, code)
     else:
         lines = text.splitlines()
         report = _unittest(lines) or _pytest(lines)
+        if report is None and (node := node_report(lines)):
+            kind, cases = node
+            report = kind, [case.identifier for case in cases]
     if report is None:
-        return None
+        return None, ()
     kind, names = report
     if (bool(names) != bool(code) or len(names) > 128
             or any(not isinstance(name, str) or not name.strip() or len(name) > 512 or not name.isprintable()
-                   or "[REDACTED]" in name or "\ufffd" in name for name in names)
+                   or "[REDACTED]" in name or "[check path]" in name or "\ufffd" in name for name in names)
             or len(set(names)) != len(names)):
-        return None
-    return kind, tuple(names)
+        return None, ()
+    return (kind, tuple(names)), cases
+
+
+def failure_list(result):
+    """Never retain old stack frames for comparison."""
+    return failure_details(result)[0]
 
 
 def failure_delta(previous, current):

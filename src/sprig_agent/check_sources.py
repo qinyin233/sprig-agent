@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import unquote
 
-from .check_failures import complete_output, failure_list
+from .check_failures import complete_output, failure_details
 from .check_repro import absolute_check_paths, mask_check_paths
 from .config import redact, terminal_text
 from .search import enclosing_symbol
@@ -38,17 +38,21 @@ def _method_frames(text):
     return frames
 
 
+def _prioritized(items, delta):
+    # A report's own ordering remains authoritative. The advisory comparison
+    # only determines which cases to try first when there are many failures.
+    positions = delta.get("first_new_positions_1based") if isinstance(delta, dict) else None
+    priority = {p for p in positions[:8] if type(p) is int} if isinstance(positions, list) else set()
+    return sorted(enumerate(items, 1), key=lambda pair: pair[0] not in priority)
+
+
 def _test_locations(report, delta, text):
     if not report:
         return []
     kind, names = report
     frames = _method_frames(text) if kind == "unittest" else {}
-    # A report's own ordering remains authoritative. The advisory comparison
-    # only determines which cases to try first when there are many failures.
-    positions = delta.get("first_new_positions_1based") if isinstance(delta, dict) else None
-    priority = {p for p in positions[:8] if type(p) is int} if isinstance(positions, list) else set()
     grouped = {}
-    for index, name in sorted(enumerate(names, 1), key=lambda pair: pair[0] not in priority):
+    for index, name in _prioritized(names, delta):
         number = None
         if kind == "unittest":
             match = re.fullmatch(r"(\w+) \(([\w.]+)\)", name)
@@ -83,6 +87,25 @@ def _test_locations(report, delta, text):
     return [(*key, tuple(sorted(indices))) for key, indices in grouped.items()]
 
 
+def _v8_frame(line):
+    return (re.fullmatch(r"at [^()]+ \((.+):([1-9]\d{0,5}):\d+\)", line)
+            or re.fullmatch(r"at (?:async )?(.+):([1-9]\d{0,5}):\d+", line))
+
+
+def _node_locations(cases, delta):
+    # Keep the innermost V8 frame first, then the test declaration as a
+    # fallback. Share a frame between cases without losing their ordinals.
+    grouped = {}
+    for index, case in _prioritized(cases, delta):
+        for line in case.stack:
+            match = _v8_frame(line) if len(line) <= 2048 else None
+            if match and not match[1].startswith("node:"):
+                grouped.setdefault((match[1], int(match[2])), set()).add(index)
+        grouped.setdefault((case.path, case.line), set()).add(index)
+    return [(name, None, number, tuple(sorted(indices)))
+            for (name, number), indices in islice(grouped.items(), 64)]
+
+
 def _line_locations(text):
     # Prefer the innermost Python frame. Keep compiler diagnostics in their
     # original order. Never interpret the diagnostic message as a command.
@@ -97,8 +120,7 @@ def _line_locations(text):
             continue
         # V8 and native backtraces print the innermost frame first. Match
         # the entire location, including parentheses inside a local path.
-        match = (re.fullmatch(r"at [^()]+ \((.+):([1-9]\d{0,5}):\d+\)", line)
-                 or re.fullmatch(r"at (?:async )?(.+):([1-9]\d{0,5}):\d+", line)
+        match = (_v8_frame(line)
                  or re.fullmatch(r"(.+\.go):([1-9]\d{0,5}) \+0x[\da-fA-F]+", line)
                  or re.fullmatch(r"thread '.+' (?:\(\d+\) )?panicked at (.+\.rs):([1-9]\d{0,5}):\d+:", line)
                  or re.fullmatch(r"-->\s+(.+):([1-9]\d{0,5}):\d+", line)
@@ -324,8 +346,12 @@ def _batch_candidates(tools, checks, hidden):
             continue
         tools._check_cancelled()
         text = mask_check_paths(redact(text, tools.config.secrets), hidden, plain_text=True)
-        report = failure_list({**result, "output": text})
-        candidates, test_lines = _candidates(text, report, result.get("failure_delta"))
+        report, cases = failure_details({**result, "output": text})
+        delta = result.get("failure_delta")
+        if cases:
+            candidates, test_lines = _node_locations(cases, delta), {}
+        else:
+            candidates, test_lines = _candidates(text, report, delta)
         groups.append([(index, cwd, test_lines, candidate) for candidate in candidates])
     for group in zip_longest(*groups):
         yield from (item for item in group if item is not None)
