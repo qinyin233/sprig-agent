@@ -1,4 +1,5 @@
 """Bounded per-invocation tool observations, never task acceptance."""
+import hashlib
 import json
 from collections import Counter
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ COMMANDS = frozenset({"run", "run_check"})
 APPROVAL_ACTIONS = FILE_CHANGES | COMMANDS | {"mcp", "web_fetch", "job", "lsp"}
 UNCERTAIN = ("timed_out", "output_limited", "skipped", "cancelled", "interrupted", "outcome", "partial")
 INSPECTION_REMINDER_ROUNDS = 3
+MAX_INSPECTION_PERIOD = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +23,8 @@ class WorkSummary:
     unoffered_calls: int = 0
     inspection_rounds: int = 0
     inspection_calls: int = 0
+    repeated_inspection_rounds: int = 0
+    repeat_focus_step: int | None = None
     command_proposals: int = 0
     approved_commands: int = 0
     command_exit_codes: int = 0
@@ -112,6 +116,11 @@ class WorkProgress:
         self.inspection_calls = 0
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
+        self.repeated_inspection_rounds = 0
+        self._batch_keys = []
+        self._batch_step = 0
+        self._period = 0
+        self.repeat_focus_step = None
         self._last_counted_step = None
         self.file_changes = 0
         self.command_proposals = self.command_approvals = self.command_exit_codes = 0
@@ -135,6 +144,45 @@ class WorkProgress:
     def _reset_reminder(self):
         self.inspection_rounds = 0
         self._last_inspection_step = None
+        self._batch_keys.clear()
+        self._period = 0
+
+    def inspection_batch(self, step, requests, results):
+        """Compare completed rounds, ignoring call IDs but including every visible result."""
+        if not requests or len(results) != len(requests) or any(
+                name not in INSPECTIONS or error or args.get("image")
+                for name, args, error in requests):
+            return
+        if any(row["role"] != "tool" for row in results):
+            return
+        digest = hashlib.sha256()
+        for (name, args, _), row in zip(requests, results):
+            digest.update(json.dumps([name, args], sort_keys=True, separators=(",", ":")).encode())
+            digest.update(b"\0")
+            digest.update(row["content"].encode())
+            digest.update(b"\0")
+        if self._batch_step != step - 1:
+            self._batch_keys.clear()
+        self._batch_step = step
+        self._period = 0
+        keys = self._batch_keys
+        keys.append(digest.digest())
+        del keys[:-2 * MAX_INSPECTION_PERIOD]
+        for period in range(1, len(keys) // 2 + 1):
+            if keys[-period:] == keys[-2 * period:-period]:
+                self.repeated_inspection_rounds += 1
+                self._period = period
+                break
+
+    def repetition(self, step):
+        return self._period if self._batch_step == step - 1 else 0
+
+    def should_refocus(self, step):
+        """Notice AA, but only refocus once on AAA, ABAB or ABCABC."""
+        period = self.repetition(step)
+        if not period or self.repeat_focus_step is not None:
+            return False
+        return period > 1 or (len(self._batch_keys) >= 3 and self._batch_keys[-3] == self._batch_keys[-1])
 
     def reset_inspections(self):
         self._reset_reminder()
@@ -215,6 +263,8 @@ class WorkProgress:
         return WorkSummary(model_responses=self.model_responses, text_edit_offered_rounds=self.text_edit_offered_rounds,
                            unoffered_calls=self.unoffered_calls,
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
+                           repeated_inspection_rounds=self.repeated_inspection_rounds,
+                           repeat_focus_step=self.repeat_focus_step,
                            command_proposals=self.command_proposals, approved_commands=self.command_approvals,
                            command_exit_codes=self.command_exit_codes, edit_proposals=self.edit_proposals,
                            first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,

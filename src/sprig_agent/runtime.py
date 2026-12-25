@@ -65,6 +65,8 @@ def work_label(snapshot, *, chinese=False):
     offered = f"{work['text_edit_offered_rounds']}/{work['model_responses']}"
     if chinese:
         parts = [f"源码调查 {work['inspection_rounds']} 轮", f"提供文本编辑工具 {offered} 轮"]
+        if work.get("repeated_inspection_rounds"):
+            parts.append(f"重复调查 {work['repeated_inspection_rounds']} 轮")
         if work['unoffered_calls']:
             parts.append(f"请求未提供的工具 {work['unoffered_calls']} 次")
         if work['command_proposals']:
@@ -76,6 +78,8 @@ def work_label(snapshot, *, chinese=False):
             parts.append(f"首次确认改动第 {work['first_change_step']} 轮")
     else:
         parts = [f"inspection rounds {work['inspection_rounds']}", f"text edits offered {offered}"]
+        if work.get("repeated_inspection_rounds"):
+            parts.append(f"repeated inspections {work['repeated_inspection_rounds']}")
         if work['unoffered_calls']:
             parts.append(f"unoffered tool calls {work['unoffered_calls']}")
         if work['command_proposals']:
@@ -115,6 +119,9 @@ def runtime_label(event, *, chinese=False):
         label = "澄清问题：等待回答"
     if event.phase == "model" and event.reason == "repair_with_feedback":
         label = ("可提交修改，留一轮修正" if chinese else "one follow-up for check feedback") + " | " + label
+    if event.phase == "model" and event.reason == "inspection_cycle":
+        label = ("调查结果重复，本轮可定向读取或提出修改" if chinese else
+                 "repeated results, targeted reads or edits this step") + " | " + label
     if event.tool:
         label += f" | #{event.action} {event.tool}"
     if event.check:

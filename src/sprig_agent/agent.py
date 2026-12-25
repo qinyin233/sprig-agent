@@ -249,13 +249,18 @@ class Agent:
         if isinstance(self.tools, Tools):
             self.tools.web.reset()
 
+    def _record_rejection(self):
+        self.had_rejected_action = True
+        # A later refusal revokes any exception for a previously undispatched batch.
+        self.work_progress.skipped_repair_step = None
+
     def _event(self, phase, outcome="running", **metadata):
         if not self._running:
             return  # Recovery/local controls cannot overwrite a terminal run.
         if phase == "approval" and outcome == "approved" and metadata.get("check") is None:
             self.work_progress.approved(metadata.get("tool"))
         if phase in {"approval", "tool"} and outcome == "rejected":
-            self.had_rejected_action = True
+            self._record_rejection()
             if phase == "approval":
                 self._declined_action = self._action
         self._sequence += 1
@@ -286,7 +291,7 @@ class Agent:
                 schema["function"]["name"] == name for schema in self._offered_schemas):
             # Batch preflight may bypass dispatch. Track unavailable model tools
             # at their shared boundary without changing execution diagnostics.
-            self.had_rejected_action = True
+            self._record_rejection()
         observe = (self.tools.observe_actions(lambda outcome: self._event(
             "tool" if outcome == "running" else "approval", outcome, **metadata))
                    if isinstance(self.tools, Tools) else nullcontext())
@@ -1134,17 +1139,20 @@ class Agent:
                 position=prompt_end)
         return schemas
 
-    def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False,
+    def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
                       check_reads=(), reference_reads=(), position=None):
-        """Narrow the last request, or leave one response for checked multi-file repairs."""
+        """Reserve a checked repair opportunity after investigation or repeated inspection."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
                 or self.tools.jobs.unsettled()):
             return None
-        # Keep the rejection for queue safety. Only a whole, undispatched
-        # feedback response can leave the original investigation intact.
-        if self.had_rejected_action and (with_feedback or check_reads
-                or self.work_progress.skipped_repair_step != self.config.max_steps - 1):
-            return None
+        # An undispatched early batch must not consume the usual late opportunity.
+        # The rejection still pauses the queue. An actual refusal clears the marker.
+        if self.had_rejected_action:
+            skipped = self.work_progress.skipped_repair_step
+            if skipped is None or check_reads:
+                return None
+            if skipped != self.work_progress.repeat_focus_step and (with_feedback or skipped != self.config.max_steps - 1):
+                return None
         if check_reads:
             # A final inspection cannot return evidence to the model. Only
             # substitute source attached to a failed check in this invocation.
@@ -1161,7 +1169,14 @@ class Agent:
         visible = self._visible_edit_reads(messages, include_resumed=True, additional=chain(check_reads, reference_reads))
         rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
-        if with_feedback and (len(rows) < 2 or read is None or not self.config.tool_enabled("patch_files")):
+        if repeated:
+            # An early change in tool selection requires actual visible source.
+            # An isolated search hit or a retained historical snippet cannot trigger it.
+            complete = {identity for (_, _, identity), _ in visible_read_ranges(messages, self._check_cancelled)}
+            rows = [row for row in rows if row["read_id"] in complete]
+            if not rows or read is None:
+                return None
+        elif with_feedback and (len(rows) < 2 or read is None or not self.config.tool_enabled("patch_files")):
             return None
         refresh = not rows and self._command_reads is not None
         if refresh:
@@ -1184,15 +1199,16 @@ class Agent:
         required = {identity for _, _, identity in check_reads}
         if not required.issubset(row["read_id"] for row in current):
             return None
-        minimum = max(2 if with_feedback else 1, len(required))
+        minimum = max(2 if with_feedback and not repeated else 1, len(required))
         if len(current) < minimum:
             return None
         if len(current) > 1 and self.config.tool_enabled("patch_files"):
             schemas.append(copy.deepcopy(PATCH_FILES_SCHEMA))
         if with_feedback:
             schemas.append(read)
-            opening = ("\nOne response left for check feedback. "
-                       "Use read_file for a specific missing fact. ")
+            opening = ("\nRepeated inspection returned the same observations. Leave time to use check feedback. "
+                       if repeated else "\nOne response left for check feedback. ")
+            opening += "Use read_file for a specific missing fact. "
             approval = "Every write and check still needs fresh approval. "
         else:
             opening = ("\nFinal response. The check excerpts are already inspected. "
@@ -1689,8 +1705,9 @@ class Agent:
         # The focused request may fit even if the normal tool list would not.
         schemas = None
         remaining = self.config.max_steps - step
-        if remaining in (0, 1):
-            schemas = self._focus_repair(messages, report, with_feedback=remaining == 1,
+        repeated = remaining >= 2 and not recovering_output and self.work_progress.should_refocus(step)
+        if remaining in (0, 1) or repeated:
+            schemas = self._focus_repair(messages, report, with_feedback=remaining > 0, repeated=repeated,
                                          recovering_output=recovering_output)
         if not report["within_budget"]:
             raise ProviderError(
@@ -1708,9 +1725,15 @@ class Agent:
             focused = report.get("focused_repair", False)
         else:
             focused = True
+        focus_reason = None
         if focused:
             self._repair_tools = frozenset(schema["function"]["name"] for schema in schemas)
-            if remaining:
+            if repeated:
+                focus_reason = "inspection_cycle"
+                self.emit("[inspection] Repeated results. This step offers targeted reads, edits or a text answer. "
+                          "Writes and checks still require approval.")
+            elif remaining:
+                focus_reason = "repair_with_feedback"
                 self.emit("[budget] One response left after this one for check feedback. "
                           "Edit proposals, targeted file reads or a text answer are available.")
             else:
@@ -1719,6 +1742,12 @@ class Agent:
             self._repair_tools = None
             if not recovering_output:
                 self._show_inspected_ranges(messages, report, schemas, remaining)
+                if period := self.work_progress.repetition(step):
+                    repeated_work = ("The last two rounds returned identical results." if period == 1 else
+                                     f"The same {period} rounds of calls and results occurred twice in a row.")
+                    advice = (f"\nRepeated inspection. {repeated_work} Use the evidence you have or check a "
+                              "different missing fact. Respect the task, refusals and approval requirements.")
+                    self._append_advice(messages, report, schemas, advice)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations
@@ -1741,7 +1770,9 @@ class Agent:
             self.tools.skills.mark_served(self._prepared_skills)
         if self.on_request_ready is not None:
             self.on_request_ready()
-        self._event("model", reason="repair_with_feedback" if self._repair_tools and remaining else None)
+        if focus_reason == "inspection_cycle":
+            self.work_progress.repeat_focus_step = step
+        self._event("model", reason=focus_reason)
         check_request()
         def retry_notice(info):
             self.emit(f"[provider retry] HTTP {info['status']}; waiting {info['delay_seconds']:.2f}s; "
@@ -2322,7 +2353,7 @@ class Agent:
             if self._repair_tools and any(call["function"]["name"] not in self._repair_tools for call in calls):
                 # A provider may still emit a tool from an earlier turn. Reject
                 # the whole response before question handling or edit preflight.
-                self.had_rejected_action = True
+                self._record_rejection()
                 self._skip_batch(messages, calls, "Response included an unavailable tool. No calls in this batch were executed. "
                                  "The application stopped this batch before approval. Use only currently available tools.",
                                  requests, unavailable=True)
@@ -2430,6 +2461,8 @@ class Agent:
                         self._record_api_reviews(call["id"], visible, content, reviews)
                     outcome = tool_outcome(result)
                     batch_completed = batch_completed and outcome == "completed"
+                    if batch_completed and index + 1 == len(calls):
+                        self.work_progress.inspection_batch(step, requests, messages[-len(calls):])
                     only_passed_checks = (only_passed_checks and name == "run_check" and outcome == "completed"
                                           and result.get("approved") is True and result.get("returncode") == 0)
                     self._event("tool", outcome, reason=error["argument_error"] if error else None, **activity)

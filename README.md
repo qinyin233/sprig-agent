@@ -502,7 +502,7 @@ uv run python scripts/live-tui-smoke.py
 - `scripts/live-smoke.py` / `live-tui-smoke.py`：可选真实 API 端到端测试，仅批准精确的临时夹具操作
 - [同类项目对照与开发路线](docs/agent-comparison.md)：参考实现、当前覆盖和后续差距
 - [OpenCode 源码阅读与基础能力补齐](docs/research/opencode-source-reading-20261020.md)：固定源码版本、实现与测试体、Sprig 对照及分批验收顺序
-- [执行阶段与运行结果](docs/runtime-status.md) 支持用 `/status` 查看源码调查、首次编辑提案、首次确认改动和未执行原因。可用 [Click 同分对照](docs/runtime-status.md#click-同分对照) 了解为什么三次 635/642 会停在不同步骤。
+- [执行阶段与运行结果](docs/runtime-status.md) 支持用 `/status` 查看调查轮数、[重复调查](docs/work-progress.md#识别重复调查)、首次编辑提案、首次确认改动和未执行原因。可用 [Click 同分对照](docs/runtime-status.md#click-同分对照) 了解为什么三次 635/642 会停在不同步骤。
 - [TUI 补全与文件选择](docs/tui-completion.md)：Tab 补全本地命令和文件参数，模糊选择快照或实时引用；主输入保持 Enter 发送
 - [消息中的本轮文件](docs/tui-mentions.md)：`@关键词` + Tab 明确选取，发送时读取，编辑标记撤销选择；正文不作为附件跨轮次保存
 - [TUI 长文本粘贴](docs/tui-paste.md)：自动折叠大段粘贴，F4 展开检查与编辑，Enter 发送完整正文，保留缩进并执行完整预算预检

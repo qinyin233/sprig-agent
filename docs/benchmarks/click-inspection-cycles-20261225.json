@@ -1,0 +1,266 @@
+{
+  "scope": "Scripted local HTTP on pinned Click. Known reference edits. No external model calls.",
+  "python": "3.12.12",
+  "platform": "Windows",
+  "repository_task": {
+    "repository": "pallets/click",
+    "snapshot_files": 52,
+    "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+    "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+    "acceptance_pytest": "8.4.2",
+    "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+  },
+  "calibration": [{"phase":"base","collected":642,"checks_passed":635,"skipped":0,"public_exception_contract":false},{"phase":"reference","collected":642,"checks_passed":642,"skipped":0,"public_exception_contract":true}],
+  "config": {
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_steps": 8,
+    "max_tokens": 4096,
+    "max_context_bytes": 131072,
+    "retry_attempts": 0,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "compact_context": true,
+    "recover_output_limit": true
+  },
+  "windows_by_index_from_one": [
+    ["src/click/__init__.py",28,16],
+    ["src/click/exceptions.py",15,20],
+    ["src/click/exceptions.py",195,60],
+    ["src/click/parser.py",349,30],
+    ["src/click/core.py",20,23],
+    ["src/click/core.py",1930,40]
+  ],
+  "fixed_policy": "Each array is one round of read_file calls, using indexes into [path, offset, limit]. Read while grep is offered. When only focused tools are offered, submit the same known patch_files line arrays using revalidated IDs. Reply after the edit check.",
+  "all_six_runs": {
+    "proposal_sha256_excluding_read_ids": "3814515edbd7fdc6f765d1eb3a9a96b40523f5310f85da714281001a04fd4f51",
+    "approvals": ["check","write","write","write","write","check","check","check"],
+    "verifier_intact": true,
+    "final_workspace_matches_expected_bytes": true,
+    "independent_post_check": {
+      "status": "passed",
+      "collected": 642,
+      "checks_passed": 642,
+      "skipped": 0,
+      "public_exception_contract": true
+    }
+  },
+  "before": {
+    "commit": "4c29a12ef8d856ea7e33b492723ece386a436f09",
+    "sprig_agent_git_tree": "016914ae810620577f1c726beed859f67fecbff0",
+    "verifier_sha256": "30774658f387c50aa50202181642f49ec13ebadc4ec88399a10a767b7fc52152",
+    "same": {
+      "actions": [
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,24906,36774,50362,62230,74098,81320,90235],
+      "total_request_bytes": 432577,
+      "work": {
+        "inspection_rounds": 6,
+        "inspection_calls": 36,
+        "first_edit_step": 7,
+        "first_change_step": 7
+      }
+    },
+    "alternating": {
+      "actions": [
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,18857,24957,32497,38596,44417,45869,54784],
+      "total_request_bytes": 272629,
+      "work": {
+        "inspection_rounds": 6,
+        "inspection_calls": 18,
+        "first_edit_step": 7,
+        "first_change_step": 7
+      }
+    },
+    "distinct": {
+      "actions": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5],
+        [6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,13941,15916,20541,22694,24173,22234,31150],
+      "total_request_bytes": 163301,
+      "work": {
+        "inspection_rounds": 6,
+        "inspection_calls": 6,
+        "first_edit_step": 7,
+        "first_change_step": 7
+      }
+    }
+  },
+  "current": {
+    "sprig_agent_git_tree": "2c758a9a3cb2af34b45b6e865ce5c42eeb601090",
+    "verifier_sha256": "cab9c35c5321756f5523c8fd22ff20ee16862998b97d871f14e1d51893091c27",
+    "same": {
+      "actions": [
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        [1,2,3,4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,24906,36959,45769,53910],
+      "total_request_bytes": 174196,
+      "work": {
+        "inspection_rounds": 3,
+        "inspection_calls": 18,
+        "repeated_inspection_rounds": 2,
+        "repeat_focus_step": 4,
+        "first_edit_step": 4,
+        "first_change_step": 4
+      }
+    },
+    "alternating": {
+      "actions": [
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,18857,24957,32497,34003,42144],
+      "total_request_bytes": 165110,
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 12,
+        "repeated_inspection_rounds": 1,
+        "repeat_focus_step": 5,
+        "first_edit_step": 5,
+        "first_change_step": 5
+      }
+    },
+    "distinct": {
+      "actions": [
+        [1],
+        [2],
+        [3],
+        [4],
+        [5],
+        [6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,13941,15916,20541,22694,24173,22234,31150],
+      "total_request_bytes": 163301,
+      "work": {
+        "inspection_rounds": 6,
+        "inspection_calls": 6,
+        "repeated_inspection_rounds": 0,
+        "repeat_focus_step": null,
+        "first_edit_step": 7,
+        "first_change_step": 7
+      }
+    }
+  },
+  "additional_unavailable_call": {
+    "policy": "Same alternating replay except that response 5 calls grep for cycle_probe_no_match regardless of the offered tools. Subsequent responses follow the original policy.",
+    "intermediate_source": "Uncommitted local version that also revoked late focus after the early batch was skipped.",
+    "before": {
+      "actions": [
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        "grep",
+        [4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,18857,24957,32497,38596,38979,40433,49348],
+      "total_request_bytes": 256319,
+      "approvals": ["check","write","write","write","write","check","check","check"],
+      "verifier_intact": true,
+      "rejected_action": false,
+      "unoffered_calls": 0,
+      "first_change_step": 7,
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    },
+    "intermediate": {
+      "sprig_agent_git_tree": "74e371eb74fc046af724a88cac7d6ffb05e65a88",
+      "verifier_sha256": "d0673c3580e03c327d59f768d6a933c62b6adedaf446ba4b2094fccb480379a9",
+      "actions": [
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        "grep",
+        [4,5,6],
+        [1,2,3],
+        [4,5,6]
+      ],
+      "request_bytes": [12652,18857,24957,32497,34003,38487,44582,50431],
+      "total_request_bytes": 256466,
+      "approvals": ["check","check"],
+      "verifier_intact": true,
+      "rejected_action": true,
+      "unoffered_calls": 1,
+      "first_change_step": null,
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      }
+    },
+    "current": {
+      "actions": [
+        [1,2,3],
+        [4,5,6],
+        [1,2,3],
+        [4,5,6],
+        "grep",
+        [4,5,6],
+        "patch_files",
+        "answer"
+      ],
+      "request_bytes": [12652,18857,24957,32497,34003,38487,40502,49417],
+      "total_request_bytes": 251372,
+      "approvals": ["check","write","write","write","write","check","check","check"],
+      "verifier_intact": true,
+      "rejected_action": true,
+      "unoffered_calls": 1,
+      "first_change_step": 7,
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    }
+  }
+}
