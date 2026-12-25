@@ -403,6 +403,7 @@ class CheckExcerptTests(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual(len(captured), 2)
         self.assertNotIn("source_excerpts", json.dumps(captured[0]["body"]))
+        self.assertEqual({row["name"] for row in captured[1]["body"]["tools"]}, {"edit_lines", "edit_file"})
         self.assertNotIn("source_excerpts", json.dumps(history))
         self.assertEqual(approvals, ["WRITE", "RUN", "WRITE", "RUN"])
         self.assertTrue(history[-1]["tool_call_id"].startswith("sprig-check-"))
@@ -463,8 +464,13 @@ class CheckExcerptTests(unittest.TestCase):
                 self.assertEqual(history, validate_history(history))
 
     def test_resumed_read_notice_stays_last_when_a_baseline_excerpt_adds_scoped_guidance(self):
+        for focus in (False, True):
+            with self.subTest(focus=focus):
+                self.check_resumed_notice(focus)
+
+    def check_resumed_notice(self, focus):
         self.write_test()
-        cfg = replace(self.config, check_before_task=True)
+        cfg = replace(self.config, check_before_task=True, check_after_edit=focus)
         args = {"path": "test_calc.py"}
         with closing(Tools(cfg, self.fail)) as previous:
             old = previous.execute("read_file", args)
@@ -476,6 +482,9 @@ class CheckExcerptTests(unittest.TestCase):
         with closing(Tools(cfg, lambda msg: msg.startswith("RUN"))) as tools:
             Agent(cfg, provider, tools, lambda _: None).run(messages=history)
             messages, schemas = provider.complete.call_args.args
+            names = {row["function"]["name"] for row in schemas}
+            self.assertEqual("read_file" in names, not focus)
+            self.assertIn("patch_files", names)
             self.assertLessEqual(request_size(cfg, messages, schemas), cfg.max_context_bytes)
             system = messages[0]["content"]
             self.assertIn("SCOPED_CALC_RULE", system)

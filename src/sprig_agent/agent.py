@@ -532,14 +532,11 @@ class Agent:
         previous, old_schemas = self.summary, self.schemas
         # Include the actual old/new schema sets and deterministic compaction
         # in both sizes; the added history tool counts against the saving.
-        task_history = list(messages)
-        self._refresh_instructions(task_history)
-
         def task_budget():
-            request = self._request_messages(task_history, resume_step or 1)
+            request, _, reference_reads = self._prepare_request(list(messages), resume_step or 1)
             projected, report = self.project_context(request)
             if report["within_budget"]:
-                self._finalize_request(projected, report)
+                self._finalize_request(projected, report, reference_reads=reference_reads)
             return report
 
         before = task_budget()["after_bytes"]
@@ -627,10 +624,10 @@ class Agent:
 
     def context_preview(self, messages, *, force=False, recent_edits=None):
         selected = list(messages or [{"role": "system", "content": self._prompt()}])
-        self._refresh_instructions(selected)
-        request = self._request_messages(selected, 1, force_compaction=force, recent_edits=recent_edits)
+        request, _, reference_reads = self._prepare_request(selected, 1, force_compaction=force, recent_edits=recent_edits)
         projected, report = self.project_context(request, force=force, recent_edits=recent_edits)
-        schemas = self._finalize_request(projected, report) if report["within_budget"] else self.schemas
+        schemas = (self._finalize_request(projected, report, reference_reads=reference_reads)
+                   if report["within_budget"] else self.schemas)
         report.update(compaction_enabled=self.compact_context, forced_compaction_preview=force,
                       remaining_bytes=report["budget_bytes"] - report["after_bytes"],
                       bytes_by_component=request_breakdown(self.config, projected, schemas,
@@ -640,7 +637,7 @@ class Agent:
         if not report["within_budget"] and not self.compact_context and not force:
             preview, compacted = self.project_context(request, force=True, recent_edits=recent_edits)
             if compacted["within_budget"]:
-                self._finalize_request(preview, compacted)
+                self._finalize_request(preview, compacted, reference_reads=reference_reads)
             report["with_compaction"] = {"after_bytes": compacted["after_bytes"], "within_budget": compacted["within_budget"]}
         if self.summary is not None:
             report["summary_checkpoint"] = {"source_end": self.summary["end"], "source_sha256": self.summary["sha256"],
@@ -962,8 +959,25 @@ class Agent:
         return reference_paths([target if key(path) == source else path for path in self.references.files]
                                if action == "move" else [path for path in self.references.files if key(path) != source])
 
-    def _request_messages(self, messages, step, *, reference_context=None, force_compaction=False, recent_edits=None):
+    def _request_messages(self, messages, step, *, reference_context=None):
+        """Budget-only callers need no edit candidates or served instructions."""
+        return self._prepare_request(list(messages), step, reference_context=reference_context, budget_only=True)[0]
+
+    def _prepare_request(self, messages, step, *, reference_context=None, force_compaction=False, recent_edits=None,
+                         save=False, budget_only=False):
+        """Return request messages, applicable guidance and fully attached reference versions."""
         self._check_cancelled()
+        records = None
+        fresh_references = reference_context is None
+        fit_references = self.config.reference_budget_fallback and bool(self.references.files)
+        if fresh_references:
+            previous_ids = (dict(self.tools.read_versions.snapshot())
+                            if fit_references and isinstance(self.tools, Tools) else {})
+            reference_context = self.references.prepare()
+            # A first read can discover nested rules. Include them before
+            # fitting bodies and compare edits against what was shown.
+            if not budget_only or self.references.files:
+                records = self._refresh_instructions(messages, save=save)
         # Runtime budget belongs to this invocation, not resumable history.
         # Include it before sizing/compaction so it cannot bypass the byte cap.
         requirements = requirement_state(messages)
@@ -999,12 +1013,6 @@ class Agent:
             f"\nCurrent run: model request {step} of {self.config.max_steps}; "
             f"{self.config.max_steps - step} further model requests remain. "
             f"{request_guidance(self.config, step, recovering_output=recovering_output)}")
-        fresh_references = reference_context is None
-        fit_references = self.config.reference_budget_fallback and bool(self.references.files)
-        if fresh_references:
-            previous_ids = (dict(self.tools.read_versions.snapshot())
-                            if fit_references and isinstance(self.tools, Tools) else {})
-            reference_context = self.references.prepare()
         frames, observations = reference_context
         if frames:
             reference_index = len(messages)
@@ -1041,11 +1049,15 @@ class Agent:
                         identity = reference_context[0][index].get("read_id")
                         if identity and identity not in previous_ids:
                             self.tools.read_versions.forget(identity)
+        reads = ()
         if fresh_references:
             if self._running:
                 self._prepared_reference_context = frames, observations
             self._prepared_reference_observations = observations
-        return messages
+            if not budget_only and not self.config.read_only and self.config.tool_enabled("edit_lines"):
+                reads = tuple((row["path"], row["sha256"], row["read_id"]) for row in frames
+                              if row["content_attached"] and "read_id" in row and redact(row, self.config.secrets) == row)
+        return messages, records, reads
 
     def _fit_reference_contents(self, messages, index, frames, *, force, recent_edits=None):
         """Keep each file intact; omit complete bodies in reverse selection order."""
@@ -1062,17 +1074,41 @@ class Agent:
             messages[index] = reference_message(selected)
         return selected, dropped
 
-    def _finalize_request(self, messages, report, *, resume_reads=False, step=None, recovering_output=False, records=None):
+    def _finalize_request(self, messages, report, *, resume_reads=False, step=None, recovering_output=False,
+                          records=None, reference_reads=()):
         """Fit optional tools and advice to the projected request, never to saved history."""
         prompt_end = len(messages[0]["content"])
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads) if step is not None else ()
+        # Keep the JSON mapping from previous IDs to revalidated IDs last.
+        advice_position = prompt_end if resumed_paths else None
         marker = (self.tools.git_checkout_marker()
                   if isinstance(self.tools, Tools) and self.config.model_tool_enabled("run") else None)
-        schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths, git=marker is True)
+        # Optional tools must not displace a source line, read ID or rule.
+        defer_patch = bool(reference_reads or (records is not None and self.config.check_source_paths))
+        schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths, git=marker is True,
+                                         reserve_patch=not defer_patch)
+        check_reads = ()
         if step is not None:
-            self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step)
-            self._show_check_locations(messages, report, schemas, records=records, prompt_end=prompt_end)
+            self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step,
+                                  position=advice_position)
+            check_reads = self._show_check_locations(messages, report, schemas, records=records, prompt_end=prompt_end)
             self._show_api_reviews(messages, report, schemas)
+        if defer_patch and isinstance(self.tools, Tools):
+            reads = (*reference_reads, *check_reads)
+            if (step == self.config.max_steps and check_reads and not recovering_output
+                    and report.get("covered_check_phase") in {"baseline", "edit-check"}):
+                focused = self._focus_repair(messages, report, check_reads=check_reads, reference_reads=reference_reads,
+                                             position=advice_position)
+                if focused:
+                    report["focused_repair"] = True
+                    return focused
+            if self._patch_available(messages, resumed_paths, reads):
+                schemas = self._fit_schemas(messages, report, schemas, [PATCH_FILES_SCHEMA])
+            if reads and not recovering_output:
+                self._append_advice(messages, report, schemas,
+                    "\nSource in check excerpts or live references with read_id is already inspected. "
+                    "For requested changes supported by these lines, propose edits now using those IDs. "
+                    "Read only missing context. For reviews give findings. Each write needs approval.", position=prompt_end)
         if marker is False:
             # Give source observations priority for space, keeping any resumed
             # read IDs in their original machine-readable final line.
@@ -1081,17 +1117,27 @@ class Agent:
                 position=prompt_end)
         return schemas
 
-    def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False):
+    def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False,
+                      check_reads=(), reference_reads=(), position=None):
         """Narrow the last request, or leave one response for checked multi-file repairs."""
-        progress = self.work_progress
-        if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_before_task
-                or not self.config.check_after_edit or self.baseline_status != "failed" or self.had_rejected_action
-                or not progress.only_prolonged_inspection or self.tools.jobs.unsettled()):
+        if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
+                or self.had_rejected_action or self.tools.jobs.unsettled()):
+            return None
+        if check_reads:
+            # A final inspection cannot return evidence to the model. Only
+            # substitute source attached to a failed check in this invocation.
+            phase = report["covered_check_phase"]
+            status = self.baseline_status if phase == "baseline" else self.edit_check_status
+            if status != "failed":
+                return None
+        elif (not self.config.check_before_task or self.baseline_status != "failed"
+              or not self.work_progress.only_prolonged_inspection):
             return None
         schemas = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
         if not any(schema["function"]["name"] == "edit_lines" for schema in schemas):
             return None
-        rows = list(islice(self._visible_edit_reads(messages, include_resumed=True), MAX_RESUME_READS))
+        visible = self._visible_edit_reads(messages, include_resumed=True, additional=chain(check_reads, reference_reads))
+        rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
         if with_feedback and (len(rows) < 2 or read is None or not self.config.tool_enabled("patch_files")):
             return None
@@ -1113,7 +1159,10 @@ class Agent:
             sources = [(row["path"], known[row["read_id"]][1], row["read_id"]) for row in rows]
             verified = self.tools.verified_read_sources(sources)
             current = [row for row, source in zip(rows, sources) if source[:2] in verified]
-        minimum = 2 if with_feedback else 1
+        required = {identity for _, _, identity in check_reads}
+        if not required.issubset(row["read_id"] for row in current):
+            return None
+        minimum = max(2 if with_feedback else 1, len(required))
         if len(current) < minimum:
             return None
         if len(current) > 1 and self.config.tool_enabled("patch_files"):
@@ -1124,7 +1173,9 @@ class Agent:
                        "Use read_file for a specific missing fact. ")
             approval = "Every write and check still needs fresh approval. "
         else:
-            opening = "\nFinal response after investigation. Only the listed edit tools are available. "
+            opening = ("\nFinal response. The check excerpts are already inspected. Only the listed edit tools "
+                       "are available. No further tool results can reach you this run. " if check_reads else
+                       "\nFinal response after investigation. Only the listed edit tools are available. ")
             approval = "Every write and independent final check still needs fresh approval. "
         proposal = (_SMALL_EDIT if recovering_output else
                     "For a requested fix supported by observed source, propose the changes together now. ")
@@ -1133,11 +1184,15 @@ class Agent:
             "For a review or insufficient evidence, give findings and specific gaps as text. Do not guess. "
             "Rechecked versions for observed lines only: ")
         limit = min(report["budget_bytes"], report["after_bytes"])
+        content = messages[0]["content"]
+        if position is None:
+            position = len(content)
         for count in range(len(current), minimum - 1, -1):
             note = advice + json.dumps(current[:count], **JSON_OPTIONS)
-            system = {**messages[0], "content": messages[0]["content"] + note}
-            if not redact(system["content"], self.config.secrets).endswith(note):
+            prefix = content[:position] + note
+            if not redact(prefix, self.config.secrets).endswith(note):
                 continue
+            system = {**messages[0], "content": prefix + content[position:]}
             if count == 1 and schemas[-1]["function"]["name"] == "patch_files":
                 schemas.pop()
             size = request_size(self.config, [system, *messages[1:]], schemas, check_cancelled=self._check_cancelled)
@@ -1153,6 +1208,17 @@ class Agent:
             self._keep_resumed_reads(())
         return None
 
+    def _patch_available(self, messages, resumed_paths, reads=()):
+        if self.config.read_only or not self.config.tool_enabled("patch_files"):
+            return False
+        visible = self._visible_edit_reads(messages, include_edit_results=True, additional=reads)
+        paths = chain(resumed_paths, (row["path"] for row in visible))
+        first = next(paths, None)
+        if first is None:
+            return False
+        key = path_key(PurePosixPath(first).parts)
+        return any(path_key(PurePosixPath(path).parts) != key for path in paths)
+
     def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True):
         if not isinstance(self.tools, Tools):
             return self.schemas
@@ -1160,13 +1226,8 @@ class Agent:
         if (self.config.command_log_dir is None and self.config.tool_enabled("read_log")
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
-        if reserve_patch and not self.config.read_only and self.config.tool_enabled("patch_files"):
-            paths = chain(resumed_paths, (row["path"] for row in self._visible_edit_reads(messages, include_edit_results=True)))
-            first = next(paths, None)
-            if first is not None:
-                key = path_key(PurePosixPath(first).parts)
-                if any(path_key(PurePosixPath(path).parts) != key for path in paths):
-                    optional.append(PATCH_FILES_SCHEMA)
+        if reserve_patch and self._patch_available(messages, resumed_paths):
+            optional.append(PATCH_FILES_SCHEMA)
         if self.config.checks and self.config.tool_enabled("run_check"):
             optional.append(tool_schema("run_check",
                 "Request a configured check by 1-based index. Requires fresh approval; final acceptance runs independently.",
@@ -1174,7 +1235,9 @@ class Agent:
         if git:
             optional.extend(schema for schema in (GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA)
                             if self.config.model_tool_enabled(schema["function"]["name"]))
-        schemas = self.schemas
+        return self._fit_schemas(messages, report, self.schemas, optional)
+
+    def _fit_schemas(self, messages, report, schemas, optional):
         for schema in optional:
             candidate = [*schemas, copy.deepcopy(schema)]
             size = request_size(self.config, messages, candidate, check_cancelled=self._check_cancelled)
@@ -1186,13 +1249,13 @@ class Agent:
             schemas = candidate
         return schemas
 
-    def _visible_edit_reads(self, messages, *, include_edit_results=False, include_resumed=False):
+    def _visible_edit_reads(self, messages, *, include_edit_results=False, include_resumed=False, additional=()):
         known = dict(self.tools.read_versions.snapshot())
         if not known:
             return
         seen = set()
-        for source, digest, identity in recent_visible_reads(messages, self._check_cancelled,
-                                                              include_edit_results=include_edit_results):
+        recent = recent_visible_reads(messages, self._check_cancelled, include_edit_results=include_edit_results)
+        for source, digest, identity in chain(additional, recent):
             if include_resumed and identity not in known and (source, digest) in self._resumed_reads:
                 identity, _ = self._resumed_reads[source, digest]
             version = known.get(identity)
@@ -1202,7 +1265,7 @@ class Agent:
                 seen.add(key)
                 yield {"path": source, "read_id": identity}
 
-    def _show_edit_reads(self, messages, report, schemas, *, recovering_output=False, step=None):
+    def _show_edit_reads(self, messages, report, schemas, *, recovering_output=False, step=None, position=None):
         if not isinstance(self.tools, Tools) or self.config.read_only:
             return
         names = {schema["function"]["name"] for schema in schemas}
@@ -1224,12 +1287,13 @@ class Agent:
             self._append_advice(messages, report, schemas,
                 "\nSource already visible in this request (path and read_id data): "
                 + json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-                + ". " + guidance + "Reread unseen lines or changed files. Edits still require version checks and approval.")
+                + ". " + guidance + "Reread unseen lines or changed files. Edits still require version checks and approval.",
+                position=position)
         if show_python and any(row["path"].startswith("src/") and row["path"].endswith(".py") for row in rows):
             self._append_advice(messages, report, schemas,
                 "\nPython files observed under src/. If probing local code from the workspace root with python -c, "
                 "use import sys; sys.path.insert(0, 'src') before local imports and verify module.__file__. "
-                "For pytest rooted here consider -o pythonpath=src. Commands require approval.")
+                "For pytest rooted here consider -o pythonpath=src. Commands require approval.", position=position)
 
     def _append_advice(self, messages, report, schemas, advice, *, position=None):
         original = messages[0]
@@ -1327,10 +1391,10 @@ class Agent:
     def _show_check_locations(self, messages, report, schemas, *, records=None, prompt_end=None):
         if (not self.config.checks or not isinstance(self.tools, Tools)
                 or not any(schema["function"]["name"] == "read_file" for schema in schemas)):
-            return
+            return ()
         failed = list(failed_checks(self.config, messages))
         if not failed:
-            return
+            return ()
         # Location hints take priority. Excerpts are opt-in and only considered
         # for an actual follow-up, never for history, summaries or previews.
         excerpts = ({} if records is not None and self.config.check_source_paths
@@ -1358,7 +1422,13 @@ class Agent:
             visible = {(i, n): ex for (i, n), ex in excerpts.items()
                        if n <= len(shown.get(i, {}).get("suggested_read_file", ()))}
             if visible:
-                self._fit_check_excerpts(messages, report, schemas, records, shown, visible, prompt_end)
+                reads = self._fit_check_excerpts(messages, report, schemas, records, shown, visible, prompt_end)
+                if reads and report["check_source_results"] == len(failed):
+                    # failed_checks has validated the phase and the matching tool results.
+                    index, _, _ = failed[0]
+                    report["covered_check_phase"] = messages[index - 1].get("sprig_check")
+                return reads
+        return ()
 
     def _fit_check_excerpts(self, messages, report, schemas, records, shown, excerpts, prompt_end):
         def fit(rows, additional):
@@ -1384,16 +1454,18 @@ class Agent:
                 return None
             budget["check_source_excerpts"] = len(rows)
             budget["check_source_results"] = len(by_check)
-            return trial, budget
+            return trial, budget, rows
 
         editable = not self.config.read_only and any(s["function"]["name"] == "edit_lines" for s in schemas)
         selected = fit_excerpts(self.tools, excerpts, records, editable, fit)
         if selected:
-            (trial, budget), versions, more = selected
+            (trial, budget, rows), versions, more = selected
             messages[:] = trial
             report.update(budget)
             records.extend(more)
             self.tools.read_versions = versions
+            return tuple((item["path"], None, item["read_id"]) for _, item in rows if "read_id" in item)
+        return ()
 
     def _apply_patch_files(self, arguments):
         if not any(schema["function"]["name"] == "patch_files" for schema in self._offered_schemas):
@@ -1542,8 +1614,7 @@ class Agent:
         self._event("preparing")
         history = messages
         recovering_output = _output_notice(history[-1])
-        records = self._refresh_instructions(messages, save=True)
-        messages = self._request_messages(messages, step)
+        messages, records, reference_reads = self._prepare_request(messages, step, save=True)
         messages, report = self.project_context(messages, resume_reads=resume_reads)
         if request_ceiling is not None:
             report["budget_bytes"] = min(report["budget_bytes"], request_ceiling)
@@ -1562,7 +1633,14 @@ class Agent:
         if report["after_bytes"] > report["budget_bytes"]:
             raise ProviderError("recovered request is no longer smaller than the rejected request. "
                                 "Use /context to inspect the current request.", code="request_budget")
-        if schemas:
+        if not schemas:
+            schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
+                                             recovering_output=recovering_output, records=records,
+                                             reference_reads=reference_reads)
+            focused = report.get("focused_repair", False)
+        else:
+            focused = True
+        if focused:
             self._repair_tools = frozenset(schema["function"]["name"] for schema in schemas)
             if remaining:
                 self.emit("[budget] One response left after this one for check feedback. "
@@ -1571,8 +1649,6 @@ class Agent:
                 self.emit("[budget] Last response after inspection. Only edit proposals or a text answer are available.")
         else:
             self._repair_tools = None
-            schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
-                                             recovering_output=recovering_output, records=records)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

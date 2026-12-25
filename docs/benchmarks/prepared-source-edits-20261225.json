@@ -1,0 +1,221 @@
+{
+  "before_commit": "3714768673515c708329c2d3ada5e21b1e4106c7",
+  "src_git_trees": {
+    "base": "d3313388ef304da2aea9fbdcde07a563189d7d75",
+    "tools_and_advice": "0f93b96a60b2631ec7e1d3ca212b2e10668c59a7",
+    "focus": "ce78adf46d2755632a20f13a1a9099a9b830ce45",
+    "final": "33880adae4f1bc4b5432bacc3c0cbc5193d4ba6d"
+  },
+  "platform": "Windows",
+  "uv_lock_lf_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+  "live_diagnostic": {
+    "scope": "Five separate disposable runs in execution order. All five model responses returned HTTP 200 with tool calls. Each run used two fresh excerpts and an unchanged external verifier. One task and no estimate of general completion rates.",
+    "python": "3.13.0",
+    "cases": {
+      "interval": "py-interval",
+      "router": "py-late-router"
+    },
+    "provider": "USTC",
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_requests": 1,
+    "max_context_bytes": 24576,
+    "max_tokens": 2048,
+    "model_commands": "checks-only",
+    "task_sha256": "db84c032f1eff9e53050d93070041d08a42c635c9ab1250f9b397f891174c28a",
+    "inputs_sha256": "3ce8ea24e27a0213dd60084767ee59b25a1922365721bac5820e01bb401ce125",
+    "oracle_sha256": "a0a87bee575383f36860b8c9970f0fb1bbbbe10f6ed19b36be409a72d350d63e",
+    "original_files": 4,
+    "check_source_paths": [
+      "interval/interval.py",
+      "router/routing.py"
+    ],
+    "check_before_task": true,
+    "check_after_edit": true,
+    "initial_checks": [
+      [4, 6],
+      [3, 5]
+    ],
+    "runs": [
+      {
+        "source": "base",
+        "at_utc": "2026-12-25T05:02:22.336345+00:00",
+        "proposed": ["read_file", "read_file"],
+        "successful_inspections": 1,
+        "approved_commands": 4,
+        "approved_writes": 0,
+        "changed_files": 0,
+        "independent_checks": [
+          [4, 6],
+          [3, 5]
+        ],
+        "done": false,
+        "request_bytes": 12640,
+        "response_bytes": 1447,
+        "elapsed_ms": 6614.013,
+        "usage": {
+          "prompt_tokens": 3329,
+          "completion_tokens": 217,
+          "total_tokens": 3546
+        }
+      },
+      {
+        "source": "tools_and_advice",
+        "at_utc": "2026-12-25T05:03:03.766275+00:00",
+        "proposed": ["read_file", "read_file"],
+        "successful_inspections": 0,
+        "approved_commands": 4,
+        "approved_writes": 0,
+        "changed_files": 0,
+        "independent_checks": [
+          [4, 6],
+          [3, 5]
+        ],
+        "done": false,
+        "request_bytes": 13514,
+        "response_bytes": 2025,
+        "elapsed_ms": 11155.311,
+        "usage": {
+          "prompt_tokens": 3547,
+          "completion_tokens": 355,
+          "total_tokens": 3902
+        }
+      },
+      {
+        "source": "focus",
+        "at_utc": "2026-12-25T05:08:14.370722+00:00",
+        "proposed": ["edit_lines", "edit_lines"],
+        "successful_inspections": 0,
+        "approved_commands": 6,
+        "approved_writes": 2,
+        "changed_files": 2,
+        "independent_checks": [
+          [6, 6],
+          [5, 5]
+        ],
+        "done": true,
+        "request_bytes": 10300,
+        "response_bytes": 5960,
+        "elapsed_ms": 36018.43,
+        "usage": {
+          "prompt_tokens": 2601,
+          "completion_tokens": 1339,
+          "total_tokens": 3940
+        }
+      },
+      {
+        "source": "final",
+        "at_utc": "2026-12-25T05:12:35.564458+00:00",
+        "proposed": ["edit_lines", "edit_lines"],
+        "successful_inspections": 0,
+        "approved_commands": 6,
+        "approved_writes": 2,
+        "changed_files": 2,
+        "independent_checks": [
+          [6, 6],
+          [5, 5]
+        ],
+        "done": true,
+        "request_bytes": 10300,
+        "response_bytes": 5298,
+        "elapsed_ms": 21772.343,
+        "usage": {
+          "prompt_tokens": 2597,
+          "completion_tokens": 1084,
+          "total_tokens": 3681
+        }
+      },
+      {
+        "source": "base",
+        "at_utc": "2026-12-25T05:13:43.860821+00:00",
+        "proposed": ["edit_lines", "edit_lines"],
+        "successful_inspections": 0,
+        "approved_commands": 6,
+        "approved_writes": 2,
+        "changed_files": 2,
+        "independent_checks": [
+          [6, 6],
+          [5, 5]
+        ],
+        "done": true,
+        "request_bytes": 12640,
+        "response_bytes": 4275,
+        "elapsed_ms": 21458.266,
+        "usage": {
+          "prompt_tokens": 3329,
+          "completion_tokens": 892,
+          "total_tokens": 4221
+        }
+      }
+    ]
+  },
+  "offline_projection": {
+    "scope": "Synthetic final baseline failures on pinned source, sorted by path then ast.walk order. One raise site per check, up to four checks per request. Each repository and source was exercised on all three protocols in both check history formats. No model or acceptance process.",
+    "python": "3.12",
+    "max_context_bytes": 16384,
+    "wire_apis": [
+      "chat_completions",
+      "messages",
+      "responses"
+    ],
+    "history_formats": [
+      "tool_calls",
+      "observations"
+    ],
+    "results": [
+      {
+        "repository": "click",
+        "source": "base",
+        "runs": 6,
+        "requests_per_run": 24,
+        "positions_per_run": 95,
+        "verified_positions_per_run": 95,
+        "multiple_paths_per_run": 11,
+        "patch_offered_per_run": 0,
+        "focused_per_run": 0,
+        "maximum_bytes": 16378,
+        "total_bytes": 2268781
+      },
+      {
+        "repository": "click",
+        "source": "final",
+        "runs": 6,
+        "requests_per_run": 24,
+        "positions_per_run": 95,
+        "verified_positions_per_run": 95,
+        "multiple_paths_per_run": 11,
+        "patch_offered_per_run": 11,
+        "focused_per_run": 24,
+        "maximum_bytes": 13830,
+        "total_bytes": 1818031
+      },
+      {
+        "repository": "requests",
+        "source": "base",
+        "runs": 6,
+        "requests_per_run": 16,
+        "positions_per_run": 63,
+        "verified_positions_per_run": 63,
+        "multiple_paths_per_run": 5,
+        "patch_offered_per_run": 0,
+        "focused_per_run": 0,
+        "maximum_bytes": 16384,
+        "total_bytes": 1543563
+      },
+      {
+        "repository": "requests",
+        "source": "final",
+        "runs": 6,
+        "requests_per_run": 16,
+        "positions_per_run": 63,
+        "verified_positions_per_run": 63,
+        "multiple_paths_per_run": 5,
+        "patch_offered_per_run": 5,
+        "focused_per_run": 16,
+        "maximum_bytes": 13765,
+        "total_bytes": 1236097
+      }
+    ]
+  }
+}

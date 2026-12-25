@@ -132,6 +132,8 @@ uv run --locked sprig --tui --check-before-task --check-source src/ --check-sour
 
 模型能据此直接提议把 `totla` 改为 `total`。有准确行号时才出现 `focus_line`。只报告用例名时，片段从唯一匹配的本地测试声明开始。外部测试与本地可能不同。可编辑时，片段的 `read_id` 绑定读取时的完整文件，实际写入要核对版本、目录规则并重新批准。固定检查和最终验收仍逐条批准。
 
+有两个不同文件的有效读取标识时，模型可以在同一请求中提议[多文件补丁](line-patches.md#在一个调用里提议多文件补丁)。若只剩最后一次请求，且开启编辑后检查，Sprig 还会根据本轮的检查与源码复核结果[选择可用工具](work-progress.md#最后一轮已附失败位置的源码)。需要更多证据时，模型可以说明缺口，用户可补充要求或继续任务。
+
 - 每个位置最多 24 行、4 KiB 编号正文。整批合计最多四处，片段列表序列化后合计最多 8 KiB。先给每处留一条完整行，再扩展前后文。两条检查指向同一文件同一行时，保留各自的读取建议，最多附一份源码。每条结果和模型请求还分别受 `max_output`、`max_context_bytes` 限制。
 - 新目录的规则与片段一起计入预算。规则无法安全加载、超出预算、临时变化或文件被排除时，相关片段会省略。超长行不会截成半行提供给编辑工具。
 - 终端显示为本次请求准备的片段数。Sprig 不把附加片段写回原始检查记录。检查命令本身的输出、模型回复及后续工具结果仍可能包含源码，按原有历史策略处理。`/repro source` 仍为本地预览。
@@ -165,6 +167,22 @@ uv run --locked sprig --tui --check-before-task --check-source src/ --check-sour
 复核时用[现有编码样例](../benchmarks/coding/cases.json)的 `py-interval`、`py-late-router`，分别通过 [fixture_files](../benchmarks/coding/suite.py) 生成上述目录，保留各自的 `TASK.md`。从各自目录运行 `suite.verify`。检查脚本输出通过数和总数，行为检查失败且能从语法树找到唯一同名顶层函数时，还输出模块文件、声明行和失败用例序号。两条命令共用工作区外的校验脚本。给模型的任务以这段文字开头，随后按目录顺序逐行追加 `interval/ — ` 和 `router/ — ` 及各自原任务文字。
 
 > Repair both independent Python packages. Inspect the supplied current source excerpts or request missing source before editing. Keep the APIs intact. Each directory has its own fixed external checks.
+
+### 已读源码与最后一轮工具选择
+
+2026 年 12 月 25 日，沿用上面的任务、四份文件和验收器。五次都给 USTC `deepseek-flash-2` 两段当前源码，每次限一次非流式 Chat Completions 请求。每次都从全新目录的 7/11 开始。下表按实际运行顺序排列，包含两次未修改文件的结果。查看[输入摘要、源码版本、用量和独立验收数据](benchmarks/prepared-source-edits-20261225.json)。
+
+| 运行版本 | 模型提出的调用 | 请求字节 | 输入 / 输出 token | 独立复验 |
+| --- | --- | ---: | ---: | ---: |
+| [原版 3714768](https://github.com/qinyin233/sprig-agent/commit/3714768673515c708329c2d3ada5e21b1e4106c7) | 两次 `read_file` | 12,640 | 3,329 / 217 | 7/11 |
+| 增加多文件补丁和已读提示 | 两次 `read_file` | 13,514 | 3,547 / 355 | 7/11 |
+| 再收窄最后一轮的工具 | 两次 `edit_lines` | 10,300 | 2,601 / 1,339 | 11/11 |
+| 修正恢复会话提示位置后复测 | 两次 `edit_lines` | 10,300 | 2,597 / 1,084 | 11/11 |
+| 原版复测 | 两次 `edit_lines` | 12,640 | 3,329 / 892 | 11/11 |
+
+前两次分别有一次和零次读取计入成功调查，模型已经没有后续请求来利用结果。后三次各改了两个文件，逐个批准写入后，应用验收和另行批准的独立复验均为 6/6 和 5/5。五次都没有调用 `patch_files`。原版在相同预算下也能完成，且两个收窄工具的版本各只测了一次。这些结果无法估计成功率，也无法区分提示、工具选择与模型本身波动的影响。
+
+另在固定 Click 和 Requests 源码上离线构造基线失败。按文件路径排序，在每个文件内按 `ast.walk` 顺序选取 `raise` 位置，每个位置模拟一条检查，每组最多四条。三协议各用 `tool_calls` 和 `observations` 两种记录格式。每种组合的 40 次请求中，两版都送达 158 个位置的完整报错行和对应版本。跨文件的 16 组中，原版 0 组提供 `patch_files`，新版 16 组提供。新版的最大请求为 13,830 字节，低于 16,384 字节上限。这部分只核对请求内容，未调用模型或运行仓库验收。
 
 ### 只有用例名时如何看失败报告
 
