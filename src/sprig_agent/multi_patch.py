@@ -1,5 +1,6 @@
 """Apply independent revision-pinned patches using ordinary edit preflight."""
 
+from functools import partial
 import json
 from pathlib import PurePosixPath
 
@@ -23,12 +24,10 @@ class _ManifestError(ValueError):
 def patch_set(files):
     """Validate the manifest without reading, resolving or modifying files."""
     if not isinstance(files, list):
-        raise _ManifestError("files_array", f"Send files as a JSON array of 2-{MAX_BATCH_FILES} objects "
+        raise _ManifestError("files_array", f"Send files as a JSON array of 1-{MAX_BATCH_FILES} objects "
                             "with path, read_id and patch.")
     if not files:
-        raise _ManifestError("empty_files", f"Supply 2-{MAX_BATCH_FILES} distinct files in the files array.")
-    if len(files) == 1:
-        raise _ManifestError("single_file", "For one file, call edit_lines directly with path, read_id and patch.")
+        raise _ManifestError("empty_files", f"Supply 1-{MAX_BATCH_FILES} distinct files in the files array.")
     if len(files) > MAX_BATCH_FILES:
         raise _ManifestError("too_many_files", f"Use at most {MAX_BATCH_FILES} distinct files per patch_files call.")
     paths = set()
@@ -97,7 +96,10 @@ def apply_request(tools, arguments, *, superseded=None):
         return with_edit_failure(tools.config, {"error": str(exc), "changed": False}, exc.failure)
     requests = [("edit_lines", item, None) for item in files]
     summary = {"requested_files": len(requests), "changed_files": 0, "unchanged_files": 0, "changed": False}
-    with tools.edit_batch(requests, model_action=tools.instructions.model_action_active) as blocked:
+    # Guarded batches preflight even a single target. Recheck the outer tool
+    # permission as well as edit_lines before committing each approved diff.
+    guard = partial(tools._require_tool, "patch_files")
+    with tools.edit_batch(requests, guard, model_action=tools.instructions.model_action_active) as blocked:
         if blocked is not None:
             index, result = next((index, result) for index, result in enumerate(blocked, 1)
                                  if result.get("batch_preflight") == "failed")

@@ -68,7 +68,7 @@ class MultiPatchTests(unittest.TestCase):
                 ({"files": [], "extra": private}, "files_field", None),
                 ({"files": json.dumps([first, second])}, "files_array", None),
                 ({"files": []}, "empty_files", None),
-                ({"files": [first]}, "single_file", None),
+                ({"files": [{"path": first["path"]}]}, "file_entry", 1),
                 ({"files": [first] * 17}, "too_many_files", None),
                 ({"files": [first, {**second, private: True}]}, "file_entry", 2),
                 ({"files": [first, {**second, "path": None}]}, "file_path", 2),
@@ -124,13 +124,13 @@ class MultiPatchTests(unittest.TestCase):
                     ids = {item["path"]: item["read_id"] for item in values(payload)
                            if "content" in item and "read_id" in item}
                     files.extend(manifest(ids))
-                    args = [files[0]] if stream else json.dumps(files[:2])
+                    args = [{**files[0], "patch": ""}] if stream else json.dumps(files[:2])
                     return answer(protocol, stream, calls=[("bad", "patch_files", {"files": args})])
 
                 def correct(payload):
                     self.assertEqual(approvals, [])
                     failure = next(item for item in values(payload) if item.get("reason") == "patch_manifest")
-                    self.assertEqual(failure["issue"], "single_file" if stream else "files_array")
+                    self.assertEqual(failure["issue"], "patch_text" if stream else "files_array")
                     tool, args = ("edit_lines", files[0]) if stream else ("patch_files", {"files": files[:2]})
                     return answer(protocol, stream, calls=[("fix", tool, args)])
 
@@ -145,12 +145,133 @@ class MultiPatchTests(unittest.TestCase):
                 self.assertTrue(done)
                 self.assertTrue(all(r["bytes"] <= 16384 for r in requests))
                 self.assertEqual(len(approvals), 1 if stream else 2)
-                self.assertIn("edit_lines" if stream else "JSON array", tool_result(history, "bad")["error"])
+                self.assertIn("nonempty patch" if stream else "JSON array", tool_result(history, "bad")["error"])
                 self.assertTrue(tool_result(history, "fix")["changed"])
                 self.assertEqual(agent.runtime_snapshot()["work"]["edit_outcomes"],
                                  {"invalid_arguments": 1, "changed": 1})
                 self.assertEqual(self.source()[0], b'REGISTRY = "new"\n')
                 self.assertEqual(self.source()[1], b'COMMAND = "old"\r\n' if stream else b'COMMAND = "new"\r\n')
+
+    def test_single_patch_is_preflighted_and_keeps_the_feedback_turn(self):
+        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                 "print('checked-registry'); assert 'new' in Path('registry.py').read_text()")
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
+            with self.subTest(protocol=protocol, stream=stream):
+                prepare(self.root)
+                captured, approvals = [], []
+
+                def propose(payload):
+                    self.assertEqual(offered(payload), {"read_file", "edit_file", "edit_lines", "patch_files"})
+                    schema = next(row.get("function", row) for row in payload["tools"]
+                                  if row.get("function", row).get("name") == "patch_files")
+                    parameters = schema["input_schema" if protocol == "messages" else "parameters"]
+                    self.assertEqual(parameters["properties"]["files"]["minItems"], 1)
+                    ids = {row["path"]: row["read_id"] for row in values(payload) if "content" in row and "read_id" in row}
+                    return answer(protocol, stream, calls=[("one", "patch_files", {"files": manifest(ids)[:1]})])
+
+                def feedback(payload):
+                    self.assertEqual(len(approvals), 3)
+                    self.assertTrue(any(value.get("returncode") == 0 and "checked-registry" in value.get("output", "")
+                                        for value in values(payload)))
+                    return answer(protocol, stream, text="Checked")
+
+                replies = [answer(protocol, stream, calls=[(f"r{i}", "read_file", {"path": path})])
+                           for i, path in enumerate(FILES)]
+                replies.extend([propose, feedback])
+                with backend(protocol, replies, captured, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct",
+                                  checks=(check,), check_before_task=True, check_after_edit=True, max_steps=5,
+                                  max_context_bytes=32768)
+                    with closing(Tools(cfg, lambda text: approvals.append(text) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Update only the registry")
+                        record, = tools.history.state["records"]
+                self.assertTrue(done)
+                self.assertEqual(len(captured), 5)
+                self.assertEqual(agent.work_progress.first_change_step, 4)
+                self.assertEqual(len(approvals), 4)
+                self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                 ["baseline", "edit-check", "acceptance"])
+                result = tool_result(history, "one")
+                self.assertEqual(record["batch"], {"id": result["batch_id"], "index": 1})
+                self.assertEqual((result["requested_files"], result["changed_files"]), (1, 1))
+                self.assertEqual(result["files"][0]["path"], "registry.py")
+                self.assertEqual(self.source(), [b'REGISTRY = "new"\n', b'COMMAND = "old"\r\n', b'PUBLIC = "old"\n'])
+
+    def test_single_patch_still_needs_a_current_version_and_an_approved_diff(self):
+        source = self.source()
+        approvals = []
+        with closing(Tools(self.config, lambda prompt: approvals.append(prompt) or False)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            for item, reason in (({**first, "read_id": second["read_id"]}, "unknown_read_id"),
+                                 ({**first, "patch": "@@\n-missing\n+updated\n"}, "patch_not_found")):
+                result = tools.execute("patch_files", {"files": [item]})
+                self.assertEqual(result["edit_failure"]["reason"], reason)
+                self.assertEqual(result["stopped_file"], 1)
+                self.assertNotIn("batch_id", result)
+            with tools.guard_patch(lambda: True):
+                result = tools.execute("patch_files", {"files": [first]})
+                self.assertIn("superseded", result["error"])
+            self.assertFalse(approvals)
+            result = tools.execute("patch_files", {"files": [first]})
+            self.assertEqual(len(approvals), 1)
+            self.assertFalse(result["approved"])
+            self.assertFalse(result["partial"])
+            self.assertEqual(result["changed_files"], 0)
+            self.assertEqual(tools.history.state["records"], [])
+            self.assertIsNone(tools._edit_batch)
+            self.assertEqual(self.source(), source)
+
+    def test_single_patch_rechecks_file_during_approval_and_supports_undo(self):
+        original = self.source()
+        path = self.root / "dispatch.py"
+        approvals = []
+
+        def decide(prompt):
+            approvals.append(prompt)
+            if len(approvals) == 1:
+                path.write_bytes(b'external\r\n')
+            return True
+
+        with closing(Tools(self.config, decide)) as tools:
+            args = {"files": self.live_manifest(tools)[1:2]}
+            blocked = tools.execute("patch_files", args)
+            self.assertEqual(blocked["changed_files"], 0)
+            self.assertEqual(path.read_bytes(), b'external\r\n')
+            self.assertEqual(tools.history.state["records"], [])
+            stale = tools.execute("patch_files", args)
+            self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+            self.assertEqual(len(approvals), 1)
+            path.write_bytes(original[1])
+            result = tools.execute("patch_files", {"files": self.live_manifest(tools)[1:2]})
+            self.assertEqual(path.read_bytes(), b'COMMAND = "new"\r\n')
+            self.assertTrue(result["approved"])
+            self.assertTrue(tools.change_action("undo")["approved"])
+            self.assertEqual(len(approvals), 3)
+            self.assertEqual(self.source(), original)
+
+    def test_single_patch_cannot_bypass_tool_availability_or_revocation(self):
+        original = self.source()
+        prompts = []
+
+        def revoke(prompt):
+            prompts.append(prompt)
+            tools.config = replace(self.config, disabled_tools=("patch_files",))
+            return True
+
+        with closing(Tools(self.config, revoke)) as tools:
+            agent = Agent(self.config, None, tools, lambda _: None)
+            agent._offered_schemas = agent.schemas
+            args = {"files": self.live_manifest(tools)[:1]}
+            denied, _ = agent._apply_patch_files(args)
+            self.assertIn("not offered", denied["error"])
+            self.assertFalse(prompts)
+            blocked = tools.execute("patch_files", args)
+            self.assertIn("disabled", blocked["detail"])
+            self.assertFalse(blocked["changed"])
+            self.assertEqual(len(prompts), 1)
+            self.assertEqual(tools.history.state["records"], [])
+            self.assertEqual(self.source(), original)
 
     def test_minimum_output_preserves_failed_file_and_hunk_without_a_partial_write(self):
         (self.root / "dispatch.py").write_bytes(b"item\n" * 8)
