@@ -207,6 +207,116 @@ class FinalRepairTests(unittest.TestCase):
                          ["baseline", "acceptance"])
         self.assertEqual(approve.call_count, 3)
 
+    def test_unavailable_inspection_does_not_reopen_reads_on_the_last_response(self):
+        (self.root / "helper.txt").write_bytes(b"other\n")
+        cfg = replace(self.config, max_steps=5)
+        offered = []
+
+        class Client(ScriptedProvider):
+            def complete(self, messages, tools, **kwargs):
+                names = {tool["function"]["name"] for tool in tools}
+                offered.append(names)
+                if len(offered) == cfg.max_steps:
+                    return inspect(5) if "read_file" in names else write()
+                return super().complete(messages, tools, **kwargs)
+
+        more = call("more", "grep", {"query": "before"})
+        provider = Client([inspect(1), inspect(2, "helper.txt"), inspect(3), more])
+        approve = Mock(side_effect=[True] * 3)
+        with closing(Tools(cfg, approve)) as tools:
+            agent = Agent(cfg, provider, tools, lambda _: None)
+            history, done = agent.run("Fix the value")
+        self.assertEqual(offered[-2], {"edit_file", "edit_lines", "patch_files", "read_file"})
+        self.assertTrue(json.loads(next(row["content"] for row in history
+                                        if row.get("tool_call_id") == "more"))["skipped"])
+        self.assertEqual(offered[-1], {"edit_file", "edit_lines", "patch_files"})
+        self.assertTrue(done)
+        self.assertEqual(self.path.read_bytes(), b"after\n")
+        self.assertEqual(approve.call_count, 3)
+        self.assertTrue(agent.had_rejected_action)  # The queue must still stop.
+        self.assertEqual(history, validate_history(history))
+
+    def test_skipped_feedback_batch_cannot_run_and_needs_a_fresh_final_proposal(self):
+        (self.root / "helper.txt").write_bytes(b"other\n")
+        (self.root / "AGENTS.md").write_text("Only update the target in this fixture.", encoding="utf-8")
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(b"before\n")
+                requests = []
+                replies = [answer(protocol, stream, calls=[(f"r{i}", "read_file", {"path": name})])
+                           for i, name in enumerate((self.path.name, "helper.txt", self.path.name))]
+                replies.append(answer(protocol, stream, calls=[
+                    ("stale", "edit_file", {"path": self.path.name, "old": "before", "new": "stale"}),
+                    ("blocked", "run", {"argv": list(self.check)})]))
+                replies.append(answer(protocol, stream, calls=[
+                    ("fresh", "edit_file", {"path": self.path.name, "old": "before", "new": "after"})]))
+                confirm = Mock(side_effect=[True, True, True])
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url,
+                                  max_steps=5, max_context_bytes=32768)
+                    with closing(Tools(cfg, confirm)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Fix the value")
+                self.assertEqual(len(requests), 5)
+                for index in (3, 4):
+                    data = requests[index]["body"]
+                    prompt = (data["system"][0]["text"] if protocol == "messages" else
+                              data["input" if protocol == "responses" else "messages"][0]["content"])
+                    names = [t.get("function", t)["name"] for t in data["tools"]]
+                    self.assertEqual(set(names), {"edit_file", "edit_lines", "patch_files"} |
+                                     ({"read_file"} if index == 3 else set()))
+                    self.assertIn("Available tools now: " + ", ".join(names), prompt)
+                    self.assertNotIn("Use glob for filenames", prompt)
+                    self.assertIn("Only update the target in this fixture.", prompt)
+                    self.assertIn("Every write and command needs fresh user approval", prompt)
+                    self.assertLessEqual(requests[index]["bytes"], cfg.max_context_bytes)
+                self.assertTrue(done)
+                self.assertTrue(agent.had_rejected_action)
+                self.assertEqual(self.path.read_bytes(), b"after\n")
+                self.assertEqual(confirm.call_count, 3)
+                self.assertNotIn("stale", confirm.call_args_list[1].args[0])
+                work = agent.runtime_snapshot()["work"]
+                self.assertEqual(work["edit_outcomes"], {"skipped": 1, "changed": 1})
+                self.assertEqual(work["unoffered_calls"], 1)
+                self.assertEqual(work["approved_commands"], 0)
+                self.assertIn("Use glob for filenames", history[0]["content"])
+                self.assertEqual(history, validate_history(history))
+
+    def test_skipped_feedback_preserves_steering_version_checks_and_refusal(self):
+        helper = self.root / "helper.txt"
+        cfg = replace(self.config, max_steps=5)
+        for action in ("steer", "stale", "refuse"):
+            with self.subTest(action=action):
+                helper.write_bytes(b"other\n")
+                self.path.write_bytes(b"before\n")
+                pending = []
+
+                def observe(event):
+                    if event.step == 4 and event.phase == "tool" and event.outcome == "skipped":
+                        if action == "steer":
+                            pending.append("Investigate only")
+                        elif action == "stale":
+                            self.path.write_bytes(b"external\n")
+                            helper.write_bytes(b"external\n")
+
+                provider = ScriptedProvider([inspect(1), inspect(2, helper.name), inspect(3),
+                                             call("blocked", "unknown_tool", {}),
+                                             write() if action == "refuse" else inspect(5)])
+                approve = Mock(side_effect=[True, False])
+                with closing(Tools(cfg, approve)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None, on_event=observe,
+                                  receive_input=lambda: [pending.pop()] if pending else [])
+                    history, done = agent.run("Fix the value")
+                self.assertFalse(done)
+                self.assertTrue(agent.had_rejected_action)
+                self.assertIn(MARKER, provider.calls[3][0]["content"])
+                self.assertEqual(MARKER in provider.calls[4][0]["content"], action == "refuse")
+                if action == "steer":
+                    self.assertEqual(provider.calls[4][-1]["content"], "Investigate only")
+                self.assertEqual(approve.call_count, 2 if action == "refuse" else 1)
+                self.assertEqual(self.path.read_bytes(), b"external\n" if action == "stale" else b"before\n")
+                self.assertEqual(history, validate_history(history))
+
     def test_feedback_turn_never_authorizes_unavailable_tools_or_an_edit_check(self):
         (self.root / "helper.txt").write_bytes(b"other\n")
         cfg = replace(self.config, max_steps=5)

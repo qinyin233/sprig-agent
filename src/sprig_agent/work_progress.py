@@ -120,6 +120,7 @@ class WorkProgress:
         self.edit_outcomes = Counter()
         self._last_inspection_step = None
         self.only_inspected = True
+        self.skipped_repair_step = None
 
     @property
     def prolonged_inspection(self):
@@ -136,6 +137,7 @@ class WorkProgress:
     def reset_inspections(self):
         self._reset_reminder()
         self.only_inspected = False
+        self.skipped_repair_step = None
 
     def model_response(self, step, schemas, requests):
         self.model_responses += 1
@@ -159,14 +161,19 @@ class WorkProgress:
         if pending > 0:
             self.edit_outcomes["skipped"] += pending
 
-    def observe(self, step, name, result, *, arguments=None, declined=False, pending_write=False):
+    def observe(self, step, name, result, *, arguments=None, declined=False, pending_write=False,
+                unavailable_repair=False):
         if name == "run" and isinstance(result, CommandNotStarted):
             # Count the approval. A proven launch failure cannot invalidate
             # the baseline by itself or restore an invalidated one.
             self.approved_commands += 1
             self._reset_reminder()
             return
-        if name not in INSPECTIONS and name != "update_plan":
+        if unavailable_repair:
+            # The application skipped the whole response before dispatch.
+            # Count skipped proposals, but no tool interrupted the investigation.
+            self.skipped_repair_step = step
+        elif name not in INSPECTIONS and name != "update_plan":
             self.only_inspected = False
         if not isinstance(result, dict):
             return

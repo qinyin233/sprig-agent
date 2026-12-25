@@ -88,9 +88,10 @@ def _request_row(row):
 COMMAND_GUIDANCE = """run is NOT sandboxed. Request only task-required commands.
 Foreground backup=[...] records changes in up to four named workspace UTF-8 files."""
 
-SYSTEM_PROMPT = """You are Sprig, a small coding assistant operating in a user-selected workspace.
+_INTRO = """You are Sprig, a small coding assistant operating in a user-selected workspace.
 Inspect before editing. Make the smallest correct change and verify it with appropriate tests.
-Use glob for filenames and project_map for declarations. To inspect callers, give a simple name as query
+"""
+_DISCOVERY = """Use glob for filenames and project_map for declarations. To inspect callers, give a simple name as query
 with include_calls and include_source true. Check bindings and truncation. Use targeted reads for gaps.
 read_file takes symbol_line alone for a hit, or with symbol for a definition. Check symbol_complete.
 Use edit_lines with read_id from grep match_reads, reads or edits. Only edit observed lines. Omit display prefixes.
@@ -98,7 +99,8 @@ Grep output_mode=symbols reads enclosing code. Check hits[].symbol_complete.
 Grep matches_per_file: content 1-1000, windows/symbols 1-8. Page via read/symbols on one file.
 Use update_plan when available for tasks with multiple stages; skip it for trivial requests.
 Keep the plan current after new guidance. Plan completion is your report, not approval or test evidence.
-For implementation requests, locate the relevant code, reproduce or establish a baseline when useful,
+"""
+SYSTEM_PROMPT = _INTRO + _DISCOVERY + """For implementation requests, locate the relevant code, reproduce or establish a baseline when useful,
 implement the change, then verify it. Use observed source and test results rather than assumptions
 about other versions. If the task asks for new behavior, an absent symbol may need implementing;
 repeating a search for it is not a substitute for making progress. Read-only and review requests
@@ -709,7 +711,7 @@ class Agent:
                 result = redact(error or skipped, self.config.secrets)
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})
-            self.work_progress.observe(self._step, name, result, arguments=arguments)
+            self.work_progress.observe(self._step, name, result, arguments=arguments, unavailable_repair=unavailable)
             self._event("tool", tool_outcome(result), reason=error["argument_error"] if error else None, **activity)
             if error:
                 self.emit(f"[tool error] {result['error']}")
@@ -1121,7 +1123,12 @@ class Agent:
                       check_reads=(), reference_reads=(), position=None):
         """Narrow the last request, or leave one response for checked multi-file repairs."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
-                or self.had_rejected_action or self.tools.jobs.unsettled()):
+                or self.tools.jobs.unsettled()):
+            return None
+        # Keep the rejection for queue safety. Only a whole, undispatched
+        # feedback response can leave the original investigation intact.
+        if self.had_rejected_action and (with_feedback or check_reads
+                or self.work_progress.skipped_repair_step != self.config.max_steps - 1):
             return None
         if check_reads:
             # A final inspection cannot return evidence to the model. Only
@@ -1169,32 +1176,39 @@ class Agent:
             schemas.append(copy.deepcopy(PATCH_FILES_SCHEMA))
         if with_feedback:
             schemas.append(read)
-            opening = ("\nOne response left for check feedback. Only the listed tools are available. "
+            opening = ("\nOne response left for check feedback. "
                        "Use read_file for a specific missing fact. ")
             approval = "Every write and check still needs fresh approval. "
         else:
-            opening = ("\nFinal response. The check excerpts are already inspected. Only the listed edit tools "
-                       "are available. No further tool results can reach you this run. " if check_reads else
-                       "\nFinal response after investigation. Only the listed edit tools are available. ")
+            opening = ("\nFinal response. The check excerpts are already inspected. "
+                       "No further tool results can reach you this run. " if check_reads else
+                       "\nFinal response after investigation. ")
             approval = "Every write and independent final check still needs fresh approval. "
         proposal = (_SMALL_EDIT if recovering_output else
                     "For a requested fix supported by observed source, propose the changes together now. ")
         advice = (
-            f"{opening}{proposal}{approval}"
+            f"{proposal}{approval}"
             "For a review or insufficient evidence, give findings and specific gaps as text. Do not guess. "
             "Rechecked versions for observed lines only: ")
         limit = min(report["budget_bytes"], report["after_bytes"])
         content = messages[0]["content"]
         if position is None:
             position = len(content)
+        # Replace only the built-in discovery directions in this projection.
+        # Keep project rules, approval policy, history and any resume suffix.
+        start = content[:position]
+        if start.startswith(_INTRO + _DISCOVERY):
+            start = (_INTRO + "Use edit_lines with read_id. Only edit observed lines. Omit display prefixes.\n"
+                     + start[len(_INTRO + _DISCOVERY):])
         for count in range(len(current), minimum - 1, -1):
-            note = advice + json.dumps(current[:count], **JSON_OPTIONS)
-            prefix = content[:position] + note
+            if count == 1 and schemas[-1]["function"]["name"] == "patch_files":
+                schemas.pop()
+            names = ", ".join(schema["function"]["name"] for schema in schemas)
+            note = f"{opening}Available tools now: {names}. " + advice + json.dumps(current[:count], **JSON_OPTIONS)
+            prefix = start + note
             if not redact(prefix, self.config.secrets).endswith(note):
                 continue
             system = {**messages[0], "content": prefix + content[position:]}
-            if count == 1 and schemas[-1]["function"]["name"] == "patch_files":
-                schemas.pop()
             size = request_size(self.config, [system, *messages[1:]], schemas, check_cancelled=self._check_cancelled)
             if size <= limit:
                 messages[0] = system
@@ -2207,7 +2221,8 @@ class Agent:
                 # A provider may still emit a tool from an earlier turn. Reject
                 # the whole response before question handling or edit preflight.
                 self.had_rejected_action = True
-                self._skip_batch(messages, calls, "Response included an unavailable tool. No calls in this batch were executed.",
+                self._skip_batch(messages, calls, "Response included an unavailable tool. No calls in this batch were executed. "
+                                 "The application stopped this batch before approval. Use only currently available tools.",
                                  requests, unavailable=True)
                 continue
             # Keep independent text reads useful. Never start an action or ask
