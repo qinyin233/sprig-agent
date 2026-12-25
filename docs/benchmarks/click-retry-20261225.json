@@ -1,0 +1,112 @@
+{
+  "scope": "Scripted loopback HTTP using known Click changes. No external model. Excluded from live outcomes.",
+  "sprig_agent_git_tree": "016914ae810620577f1c726beed859f67fecbff0",
+  "platform": "Windows",
+  "python": "3.12.12",
+  "repository_task": {
+    "repository": "pallets/click",
+    "snapshot_files": 52,
+    "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+    "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+    "acceptance_pytest": "8.4.2",
+    "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273"
+  },
+  "config": {
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_steps": 8,
+    "max_tokens": 4096,
+    "max_context_bytes": 131072,
+    "retry_attempts": 0,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "compact_context": true,
+    "recover_output_limit": true
+  },
+  "http_failure": {
+    "attempt": 4,
+    "status": 503,
+    "verified_unchanged_files": 52,
+    "remaining_steps": 4
+  },
+  "actions": [
+    ["read_file","__init__.py",28,16],
+    ["read_file","exceptions.py",15,20],
+    ["read_file","exceptions.py",195,60],
+    "http_503",
+    ["read_file","parser.py",349,30],
+    ["read_file","core.py",20,23],
+    ["read_file","core.py",1930,40],
+    "patch_files"
+  ],
+  "action_key": "read_file uses basename under src/click, offset and line count. continue has an additional text-only response after the edit check.",
+  "verified_proposal_sha256_without_read_ids": "3814515edbd7fdc6f765d1eb3a9a96b40523f5310f85da714281001a04fd4f51",
+  "verifier_sha256": "7d3c9f449ba85998bcaa04949a9c416a0028755c14e751e4d3cc778d26e37046",
+  "work_key": "Work counters are cumulative for retry and reset when starting continue. Approvals include the independent post-check.",
+  "runs": {
+    "retry": {
+      "steps": [1,2,3,4,5,6,7,8],
+      "request_bytes": [12652,13937,15908,20529,21976,24539,21211,23200],
+      "revalidated_files": 2,
+      "approvals": ["check","check","write","write","write","write","check","check"],
+      "verifier_intact": true,
+      "work": {
+        "model_responses": 7,
+        "text_edit_offered_rounds": 7,
+        "unoffered_calls": 0,
+        "inspection_rounds": 6,
+        "inspection_calls": 6,
+        "command_proposals": 0,
+        "approved_commands": 0,
+        "command_exit_codes": 0,
+        "edit_proposals": 1,
+        "first_edit_step": 8,
+        "first_change_step": 8,
+        "edit_outcomes": {
+          "changed": 1
+        }
+      },
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    },
+    "continue": {
+      "steps": [1,2,3,4,1,2,3,4,5],
+      "request_bytes": [12652,13937,15908,20529,21248,23068,24517,28786,32098],
+      "revalidated_files": 2,
+      "approvals": ["check","check","write","write","write","write","check","check","check"],
+      "verifier_intact": true,
+      "work": {
+        "model_responses": 5,
+        "text_edit_offered_rounds": 5,
+        "unoffered_calls": 0,
+        "inspection_rounds": 3,
+        "inspection_calls": 3,
+        "command_proposals": 0,
+        "approved_commands": 0,
+        "command_exit_codes": 0,
+        "edit_proposals": 1,
+        "first_edit_step": 4,
+        "first_change_step": 4,
+        "edit_outcomes": {
+          "changed": 1
+        }
+      },
+      "independent_post_check": {
+        "status": "passed",
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 """One model → tools → model loop. No orchestration framework."""
 
 import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from contextlib import contextmanager, nullcontext
 from functools import partial
 from itertools import chain, islice
@@ -24,7 +24,7 @@ from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, Re
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
 from .runtime import RuntimeEvent, tool_outcome
-from .provider import Provider, ProviderError, validate_message
+from .provider import RETRY_STATUSES, Provider, ProviderError, validate_message
 from .session import CHECK_PREFIXES, MAX_HISTORY_MESSAGES, MAX_SESSION, validate_history
 from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PROMPT as SUMMARY_PROMPT,
                       binding_digest, closed_end, fingerprint, lookup_history, project as project_summary,
@@ -122,6 +122,17 @@ class ResponseSuperseded(KeyboardInterrupt):
     """Unwind one provider attempt and settle it as cancelled without stopping the task."""
 
 
+@dataclass(frozen=True, slots=True)
+class _InterruptedRequest:
+    """Process-local continuation point, never a stored request or tool intent."""
+    context: str
+    step: int
+    recovery_count: int
+    recovered_output: bool
+    request_ceiling: int | None
+    scope: dict | None
+
+
 class Agent:
     def __init__(self, config, provider, tools, emit, checkpoint=None, emit_delta=None, cancel_event=None,
                  receive_input=None, on_request_ready=None, on_event=None, steering_ids=None):
@@ -134,6 +145,7 @@ class Agent:
         self.on_request_ready = on_request_ready
         self.on_event = on_event
         self.runtime_state = None
+        self._interrupted = None
         self._stop_reason = None
         self._verification_stamp = None
         self._requirement_stamps = {}
@@ -224,6 +236,7 @@ class Agent:
             self.tools.lsp_manager.reset()
             self.tools.logs.reset_memory()
         self.runtime_state = None
+        self._interrupted = None
         self._verification_stamp = None
         self._requirement_stamps.clear()
         self.verification_state = "unverified"
@@ -253,6 +266,8 @@ class Agent:
             self.on_event(event)  # The return value cannot authorize anything.
 
     def _checkpoint(self, messages):
+        if not self._running:
+            self._interrupted = None  # Local conversation changes supersede the failed request.
         try:
             self.checkpoint(messages)
         except Exception:
@@ -1945,10 +1960,43 @@ class Agent:
         self._event("check", "failed", check=phase, check_index=total, check_total=total)
         return "failed"
 
+    @property
+    def retry_steps(self):
+        return max(0, self.config.max_steps - self._interrupted.step) if self._interrupted else 0
+
+    def _retry_context(self, messages):
+        # The system prompt and live file bodies are prepared again at send time.
+        cfg = self.config
+        try:
+            return binding_digest([fingerprint(messages, len(messages), self._check_cancelled),
+                                   cfg.binding(), cfg.max_steps, cfg.max_context_bytes, cfg.stream,
+                                   cfg.recover_context_budget, cfg.max_recovery_summaries,
+                                   self.references.files, self.summary])
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return None  # A failed fingerprint must not mask the original provider error.
+
+    def _remember_interruption(self, error, messages, recovery_count, recovered_output, ceiling):
+        if error.code not in {"timeout", "connection_error", "request_deadline", "incomplete_stream"} and not (
+                error.code == "http_error" and (error.status == 408 or error.status in RETRY_STATUSES)):
+            return
+        if (self._step >= self.config.max_steps or self._stop_reason or self._context_files or self._tool_images
+                or self.runtime_state.phase != "model" or self._retry_blocked()):
+            return
+        context = self._retry_context(messages)
+        if context:
+            self._interrupted = _InterruptedRequest(context, self._step, recovery_count,
+                                                    recovered_output, ceiling, self._edit_scope)
+
+    def _retry_blocked(self):
+        return (self.usage_ledger is not None and self.usage_ledger.blocked
+                or isinstance(self.tools, Tools) and (self.tools.jobs.unsettled()
+                                                       or self.tools.history.state["pending"] is not None))
+
     @contextmanager
-    def _execution(self, *, targeted=False):
+    def _execution(self, *, targeted=False, retry=None):
         if self._running:
             raise ValueError("another task or verification is already running")
+        self._interrupted = None
         self._run_id, self._sequence, self._step, self._action = uuid.uuid4().hex, 0, 0, 0
         self._declined_action = None
         self._stop_reason = None
@@ -1957,9 +2005,13 @@ class Agent:
         self.verification_state = "unverified"
         self._offered_schemas = self.schemas
         self._repair_tools = None
-        self._explore_used = False
-        self.work_progress = WorkProgress()
-        self.had_rejected_action = False
+        if retry is None:
+            self._explore_used = False
+            self.work_progress = WorkProgress()
+            self.had_rejected_action = False
+        else:
+            self._step = retry.step
+            self._set_edit_scope(retry.scope)
         self._tool_images = []
         self._running = True
         try:
@@ -2012,8 +2064,16 @@ class Agent:
             row[EDIT_SCOPE] = dict(self._edit_scope)
         return row
 
-    def run(self, task=None, messages=None, *, context_files=(), preflight=False, requirement=None):
-        with self._execution():
+    def run(self, task=None, messages=None, *, context_files=(), preflight=False, requirement=None, retry=False):
+        interrupted = self._interrupted if retry else None
+        if retry:
+            if self._running or task is not None or context_files or preflight or requirement is not None:
+                raise ValueError("/retry requires an idle agent and no additional input. No request sent.")
+            if (not interrupted or not messages or self._retry_blocked() or self.steering_ids()
+                    or interrupted.context != self._retry_context(messages)):
+                self._interrupted = None
+                raise ValueError("No matching interrupted task for /retry. No request sent.")
+        with self._execution(retry=interrupted):
             if self.usage_ledger is not None and self.usage_ledger.blocked:
                 raise UsagePersistenceError('Usage checkpoint is uncertain; restore the saved session before continuing.')
             if requirement is not None:
@@ -2039,7 +2099,7 @@ class Agent:
                     raise ProviderError(("selected files exceed" if context_files else "task exceeds")
                                         + f" the request context budget ({budget['after_bytes']} of {budget['budget_bytes']} bytes); "
                                         "no request sent", code="request_budget")
-            history, complete = self._run(task, messages)
+            history, complete = self._run(task, messages, retry=interrupted)
             outcome = "passed" if complete and self.config.checks else "unverified" if complete else "incomplete"
             self._event("finished", outcome, reason=self._stop_reason)
             return history, complete
@@ -2122,7 +2182,7 @@ class Agent:
             self._event("finished", outcome, reason=self._stop_reason)
             return messages, result
 
-    def _run(self, task=None, messages=None):
+    def _run(self, task=None, messages=None, *, retry=None):
         self.baseline_status = "not_run"
         self.edit_check_status = "not_run"
         versions = getattr(self.tools, "read_versions", None)
@@ -2154,11 +2214,11 @@ class Agent:
             if self.baseline_status in {"blocked", "steered", "incomplete"}:
                 self.emit("[baseline] Incomplete; no model request sent. Explicit continuation requires fresh check approval.")
                 return messages, False
-        recovered_output_limit = False
-        recovery_count = 0
-        retry_ceiling = None
+        recovered_output_limit = retry.recovered_output if retry else False
+        recovery_count = retry.recovery_count if retry else 0
+        retry_ceiling = retry.request_ceiling if retry else None
         last_edit_end = None
-        steps = iter(range(1, self.config.max_steps + 1))
+        steps = iter(range(self._step + 1, self.config.max_steps + 1))
         for step in steps:
             self._step = step
             self._check_cancelled()
@@ -2224,6 +2284,7 @@ class Agent:
                         recovered_output_limit = True
                         self.emit("[model] Output limit reached. Discarded the response. Continuing within the remaining request budget.")
                         continue
+                self._remember_interruption(error, messages, recovery_count, recovered_output_limit, ceiling)
                 raise
             self._check_cancelled()
             if self._steer(messages):

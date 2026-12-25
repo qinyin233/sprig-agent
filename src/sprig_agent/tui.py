@@ -36,7 +36,7 @@ from .change_review import command as review_command
 from .change_review_ui import ChangeReviewScreen
 from .requirement_board import RequirementBoard
 from .message_origin import application_origin, user_request
-from .provider import Provider
+from .provider import Provider, ProviderError
 from .picker import PickerScreen
 from .question_ui import QuestionScreen
 from .runtime import runtime_label, work_label
@@ -1002,13 +1002,16 @@ class SprigApp(App[int]):
         self.check_cancelled()
         return answers[0]
 
-    def start(self, task=None, local=None, *, context_files=(), preflight=False, requirement=None):
+    def start(self, task=None, local=None, *, context_files=(), preflight=False, requirement=None, retry=False):
         if self.busy:
             return
         if (self.recovered_inputs["pending"] or self._input_retry or self._input_inbox.blocked) and (
                 not local or local[0] in {"model-switch", "conversation-fork", "conversation-revise", "summary",
                                          "verify", "requirement-verify", "requirement-revert", "reproduction"}):
             self.reject_input("请先用 /pending apply 或 /pending discard 处理已恢复的要求；未请求模型。")
+            return
+        if retry and (not self.agent.retry_steps or self.steering_ids()):
+            self.append("\n没有可重试的中断任务，或已有新引导。未请求模型。\n")
             return
         if not local and not task and not self.messages and not self.pending_tasks:
             self.notify("请先输入任务", severity="warning")
@@ -1034,10 +1037,12 @@ class SprigApp(App[int]):
         if task:
             self.append("\n你> " + task + "\n")
         options = {"requirement": requirement} if requirement is not None else {}
+        if retry:
+            options["retry"] = True
         self.execute(task, local, context_files, preflight, **options)
 
     @work(thread=True, group="agent", exclusive=True, exit_on_error=False)
-    def execute(self, task, local, context_files=(), preflight=False, requirement=None):
+    def execute(self, task, local, context_files=(), preflight=False, requirement=None, retry=False):
         # Finishing and submission are serialized on the UI thread. A late
         # request keeps this worker alive instead of racing a second worker.
         with self._lifecycle_lock:
@@ -1049,6 +1054,8 @@ class SprigApp(App[int]):
                     options["preflight"] = True
                 if requirement is not None:
                     options["requirement"] = requirement
+                if retry:
+                    options["retry"] = True
                 status, message = self.execute_turn(task, local, **options)
                 try:
                     again = self.ui_call(self.finished, status, message)
@@ -1060,8 +1067,9 @@ class SprigApp(App[int]):
                 context_files = ()
                 preflight = False
                 requirement = None
+                retry = False
 
-    def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None):
+    def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None, retry=False):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
             "conversation-revise", "model-catalog-refresh", "change-review", "requirement-board",
@@ -1296,6 +1304,8 @@ class SprigApp(App[int]):
                     options["preflight"] = True
                 if requirement is not None:
                     options["requirement"] = requirement
+                if retry:
+                    options["retry"] = True
                 self.messages, complete = self.agent.run(task, self.messages, **options)
                 status = 0 if complete else 2
                 message = "验收通过" if complete and self.config.checks else ("本轮结束" if complete else "未完成 / 未验收")
@@ -1330,6 +1340,8 @@ class SprigApp(App[int]):
                     self.agent._steer(self.messages)
             except (OSError, SessionError, RuntimeError) as recovery_error:
                 message += "；会话恢复或保存失败: " + self.safe(recovery_error)
+            if not local and isinstance(error, ProviderError) and self.agent.retry_steps:
+                message += f"\n/retry 用剩余 {self.agent.retry_steps} 轮继续，/continue 使用新一轮预算。"
         if local and self.local_command_approved and local[0] != "verify":
             try:
                 self.tools.read_versions.clear()
@@ -2165,7 +2177,7 @@ class SprigApp(App[int]):
                         "/save [名称] /restore [名称] /delete [名称]\n"
                         "/pending 查看；/pending manage 管理；show ID [字符偏移] 查看原文；edit ID JSON字符串、drop ID、move ID 位置逐次确认。\n"
                         "/pending apply 仅将引导加入对话，保留排队项；/pending discard 逐次确认全部丢弃。\n"
-                        "/continue 继续当前任务；/queue run 才启动排队项。\n"
+                        "/retry 网络中断后用剩余轮次继续。/continue 使用新一轮预算。/queue run 才启动排队项。\n"
                         "/queue 正文 仅收存下一项；/queue add JSON字符串 保留空白；/queue run 明确顺序请求模型，/queue pause 暂停后续项。\n"
                         "/pending delivery ID steer|queue 逐次确认切换模式；管理窗口也可使用“模式”按钮。\n"
                         "/worktrees /worktree 新目录路径 /remove-worktree 干净工作树路径（保留恢复分支，不切换对话）\n"
@@ -2453,7 +2465,7 @@ class SprigApp(App[int]):
         if command in {"/cancel", "/exit"}:
             (self.action_cancel if command == "/cancel" else self.action_quit)()
             return
-        actions = {"/continue": "continue", "/new": "new", "/map": "map", "/git": "git", "/diff": "diff",
+        actions = {"/continue": "continue", "/retry": "retry", "/new": "new", "/map": "map", "/git": "git", "/diff": "diff",
                    "/repair": "repair",
                    "/context": "context-budget", "/usage": "usage", "/compact": "compact",
                    "/changes": "changes", "/undo": "undo", "/redo": "redo", "/undo-batch": "undo-batch", "/redo-batch": "redo-batch", "/discard-history": "discard-history",
@@ -2541,6 +2553,8 @@ class SprigApp(App[int]):
         elif not self.busy:
             if identity == "continue":
                 self.start()
+            elif identity == "retry":
+                self.start(retry=True)
             elif identity == "new":
                 self.new_conversation()
             elif identity == "model":

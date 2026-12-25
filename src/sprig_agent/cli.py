@@ -105,9 +105,16 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
             except (OSError, ValueError, ChangeError, SessionError) as save_error:
                 status = 1
                 emit("Conversation retained in memory, but saving failed: " + redact(str(save_error), agent.config.secrets))
-        emit(label + "; conversation retained. Pending actions will NOT be replayed. Use /continue or enter a new request when ready.")
+        notice = label + ". Conversation retained. Pending actions will NOT be replayed."
+        if isinstance(error, ProviderError) and agent.retry_steps:
+            steps = agent.retry_steps
+            emit(notice)
+            emit(f"/retry resumes this task with {steps} model step{'s' if steps != 1 else ''} left. "
+                 "/continue starts a fresh step budget.")
+        else:
+            emit(notice + " Use /continue or enter a new request when ready.")
 
-    def run(task, *, requirement=None):
+    def run(task, *, requirement=None, retry=False):
         nonlocal messages, status
         if pending():
             status = 2
@@ -117,6 +124,9 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
             status = 1
             emit("History is not valid; no model request sent. Use local controls or /exit and start a new session.")
             return
+        if retry and not agent.retry_steps:
+            emit("No interrupted task with remaining steps for /retry. No request sent.")
+            return
         # Own the list before entering the agent so a budget/network/checkpoint
         # error does not throw away the turn and prevent local recovery commands.
         if not messages:
@@ -124,6 +134,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
         try:
             with feedback_scope(terminal_inputs):
                 options = {"requirement": requirement} if requirement is not None else {}
+                if retry:
+                    options["retry"] = True
                 messages, complete = agent.run(task, messages, **options)
             status = 0 if complete else 2
         except KeyboardInterrupt:
@@ -301,7 +313,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
-                emit("Enter a task to continue. /continue resumes the retained history. /status shows local context. "
+                emit("Enter a task to continue. /continue resumes with a fresh step budget. "
+                     "/retry uses the remaining steps after a network failure. /status shows local context. "
                      "/plan shows model-reported progress. /context previews the request budget. /usage shows measurements. "
                      "/compact previews request-only compaction. /compact edits also handles oversized completed edits. "
                      "/changes lists edit backups. /undo and /redo require diff approval. /undo-batch and /redo-batch "
@@ -410,6 +423,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     report = check_repro.card(agent.config, messages, request["position"])
                     emit(check_repro.markdown(report) if request["action"] == "report" else
                          json.dumps(report, **JSON_OPTIONS))
+            elif task == "/retry":
+                run(None, retry=True)
             elif task == "/continue":
                 if messages and len(messages) >= 2:
                     run(None)
