@@ -1,4 +1,5 @@
 """Request byte budgets and explicit, non-destructive history elision."""
+import io
 import json
 from collections import deque
 from typing import NamedTuple
@@ -8,7 +9,7 @@ from .context_edits import combined_edit_path, edit_path, fit_edit_bodies, omit_
 from .context_folding import fold_byte_pages, fold_inspections
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
-from .revisions import valid_read_id
+from .revisions import recent_read_results, valid_read_id
 from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof,
                      source_window_mode, source_window_rows)
 from .session import application_check
@@ -339,6 +340,33 @@ def _read_spans(result):
     if "offset" in result:
         return ((result["offset"], result["end_line"]),)
     return (None,)  # Entire observed file.
+
+
+def visible_read_ranges(messages, check_cancelled):
+    """Index complete, still visible line ranges by version, newest reads first."""
+    ranges = {}
+    for version, window in recent_read_results(messages, check_cancelled):
+        if window is None:
+            continue
+        row, arguments, mode = window
+        if row.get("context_retained") or not _complete_read(row, arguments, mode=mode):
+            continue
+        # Count physical lines like the reader, including an unterminated last line.
+        count = sum(1 for _ in io.StringIO(row["content"], newline=""))
+        spans = _read_spans(row)
+        if spans == (None,):
+            spans = ((1, count),)
+        elif sum(end - start + 1 for start, end in spans) != count:
+            continue
+        ranges.setdefault(version, []).extend(spans)
+    for version, spans in ranges.items():
+        merged = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1][1] = max(end, merged[-1][1])
+            else:
+                merged.append([start, end])
+        yield version, merged[:MAX_READ_RANGES]
 
 
 def _window_snapshot(result, retained):

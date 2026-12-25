@@ -1,0 +1,191 @@
+"""Use observed source before the last two requests, without changing history or approvals."""
+from contextlib import closing
+import copy
+from dataclasses import replace
+from itertools import product
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+from sprig_agent.agent import Agent
+from sprig_agent.config import Config
+from sprig_agent.context import request_size, visible_read_ranges
+from sprig_agent.message_origin import application_origin
+from sprig_agent.provider import Provider
+from sprig_agent.session import validate_history
+from sprig_agent.tools import Tools
+from tests.test_glob_protocols import answer
+from tests.test_native_protocols import backend
+from tests.test_tui import call
+
+
+MARKER = "Visible line ranges by read_id: "
+ORIGINAL = b"first\r\nbefore\r\nthird\r\nfourth\r\nfifth"
+
+
+class InspectionRangesTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.target = self.root / "target.txt"
+        self.target.write_bytes(ORIGINAL)
+        check = (sys.executable, "-I", "-B", "-c",
+                 "from pathlib import Path; assert Path('target.txt').read_text().splitlines()[1]=='after'")
+        self.cfg = Config(self.root, "fixture", checks=(check,), check_before_task=True,
+                          check_after_edit=True, max_steps=8, max_context_bytes=32768, proxy="direct")
+
+    def test_three_protocols_propose_from_visible_ranges_then_see_checked_result(self):
+        for i in range(8):
+            (self.root / f"other{i}.txt").write_bytes(b"unrelated match\n")
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.target.write_bytes(ORIGINAL)
+                requests, approvals = [], []
+
+                def propose(data):
+                    last = data["input" if protocol == "responses" else "messages"][-1]
+                    note = last["content"][-1]["text"] if protocol == "messages" else last["content"]
+                    self.assertIn(MARKER, note)
+                    self.assertIn("4 further", note)
+                    self.assertNotIn("target.txt", note)
+                    self.assertNotIn("fourth", note)
+                    self.assertNotIn("sprig_origin", json.dumps(data))
+                    ranges = json.loads(note.split(MARKER)[1])
+                    identity, = ranges
+                    self.assertEqual(ranges[identity], [[1, 3], [5, 5]])
+                    return answer(protocol, stream, calls=[("change", "edit_lines", {
+                        "path": self.target.name, "read_id": identity,
+                        "edits": [{"start_line": 2, "end_line": 2, "lines": ["after"]}]})])
+
+                replies = [answer(protocol, stream, calls=[(f"r{i}", name, args)])
+                           for i, (name, args) in enumerate([
+                               ("read_file", {"path": self.target.name, "ranges": [[1, 1], [5, 5]]}),
+                               ("read_file", {"path": self.target.name, "offset": 2, "limit": 2}),
+                               ("grep", {"pattern": "unrelated"})])]
+                replies.extend([propose, answer(protocol, stream, text="Checked")])
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.cfg, wire_api=protocol, stream=stream, base_url=url)
+                    with closing(Tools(cfg, lambda text: approvals.append(text) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Change the second line and verify")
+                self.assertTrue(done)
+                self.assertEqual(agent.work_progress.first_change_step, 4)
+                self.assertEqual(len(requests), 5)
+                self.assertEqual(len(approvals), 4)
+                self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                 ["baseline", "edit-check", "acceptance"])
+                self.assertEqual(self.target.read_bytes(), b"first\r\nafter\r\nthird\r\nfourth\r\nfifth")
+                self.assertIn("grep", {row.get("function", row)["name"] for row in requests[3]["body"]["tools"]})
+                for i, request in enumerate(requests):
+                    self.assertEqual(MARKER in json.dumps(request["body"]), i == 3)
+                    self.assertLessEqual(request["bytes"], cfg.max_context_bytes)
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(history, validate_history(history))
+
+    def investigated(self, cfg):
+        tools = Tools(cfg, self.fail)
+        self.addCleanup(tools.close)
+        agent = Agent(cfg, None, tools, lambda _: None)
+        agent.baseline_status = "failed"
+        rows = [{"role": "system", "content": "system"}, {"role": "user", "content": "inspect"}]
+        for i, (name, args) in enumerate([
+                ("read_file", {"path": self.target.name, "ranges": [[5, 9]], "clip_eof": True}),
+                ("grep", {"pattern": "before", "output_mode": "windows", "context": 1}),
+                ("grep", {"pattern": "fourth"})], 1):
+            result = tools.execute(name, args)
+            self.assertNotIn("error", result)
+            rows.extend([call(str(i), name, args),
+                         {"role": "tool", "tool_call_id": str(i), "content": json.dumps(result)}])
+            agent.work_progress.observe(i, name, result)
+        return agent, rows
+
+    def test_only_complete_windows_in_closed_groups_of_the_current_request_count(self):
+        agent, rows = self.investigated(self.cfg)
+        latest = json.loads(rows[-1]["content"])
+        self.assertIn("match_reads", latest)
+        identity = latest["match_reads"][0]["read_id"]
+
+        def spans(history):
+            return {key[2]: value for key, value in visible_read_ranges(history, agent._check_cancelled)}
+
+        self.assertEqual(spans(rows), {identity: [[1, 3], [5, 5]]})
+        for flag in ("context_elided", "context_retained", "line_truncated", "interrupted", "window_omitted"):
+            selected = copy.deepcopy(rows)
+            result = json.loads(rows[5]["content"])
+            result["files"][0][flag] = True
+            selected[5]["content"] = json.dumps(result)
+            self.assertEqual(spans(selected), {identity: [[5, 5]]}, flag)
+        for change in ({"content": "5: missing\n6: invented\n"}, {"range_complete": False}, {"ranges": [[4, 5]]}):
+            selected = copy.deepcopy(rows)
+            selected[3]["content"] = json.dumps({**json.loads(rows[3]["content"]), **change})
+            self.assertEqual(spans(selected), {identity: [[1, 3]]})
+        self.assertEqual(spans([*rows, {"role": "user", "content": "new task"}]), {})
+        rows[4]["tool_calls"].append(call("other", "read_file", {"path": "other"})["tool_calls"][0])
+        self.assertEqual(spans(rows), {identity: [[5, 5]]})
+
+    def test_projection_respects_wire_limits_and_never_changes_the_receipts(self):
+        for protocol in ("chat_completions", "messages", "responses"):
+            cfg = replace(self.cfg, wire_api=protocol)
+            agent, rows = self.investigated(cfg)
+            size = request_size(cfg, rows, agent.schemas)
+            report = dict(budget_bytes=cfg.max_context_bytes, before_bytes=size, after_bytes=size,
+                          compaction_triggered=False)
+            sent = copy.deepcopy(rows)
+            fitted = dict(report)
+            versions = agent.tools.read_versions.snapshot()
+            agent._show_inspected_ranges(sent, fitted, agent.schemas, 2)
+            self.assertTrue(application_origin(sent[-1]))
+            self.assertEqual(sent[:-1], rows)
+            expected = request_size(cfg, sent, agent.schemas)
+            self.assertEqual(fitted["after_bytes"], expected)
+            self.assertEqual(fitted["before_bytes"], expected)
+            for compact in (False, True):
+                agent.compact_context = compact
+                agent.config = replace(cfg, max_context_bytes=2 * (expected - 1), context_trigger_ratio=.5)
+                budget = agent.config.max_context_bytes if compact else expected - 1
+                selected = copy.deepcopy(rows)
+                tight = dict(report, budget_bytes=budget)
+                agent._show_inspected_ranges(selected, tight, agent.schemas, 2)
+                self.assertEqual(selected, rows)
+                self.assertEqual(tight, dict(report, budget_bytes=budget))
+            self.assertEqual(versions, agent.tools.read_versions.snapshot())
+
+    def test_do_not_resurface_stale_or_private_sources_or_override_user_decisions(self):
+        agent, rows = self.investigated(self.cfg)
+
+        def absent(remaining=3, schemas=None):
+            selected = copy.deepcopy(rows)
+            agent._show_inspected_ranges(selected, {}, agent.schemas if schemas is None else schemas, remaining)
+            self.assertEqual(rows, selected)
+
+        for remaining in (0, 1, 5):
+            absent(remaining)
+        absent(schemas=[tool for tool in agent.schemas if tool["function"]["name"] != "edit_lines"])
+        self.target.write_bytes(ORIGINAL + b"changed after last read")
+        absent()
+        self.target.write_bytes(ORIGINAL)
+        rules = self.root / ".sprigignore"
+        rules.write_text("target.txt\n", encoding="utf8")
+        absent()
+        rules.unlink()
+        agent.had_rejected_action = True
+        absent()
+        agent.had_rejected_action = False
+        agent.baseline_status = "passed"
+        absent()
+        agent.baseline_status = "failed"
+        for overrides in (dict(read_only=True, checks=(), check_after_edit=False, check_before_task=False),
+                          dict(check_after_edit=False), dict(check_before_task=False)):
+            agent.config = replace(self.cfg, **overrides)
+            absent()
+        agent.config = self.cfg
+        agent.work_progress.reset_inspections()
+        for step in range(4, 7):
+            agent.work_progress.observe(step, "read_file", {})
+        absent()
+        agent, rows = self.investigated(self.cfg)
+        agent.tools.read_versions.clear()
+        absent()

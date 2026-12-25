@@ -12,7 +12,7 @@ import uuid
 
 from .config import MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
-from .context import failed_checks, prepare_context, request_breakdown, request_size
+from .context import failed_checks, prepare_context, request_breakdown, request_size, visible_read_ranges
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
@@ -1315,13 +1315,52 @@ class Agent:
         if position is None:
             position = len(content)
         messages[0] = {**original, "content": content[:position] + advice + content[position:]}
+        if not self._advice_fits(messages, report, schemas):
+            messages[0] = original
+
+    def _advice_fits(self, messages, report, schemas):
         size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
         if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
                 and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
-            messages[0] = original
-            return
+            return False
         report["before_bytes"] += size - report["after_bytes"]
         report["after_bytes"] = size
+        return True
+
+    def _show_inspected_ranges(self, messages, report, schemas, remaining):
+        """Leave time for check feedback without withdrawing any tools or inventing a new task."""
+        if (not 2 <= remaining <= 4 or not isinstance(self.tools, Tools) or self.config.read_only
+                or not self.config.check_before_task or not self.config.check_after_edit
+                or self.baseline_status != "failed" or self.had_rejected_action
+                or not self.work_progress.only_prolonged_inspection or self.tools.jobs.unsettled()
+                or not {"read_file", "edit_lines"} <= {schema["function"]["name"] for schema in schemas}):
+            return
+        known = dict(self.tools.read_versions.snapshot())
+        candidates = {}
+        for version, spans in visible_read_ranges(messages, self._check_cancelled):
+            source, digest, identity = version
+            if known.get(identity) == (PurePosixPath(source).parts, digest):
+                candidates[version] = spans
+                if len(candidates) == MAX_RESUME_READS:
+                    break
+        if not candidates:
+            return
+        verified = self.tools.verified_read_sources(candidates)
+        coverage = {identity: spans for (path, digest, identity), spans in candidates.items()
+                    if (path, digest) in verified}
+        if not coverage:
+            return
+        # Only opaque application IDs and integers go after tool results.
+        # Keep filenames and file contents out of this application message.
+        note = (f"Application progress, no new user request or approval. Baseline failed. {remaining} further "
+                "responses after this one. For requested implementation, propose the smallest supported "
+                "edit now with edit_lines so you can use check feedback. If blocked, target the specific "
+                "missing evidence. For reviews give findings. Do not guess. Writes and checks need fresh approval. "
+                "Visible line ranges by read_id: " + json.dumps(coverage, **JSON_OPTIONS))
+        if redact(note, self.config.secrets) == note:
+            messages.append(application_message(note))
+            if not self._advice_fits(messages, report, schemas):
+                messages.pop()
 
     def _show_revision_retry(self, messages, report, schemas, index, path, result):
         if result["edit_failure"]["reason"] == "stale_revision":
@@ -1663,6 +1702,8 @@ class Agent:
                 self.emit("[budget] Last response after inspection. Only edit proposals or a text answer are available.")
         else:
             self._repair_tools = None
+            if not recovering_output:
+                self._show_inspected_ranges(messages, report, schemas, remaining)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

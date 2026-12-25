@@ -31,6 +31,7 @@ def _object(text, limit):
 
 
 def _visible_reads(function, message, retained):
+    """Yield each visible version and the metadata for validating its source window."""
     name = function.get("name")
     if name not in {"read_file", "grep", "search", "project_map"}:
         return
@@ -66,7 +67,13 @@ def _visible_reads(function, message, retained):
             continue
         if not matches and (row.get("range_complete") is not True if mode is not None else source != path):
             continue
-        yield source, digest, identity
+        if matches:
+            window = None  # A match receipt is not a complete read window.
+        elif mode is not None:
+            window = (row, {"path": source}, "windows")
+        else:
+            window = (row, arguments, None if name == "read_file" else "read")
+        yield (source, digest, identity), window
 
 
 def _visible_edit_results(function, message):
@@ -163,8 +170,8 @@ def latest_revision_failure(messages):
         return index, path, result
 
 
-def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit_results=False):
-    """Yield observations from closed tool groups in the current request."""
+def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False):
+    """Yield versions with optional read windows from closed groups after the last user request."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     for index in range(len(tail) - 1, -1, -1):
         check_cancelled()
@@ -182,7 +189,15 @@ def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit
         for call, result in reversed(list(zip(calls, results))):
             yield from _visible_reads(call["function"], result, call["id"] in retained)
             if include_edit_results:
-                yield from _visible_edit_results(call["function"], result)
+                for version in _visible_edit_results(call["function"], result):
+                    yield version, None
+
+
+def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit_results=False):
+    """Yield observations from closed tool groups in the current request."""
+    for version, _ in recent_read_results(messages, check_cancelled, retained=retained,
+                                          include_edit_results=include_edit_results):
+        yield version
 
 
 def command_settled(result):
