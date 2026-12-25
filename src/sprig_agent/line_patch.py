@@ -7,7 +7,7 @@ from .search import normalize_read_ranges
 
 HEADER = re.compile(r"@@ -([0-9]{1,7})(?:,([0-9]{1,7}))? \+([0-9]{1,7})(?:,([0-9]{1,7}))? @@(?: .*)?")
 NO_NEWLINE = "\\ No newline at end of file"
-PREFIX_ERROR = "Prefix every line, even blank ones, with space, + or -. You can switch to edits with lines[]."
+PREFIX_ERROR = "Use space for exact context, + or - for changes (even empty lines). Or use edits with lines[]."
 
 # Public diagnostics contain only static advice and coordinates in the proposal.
 CONTEXT_ERRORS = {
@@ -71,7 +71,14 @@ def _anchor_lines(source, old_lines, check):
     return min(filter(bool, anchors.values()), key=len, default=[])[:3]
 
 
-def _context_start(source, old_lines, check, hunk, physical):
+def _prefix_failure(hunk, line):
+    return PatchFailure(f"Patch line {line}. " + PREFIX_ERROR, hunk, "patch_prefix", patch_line=line)
+
+
+def _context_start(source, old_lines, check, hunk, physical, bare_blank):
+    if bare_blank and not any(body.strip() for body, _ in old_lines):
+        # A missing prefix alone must never choose an insertion point.
+        raise _prefix_failure(hunk, bare_blank)
     if any(unterminated for _, unterminated in old_lines[:-1]):
         raise PatchFailure("context hunk requires complete source lines with a single optional EOF marker",
                            hunk, "patch_format")
@@ -88,6 +95,8 @@ def _context_start(source, old_lines, check, hunk, physical):
             raise PatchFailure("context hunk is ambiguous; include more unchanged lines or use a numbered hunk",
                                hunk, "patch_ambiguous", first_matches=matches, total_lines=len(physical))
     if start < 0:
+        if bare_blank:
+            raise _prefix_failure(hunk, bare_blank)
         anchors = _anchor_lines(physical, old_lines, check)
         raise PatchFailure("context hunk not found; reread the exact source lines",
                            hunk, "patch_not_found", anchor_lines=anchors, total_lines=len(physical))
@@ -131,14 +140,21 @@ def parse_edits(text, patch, maximum, check):
             raise PatchFailure("patch cannot mix numbered and context hunks", hunk, "patch_format")
         cursor += 1
         payload = []
+        bare_blank = None
         old_size = new_size = 0
         while cursor < len(lines) and not lines[cursor].startswith('@@'):
             if len(payload) % 256 == 0:
                 check()
             line = lines[cursor]
-            if not line or line[0] not in ' +-':
-                raise PatchFailure(f"Patch line {cursor + 1}. " + PREFIX_ERROR,
-                                   hunk, "patch_prefix", patch_line=cursor + 1)
+            if not line:
+                # Git diff.suppressBlankEmpty omits the space on unchanged empty
+                # lines. Count both sides and verify the original line as usual.
+                if cursor + 1 < len(lines) and lines[cursor + 1] == NO_NEWLINE:
+                    raise _prefix_failure(hunk, cursor + 1)
+                bare_blank = bare_blank or cursor + 1
+                line = " "
+            elif line[0] not in ' +-':
+                raise _prefix_failure(hunk, cursor + 1)
             kind, body = line[0], line[1:]
             old_size += kind != "+"
             new_size += kind != "-"
@@ -155,7 +171,7 @@ def parse_edits(text, patch, maximum, check):
                     issue = "empty_hunk"
                 raise PatchFailure(CONTEXT_ERRORS[issue], hunk, "patch_format",
                                    issue=issue, patch_line=header_line)
-            start = _context_start(context_source, old_lines, check, hunk, source)
+            start = _context_start(context_source, old_lines, check, hunk, source, bare_blank)
             old_count, new_count = old_size, new_size
             target = start + delta
         else:

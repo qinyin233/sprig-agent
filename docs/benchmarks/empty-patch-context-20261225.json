@@ -1,0 +1,169 @@
+{
+  "scope": "Offline, known reference patches passed to Tools in disposable workspaces. Independent fixed acceptance. No model calls.",
+  "platform": "Windows",
+  "python": "3.12.12",
+  "git": "git version 2.45.1.windows.1",
+  "parent_commit": "ea7e65e19d919944c456d0c7ad576e77441c850e",
+  "src_sprig_agent_trees": {
+    "parent": "49ffce53938fe344cc762f5b77f59f2f2f10bc50",
+    "checked": "87e08ab3f25b49a85b5a20e1ea08a28a87ded967"
+  },
+  "diff": {
+    "algorithm": "myers",
+    "context": 3,
+    "normal": "diff.suppressBlankEmpty=false",
+    "suppressed": "diff.suppressBlankEmpty=true",
+    "denied": "suppressed, reject the first preview"
+  },
+  "tasks": {
+    "click": {
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "reference_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "reference_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "patched_workspace_sha256": "ce34a6f2d752168e383480341a1f5848817af6218dcee65aef92b3363cce4b62",
+      "tool": "patch_files",
+      "empty_context_lines": 14,
+      "patches_sha256": {
+        "normal": "1c4f208d314cff88de9c9cbcd5eefc3059690d4f118252c7ec2da5ca47d2053e",
+        "suppressed": "e2c03abd13cc94a559867af10bf4a737fb21f26dede10689f0c58bc534744154"
+      },
+      "runs": [
+        {
+          "version": "parent",
+          "mode": "normal",
+          "prompts": 4,
+          "changed": 4,
+          "denied": false,
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "passed": true,
+          "public_exception_contract": true
+        },
+        {
+          "version": "parent",
+          "mode": "suppressed",
+          "prompts": 0,
+          "changed": 0,
+          "failure": "patch_prefix",
+          "denied": false,
+          "stopped": 2,
+          "collected": 642,
+          "checks_passed": 635,
+          "skipped": 0,
+          "passed": false,
+          "public_exception_contract": false
+        },
+        {
+          "version": "checked",
+          "mode": "normal",
+          "prompts": 4,
+          "changed": 4,
+          "denied": false,
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "passed": true,
+          "public_exception_contract": true
+        },
+        {
+          "version": "checked",
+          "mode": "suppressed",
+          "prompts": 4,
+          "changed": 4,
+          "denied": false,
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "passed": true,
+          "public_exception_contract": true
+        },
+        {
+          "version": "checked",
+          "mode": "denied",
+          "prompts": 1,
+          "changed": 0,
+          "denied": true,
+          "stopped": 1,
+          "collected": 642,
+          "checks_passed": 635,
+          "skipped": 0,
+          "passed": false,
+          "public_exception_contract": false
+        }
+      ]
+    },
+    "requests": {
+      "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+      "reference_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+      "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "reference_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+      "patched_workspace_sha256": "de4148d0fa42a1e7beac562d8f9b386971eeb5a3f2a499b7489783c631ce93e4",
+      "tool": "edit_lines",
+      "empty_context_lines": 2,
+      "patches_sha256": {
+        "normal": "899f139d2f563d715d07065227b2dd38a8b59ec72cda9e701c4bee8a8e192314",
+        "suppressed": "c19040c84a9832830893c5752ad2d01dcb2de4a888bf7dea53c7c1dca5587a00"
+      },
+      "runs": [
+        {
+          "version": "parent",
+          "mode": "normal",
+          "prompts": 1,
+          "changed": 1,
+          "denied": false,
+          "collected": 66,
+          "checks_passed": 66,
+          "skipped": 0,
+          "passed": true
+        },
+        {
+          "version": "parent",
+          "mode": "suppressed",
+          "prompts": 0,
+          "changed": 0,
+          "failure": "patch_prefix",
+          "denied": false,
+          "collected": 66,
+          "checks_passed": 12,
+          "skipped": 0,
+          "passed": false
+        },
+        {
+          "version": "checked",
+          "mode": "normal",
+          "prompts": 1,
+          "changed": 1,
+          "denied": false,
+          "collected": 66,
+          "checks_passed": 66,
+          "skipped": 0,
+          "passed": true
+        },
+        {
+          "version": "checked",
+          "mode": "suppressed",
+          "prompts": 1,
+          "changed": 1,
+          "denied": false,
+          "collected": 66,
+          "checks_passed": 66,
+          "skipped": 0,
+          "passed": true
+        },
+        {
+          "version": "checked",
+          "mode": "denied",
+          "prompts": 1,
+          "changed": 0,
+          "denied": true,
+          "collected": 66,
+          "checks_passed": 12,
+          "skipped": 0,
+          "passed": false
+        }
+      ]
+    }
+  }
+}

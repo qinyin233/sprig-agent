@@ -6,7 +6,7 @@
 {"path":"source.py","read_id":"r0123456789ab-1","patch":"@@ -2,2 +2,3 @@\n-old\n+new\n+insert\n keep\n"}
 ```
 
-补丁最多包含 32 段。每个正文行以空格（上下文）、`-`（删除）或 `+`（增加）开头。空上下文行也要保留空格前缀。
+补丁最多包含 32 段。正文用空格标记原样保留的上下文，用 `-` 标记删除，用 `+` 标记增加。新增空行单写一个 `+`，删除空行单写一个 `-`。原样保留的空行可以只写一个空格，也可以使用 [Git 省略空格的格式](#保留空行)。
 
 用单独一行 `@@` 开始的补丁段按原始文件中的上下文和删除行定位。这些行必须连续且完整，并且在整个已读取版本中只匹配一次。插入时带上相邻的原文。多个段按源文件顺序排列，各段不能重叠。
 
@@ -37,6 +37,31 @@
 明确开启上下文压缩后，已完成且结果明确批准、实际改变同一路径的旧补丁可以和其他成功编辑一样省略参数正文；原始私有历史完整保留。最近窗口、拒绝、失败、无改动、不确定、重复调用身份与未结算结果保持原文。省略标记不包含可重放补丁或新的 `read_id`。
 
 上下文定位的参考实现见固定版本 OpenCode 的 `computeReplacements` 和 `seek`。Sprig 的规则要求精确且唯一匹配，并沿用文件版本检查和逐文件审批。[OpenCode 源码](https://github.com/anomalyco/opencode/blob/9d90d892dcbfc52b47e95b2ea31b8aba877128fd/packages/util/src/patch.ts#L299-L359)
+
+## 保留空行
+
+Git 开启 [`diff.suppressBlankEmpty`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffsuppressBlankEmpty) 后，会省去空上下文行前的空格。[OpenCode 解析补丁](https://github.com/anomalyco/opencode/blob/9d90d892dcbfc52b47e95b2ea31b8aba877128fd/packages/util/src/patch.ts#L241-L248)时也把这样的空行同时计入原文和结果。假设原文是 `old\n\nkeep\n`，以下提案保留中间的空行，结果是 `new\n\nkeep\n`。
+
+```json
+{"path":"source.txt","read_id":"r0123456789ab-1","patch":"@@ -1,3 +1,3 @@\n-old\n+new\n\n keep\n"}
+```
+
+Sprig 逐行校验。空格和制表符属于正文，不能用空行匹配。补丁最后用于结束一行的换行符不额外计行。编号段仍须满足坐标和行数。无编号的 `@@` 段使用这种写法时，原文一侧至少要有一行含非空白字符，且包含空行的整段原文只能匹配一次。缺少定位依据、原文不符或有多处匹配时，预检会拒绝提案。每个文件仍要单独批准。
+
+### 两个仓库的固定补丁对照
+
+只改变 Git 是否省去空行前的空格，分别为 [Click](repository-task-benchmark.md) 的四个文件和 [Requests](requests-task-benchmark.md) 的一个文件生成参考补丁。前者有 14 个空上下文行，后者有 2 个。每次从初始快照开始，按补丁范围读取原文，使用当次的 `read_id`。Click 用 `patch_files` 一次提议四份差异，Requests 用 `edit_lines`。每次结束后在新工作区独立验收。
+
+| 客户端和输入 | Click 写入数 | Click 测试 | 公开异常接口 | Requests 写入数 | Requests 检查 |
+| --- | ---: | ---: | --- | ---: | ---: |
+| [旧版](https://github.com/qinyin233/sprig-agent/commit/ea7e65e19d919944c456d0c7ad576e77441c850e)及新版，带空格，逐份批准 | 4 | 642/642 | 通过 | 1 | 66/66 |
+| 旧版，省去空格，预检失败 | 0 | 635/642 | 失败 | 0 | 12/66 |
+| 新版，省去空格，逐份批准 | 4 | 642/642 | 通过 | 1 | 66/66 |
+| 新版，省去空格，拒绝首份差异 | 0 | 635/642 | 失败 | 0 | 12/66 |
+
+[十次独立验收](benchmarks/empty-patch-context-20261225.json)均为零跳过。旧版在 Click 的第二个文件返回 `patch_prefix`，首份差异也没有进入审批。两种格式获批后的工作区摘要相同。测试在 Windows 上用 Git 2.45.1、Python 3.12.12 运行，使用 `git diff --no-index --unified=3 --diff-algorithm=myers` 从首个编号段头开始提取正文，用 [`digest`](../benchmarks/coding/suite.py) 分别核对补丁和工作区。
+
+这组对照使用已知参考修改，没有调用模型。[一次真实模型运行](live-evaluation-click-single-patch-20261225.md#三次独立的真实运行)也报过 `patch_prefix`，当时未保留补丁正文，无法判断是不是同一种输入。
 
 ## 在一个调用里提议多文件补丁
 
@@ -86,7 +111,7 @@ Sprig 在读写目标文件前先检查文件列表。参数有误时，`changed
 
 当 `edit_lines` 的补丁定位失败时，查看 `edit_failure.hunk` 和 `reason`。段号从 1 开始。多文件补丁还会给出从 1 开始的 `stopped_file`，对应原提案的文件顺序。预检失败时尚未写入任何文件，修正后应重新提交完整提案。若是在审批或写入期间停止，先核对已完成的文件。
 
-`patch_prefix` 表示正文行缺少前缀。`patch_line` 指向补丁文本中的行，行号包含段头。可以补齐前缀，也可以仅将出错文件改用 `edits`，此时须使用原文件的行号。Sprig 不会猜测空行应保留、新增还是删除。如果还有下一轮请求且通过[版本复核](read-bound-edits.md#版本标识失效后如何继续)，模型可以用 `revalidated_read` 中的路径和版本重新提案。最后一轮失败后不会自动重试。
+`patch_prefix` 表示正文行缺少前缀，或无编号段中的空行无法按[原文上下文](#保留空行)确认。`patch_line` 指向补丁文本中的行，行号包含段头。请核对原文并补齐前缀，也可以仅将出错文件改用 `edits`，此时须使用原文件的行号。如果还有下一轮请求且通过[版本复核](read-bound-edits.md#版本标识失效后如何继续)，模型可以用 `revalidated_read` 中的路径和版本重新提案。最后一轮失败后不会自动重试。
 
 例如，第二个文件的第二段要替换 `return False`，而第 3 行和第 10 行都符合条件。Sprig 会拒绝这份提案，并在输出预算允许时给出以下字段。
 

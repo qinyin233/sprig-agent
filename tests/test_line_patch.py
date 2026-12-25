@@ -88,6 +88,54 @@ class LinePatchTests(unittest.TestCase):
         self.assertIn("-same", self.prompts[0])
         self.assertIn("+unique界", self.prompts[0])
 
+    def test_suppressed_empty_context_is_a_physical_line_in_both_hunk_formats(self):
+        for header in ("@@ -1,5 +1,5 @@", "@@"):
+            for ending in ("\n", "\r\n", "\r"):
+                with self.subTest(header=header, ending=repr(ending)):
+                    original = "\ufefftop\n\none\n\nlast\n".replace("\n", ending).encode()
+                    self.path.write_bytes(original)
+                    self.prompts.clear()
+                    patch = header + "\r\n top\r\n\r\n-one\r\n+two\r\n\r\n last\r\n"
+                    result = self.change(patch)
+                    self.assertTrue(result.get("changed"), result)
+                    self.assertEqual(self.path.read_bytes(), original.replace(b"one", b"two"))
+                    self.assertEqual(len(self.prompts), 1)
+                    self.assertIn("-one", self.prompts[0])
+                    self.assertIn("+two", self.prompts[0])
+                    self.assertTrue(self.tools.change_action("undo")["changed"])
+                    self.assertEqual(self.path.read_bytes(), original)
+
+    def test_suppressed_context_preserves_consecutive_blanks_and_counted_coordinates(self):
+        before = "\n\nold\nmiddle\nlast\n\n"
+        patch = "@@ -1,3 +1,4 @@\n\n\n-old\n+new\n+\n@@ -5,2 +6,2 @@\n-last\n+end\n\n"
+        self.assertEqual(apply(before, patch, MAX_FILE, lambda: None), "\n\nnew\n\nmiddle\nend\n\n")
+        # The last newline only terminates the payload. It cannot supply an extra line.
+        self.path.write_bytes(before.encode())
+        failed = self.change(patch[:-1])
+        self.assertEqual(failed["edit_failure"]["reason"], "patch_counts")
+        self.assertEqual(self.path.read_bytes(), before.encode())
+        self.assertFalse(self.prompts)
+
+    def test_bare_empty_context_never_invents_changes_or_skips_source_whitespace(self):
+        for before, patch, reason in (
+            ("old\nend\n", "@@ -1,2 +1,2 @@\n-old\n+private_new\n\n", "patch_mismatch"),
+            ("old\n \n", "@@\n-old\n+private_new\n\n", "patch_prefix"),
+            ("old\n\t\n", "@@ -1,2 +1,2 @@\n-old\n+private_new\n\n", "patch_mismatch"),
+            ("old\n\n", "@@ -1 +1,2 @@\n-old\n+private_new\n\n", "patch_counts"),
+            ("old\n\n", "@@ -1,2 +1 @@\n-old\n+private_new\n\n", "patch_counts"),
+            ("old\n\n", "@@\n\n+private_new\n", "patch_prefix"),
+            ("old\n\n", "@@\n-old\n+private_new\n\n\\ No newline at end of file\n", "patch_prefix"),
+            ("old\n\nold\n\n", "@@\n-old\n+private_new\n\n", "patch_ambiguous"),
+            ("old\n\n", "@@\n-old\nprivate_new\n\n", "patch_prefix"),
+        ):
+            with self.subTest(before=before, patch=patch):
+                self.path.write_bytes(before.encode())
+                result = self.change(patch)
+                self.assertEqual(result["edit_failure"]["reason"], reason)
+                self.assertNotIn("private_new", json.dumps(result))
+                self.assertEqual(self.path.read_bytes(), before.encode())
+                self.assertFalse(self.prompts)
+
     def test_multiple_context_hunks_use_original_source_and_allow_context_anchored_insertion(self):
         self.path.write_bytes(b"head\nfirst\nunchanged\nlast")
         patch = ("@@\n head\n+new\n-first\n@@\n unchanged\n+inserted\n last\n"

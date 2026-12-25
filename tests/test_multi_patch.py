@@ -59,6 +59,43 @@ class MultiPatchTests(unittest.TestCase):
     def live_manifest(self, tools):
         return manifest({path: tools.read_file(path)["read_id"] for path in FILES})
 
+    def test_last_step_can_keep_empty_context_in_a_checked_batch_across_protocols(self):
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                prepare(self.root)
+                paths = ("registry.py", "dispatch.py")
+                for path, ending in zip(paths, (b"\n", b"\r\n")):
+                    target = self.root / path
+                    target.write_bytes(target.read_bytes() + ending + b"NEXT = 1" + ending)
+                expected = [data.replace(b'"old"', b'"new"') for data in self.source()[:2]]
+                check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path\n"
+                         f"assert [Path(p).read_bytes() for p in {paths!r}] == {expected!r}")
+                requests, approvals = [], []
+
+                def propose(payload):
+                    ids = {row["path"]: row["read_id"] for row in values(payload)
+                           if "content" in row and "read_id" in row}
+                    files = [{"path": path, "read_id": ids[path], "patch":
+                              f'{header}\n-{FILES[path]} = "old"\n+{FILES[path]} = "new"\n\n NEXT = 1\n'}
+                             for path, header in zip(paths, ("@@ -1,3 +1,3 @@", "@@"))]
+                    return answer(protocol, stream, calls=[("last", "patch_files", {"files": files})])
+
+                reads = [(f"read{i}", "read_file", {"path": path}) for i, path in enumerate(paths)]
+                with backend(protocol, [answer(protocol, stream, calls=reads), propose], requests, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=stream,
+                                  max_steps=2, max_context_bytes=16384, checks=(check,))
+                    with closing(Tools(cfg, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Change both defaults, keeping the blank lines")
+                self.assertTrue(done)
+                self.assertEqual(len(requests), 2)
+                self.assertTrue(all(request["bytes"] <= 16384 for request in requests))
+                self.assertEqual(tool_result(history, "last")["changed_files"], 2)
+                self.assertEqual(len(approvals), 3)
+                self.assertIn("registry.py", approvals[0])
+                self.assertIn("dispatch.py", approvals[1])
+                self.assertEqual(self.source()[:2], expected)
+
     def test_bad_prefix_can_be_resubmitted_as_lines_without_rereading_or_replaying(self):
         check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
                  "assert 'new' in Path('registry.py').read_text(); "
@@ -119,6 +156,32 @@ class MultiPatchTests(unittest.TestCase):
                 self.assertEqual(agent.runtime_snapshot()["work"]["edit_outcomes"],
                                  {"preflight_failed": 1, "changed": 1})
                 self.assertEqual(self.source()[2], original[2])
+
+    def test_suppressed_blanks_must_be_present_before_approval_and_still_require_consent(self):
+        source = self.root / "dispatch.py"
+        source.write_bytes(source.read_bytes() + b"\r\n")
+        original = self.source()
+        approvals = []
+        with closing(Tools(self.config, lambda prompt: approvals.append(prompt) or False)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            second["patch"] += "\n"
+            wrong = {**second, "patch": second["patch"] + "\n"}
+            rejected = tools.execute("patch_files", {"files": [first, wrong]})
+            self.assertEqual(rejected["edit_failure"]["reason"], "patch_prefix")
+            self.assertEqual((rejected["stopped_file"], rejected["changed_files"]), (2, 0))
+            self.assertFalse(approvals)
+            denied = tools.execute("patch_files", {"files": [second, first]})
+            self.assertEqual(len(approvals), 1)
+            self.assertIn("dispatch.py", approvals[0])
+            self.assertFalse(denied["approved"])
+            self.assertEqual(denied["changed_files"], 0)
+            self.assertEqual(self.source(), original)
+            source.write_bytes(original[1] + b"# external change\r\n")
+            stale = tools.execute("patch_files", {"files": [first, second]})
+            self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+            self.assertEqual((stale["stopped_file"], stale["changed_files"]), (2, 0))
+            self.assertEqual(len(approvals), 1)
+            self.assertEqual(self.source()[0], original[0])
 
     def test_bad_manifests_give_bounded_corrections_without_preflight_or_writes(self):
         original = self.source()
