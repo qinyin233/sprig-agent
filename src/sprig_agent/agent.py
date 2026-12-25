@@ -19,7 +19,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
-from .revisions import (MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
+from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
                         latest_revision_failure, recent_visible_reads)
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
@@ -1377,7 +1377,7 @@ class Agent:
         def offer(identity):
             retry = {"path": path, "read_id": identity}
             value = {**result, "revalidated_read": retry}
-            if result["edit_failure"]["reason"] not in ("edit_arguments", "missing_line_ending"):
+            if result["edit_failure"]["reason"] not in ("edit_arguments", *EDIT_FORMAT_FAILURES):
                 value["error"] = "Rejected. Propose a new edit only for observed lines. Fresh approval required."
                 value.pop("detail", None)  # The original diagnostic may direct a redundant reread.
             if (redact(value, self.config.secrets) != value

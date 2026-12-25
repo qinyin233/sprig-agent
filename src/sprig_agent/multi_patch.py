@@ -25,24 +25,30 @@ def patch_set(files):
     """Validate the manifest without reading, resolving or modifying files."""
     if not isinstance(files, list):
         raise _ManifestError("files_array", f"Send files as a JSON array of 1-{MAX_BATCH_FILES} objects "
-                            "with path, read_id and patch.")
+                            "with path, read_id and either edits or patch.")
     if not files:
         raise _ManifestError("empty_files", f"Supply 1-{MAX_BATCH_FILES} distinct files in the files array.")
     if len(files) > MAX_BATCH_FILES:
         raise _ManifestError("too_many_files", f"Use at most {MAX_BATCH_FILES} distinct files per patch_files call.")
     paths = set()
     for index, entry in enumerate(files, 1):
-        if not isinstance(entry, dict) or set(entry) != {"path", "read_id", "patch"}:
-            raise _ManifestError("file_entry", "requires exactly path, read_id and patch.", index)
+        if not isinstance(entry, dict) or entry.keys() not in (
+                {"path", "read_id", "patch"}, {"path", "read_id", "edits"}):
+            raise _ManifestError("file_entry", "requires path, read_id and exactly one of edits or patch.", index)
         if not isinstance(entry["path"], str) or not 1 <= len(entry["path"]) <= 4096:
             raise _ManifestError("file_path", "requires a nonempty path of at most 4096 characters.", index)
         if not valid_read_id(entry["read_id"]):
             raise _ManifestError("read_id", "requires a read_id from a current read of this file.", index)
-        if not isinstance(entry["patch"], str) or not entry["patch"]:
+        if "edits" in entry:
+            # Validate each replacement in edit_lines preflight, exactly as
+            # for independent calls. Never guess a conversion from patch text.
+            if not isinstance(entry["edits"], list) or not entry["edits"]:
+                raise _ManifestError("file_entry", "requires a nonempty array of edits.", index)
+        elif not isinstance(entry["patch"], str) or not entry["patch"]:
             raise _ManifestError("patch_text", "requires nonempty patch text with @@ hunks.", index)
         key = path_key(PurePosixPath(entry["path"]).parts)
         if key in paths:
-            raise _ManifestError("duplicate_path", "repeats an earlier target. Combine its hunks into one patch.", index)
+            raise _ManifestError("duplicate_path", "repeats a target. Combine its changes in one entry.", index)
         paths.add(key)
     return files
 

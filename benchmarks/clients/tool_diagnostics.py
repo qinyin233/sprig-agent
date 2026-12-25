@@ -69,7 +69,8 @@ class ToolDiagnostics:
                     summary[key] = result[key]
         if name in {"edit_file", "edit_lines", "patch_files"} and isinstance(failure, dict):
             if isinstance(failure.get("reason"), str) and failure["reason"] in {
-                    "edit_arguments", "missing_line_ending", "missing_revision", "invalid_revision", "unknown_read_id",
+                    "edit_arguments", "missing_line_ending", "duplicate_bom",
+                    "missing_revision", "invalid_revision", "unknown_read_id",
                     "stale_revision", "patch_ambiguous",
                     "patch_not_found", "patch_mismatch", "patch_counts", "patch_prefix", "patch_coordinates", "patch_format"}:
                 summary["edit_failure_reason"] = failure["reason"]

@@ -5,6 +5,12 @@ import io
 _ENDING_LABELS = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}
 
 
+class DuplicateBOM(ValueError):
+    def __init__(self):
+        self.details = {"reason": "duplicate_bom"}
+        super().__init__("Duplicate UTF-8 BOM. Omit the extra leading U+FEFF. Line edits preserve the file marker.")
+
+
 class LineEndingFailure(ValueError):
     """Identify the rejected edit without returning any file or proposal text."""
 
@@ -120,4 +126,9 @@ def replace_lines(text, edits, check_cancelled, *, review=None):
         written, last = prefix_size + len(new), new[-1] if new else prefix_last
         end = stop
     chunks.append(text[end:])
-    return "".join(chunks)
+    result = "".join(chunks)
+    # The file marker is outside the line ranges. Check the assembled result
+    # so adjacent edits cannot reintroduce it after a deletion.
+    if result.startswith("\ufeff\ufeff") and not text.startswith("\ufeff\ufeff"):
+        raise DuplicateBOM()
+    return result

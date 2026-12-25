@@ -59,6 +59,67 @@ class MultiPatchTests(unittest.TestCase):
     def live_manifest(self, tools):
         return manifest({path: tools.read_file(path)["read_id"] for path in FILES})
 
+    def test_bad_prefix_can_be_resubmitted_as_lines_without_rereading_or_replaying(self):
+        check = (sys.executable, "-I", "-B", "-c", "from pathlib import Path; "
+                 "assert 'new' in Path('registry.py').read_text(); "
+                 "assert Path('dispatch.py').read_bytes() == b'COMMAND = \"new\"\\r\\n\\r\\nNEXT = 1\\r\\n'")
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                prepare(self.root)
+                original = self.source()
+                requests, approvals, entries, emitted = [], [], [], []
+
+                def malformed(payload):
+                    ids = {row["path"]: row["read_id"] for row in values(payload)
+                           if "content" in row and "read_id" in row}
+                    entries.extend(manifest(ids)[:2])
+                    entries[1]["patch"] += "\n+NEXT = 1\n"
+                    return answer(protocol, stream, calls=[("bad", "patch_files", {"files": entries})])
+
+                def correct(payload):
+                    self.assertEqual(approvals, [])
+                    self.assertEqual(self.source(), original)
+                    failed = next(row for row in values(payload) if row.get("stopped_file") == 2)
+                    self.assertEqual(failed["edit_failure"]["reason"], "patch_prefix")
+                    self.assertEqual(failed["edit_failure"]["patch_line"], 4)
+                    self.assertIn("edits", failed["detail"])
+                    self.assertTrue(any("[patch] File 2, hunk 1, patch line 4." in text for text in emitted))
+                    self.assertEqual(failed["revalidated_read"]["path"], "dispatch.py")
+                    key = "input_schema" if protocol == "messages" else "parameters"
+                    specs = {t["name"]: t[key]["properties"] for t in
+                             (tool.get("function", tool) for tool in payload["tools"])}
+                    item = specs["patch_files"]["files"]["items"]
+                    self.assertEqual(set(item["required"]), {"path", "read_id"})
+                    single = specs["edit_lines"]["edits"]
+                    self.assertEqual(set(single["items"]["properties"]), {"start_line", "end_line", "new", "lines"})
+                    self.assertEqual(item["properties"]["edits"], {**single, "items": {"type": "object"}})
+                    entry = dict(failed["revalidated_read"])
+                    entry["edits"] = [{"start_line": 1, "end_line": 1, "lines": ['COMMAND = "new"', "", "NEXT = 1"]}]
+                    return answer(protocol, stream, calls=[("mixed", "patch_files", {"files": [entries[0], entry]})])
+
+                reads = [(f"read{i}", "read_file", {"path": path}) for i, path in enumerate(FILES)]
+                replies = [answer(protocol, stream, calls=reads), malformed, correct]
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=stream,
+                                  max_steps=3, max_context_bytes=16384, checks=(check,))
+                    with closing(Tools(cfg, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, emitted.append)
+                        history, done = agent.run("Update registry and dispatch together")
+                        self.assertEqual(len(tools.history.state["records"]), 2)
+                self.assertTrue(done)
+                self.assertEqual(len(requests), 3)
+                self.assertTrue(all(request["bytes"] <= cfg.max_context_bytes for request in requests))
+                self.assertEqual(len(approvals), 3)
+                self.assertIn("registry.py", approvals[0])
+                self.assertIn("dispatch.py", approvals[1])
+                self.assertIn("+NEXT = 1", approvals[1])
+                self.assertEqual(tool_result(history, "bad")["changed_files"], 0)
+                self.assertNotIn("revalidated_read", json.dumps(history))
+                self.assertEqual(tool_result(history, "mixed")["changed_files"], 2)
+                self.assertEqual(agent.runtime_snapshot()["work"]["edit_outcomes"],
+                                 {"preflight_failed": 1, "changed": 1})
+                self.assertEqual(self.source()[2], original[2])
+
     def test_bad_manifests_give_bounded_corrections_without_preflight_or_writes(self):
         original = self.source()
         with closing(Tools(replace(self.config, max_output=256), self.fail)) as tools:
@@ -69,6 +130,9 @@ class MultiPatchTests(unittest.TestCase):
                 ({"files": json.dumps([first, second])}, "files_array", None),
                 ({"files": []}, "empty_files", None),
                 ({"files": [{"path": first["path"]}]}, "file_entry", 1),
+                ({"files": [{**first, "edits": []}]}, "file_entry", 1),
+                ({"files": [{"path": first["path"], "read_id": first["read_id"], "edits": []}]}, "file_entry", 1),
+                ({"files": [{"path": first["path"], "read_id": first["read_id"], "edits": private}]}, "file_entry", 1),
                 ({"files": [first] * 17}, "too_many_files", None),
                 ({"files": [first, {**second, private: True}]}, "file_entry", 2),
                 ({"files": [first, {**second, "path": None}]}, "file_path", 2),
@@ -92,6 +156,83 @@ class MultiPatchTests(unittest.TestCase):
                         self.assertNotIn(value, raw)
             self.assertEqual(self.source(), original)
             self.assertEqual(tools.review_changes()["records"], [])
+
+    def test_invalid_or_stale_line_edits_in_last_file_stop_all_previews_before_approval(self):
+        original = self.source()
+        with closing(Tools(replace(self.config, max_output=256), self.fail)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            second.pop("patch")
+            row = {"start_line": 1, "end_line": 1, "lines": ["private-new-content"]}
+            for changes in ([row, row], [dict(row, start_line=True)], [dict(row, end_line=2)],
+                            [dict(row, lines=["private-new-content\n"])], [dict(row, new="also literal")],
+                            [row] * 33, [dict(row, lines=["x" * (512 * 1024)])]):
+                failed = tools.execute("patch_files", {"files": [first, {**second, "edits": changes}]})
+                self.assertEqual((failed["stopped_file"], failed["changed_files"]), (2, 0))
+                self.assertNotIn("batch_id", failed)
+                self.assertNotIn("private-new-content", json.dumps(failed))
+                self.assertLessEqual(len(json.dumps(failed).encode()), 256)
+                self.assertIsNone(tools._edit_batch)
+            self.assertEqual(self.source(), original)
+            (self.root / "dispatch.py").write_bytes(b'external change\n')
+            failed = tools.execute("patch_files", {"files": [first, {**second, "edits": [row]}]})
+            self.assertEqual(failed["edit_failure"]["reason"], "stale_revision")
+            self.assertEqual(self.source()[0], original[0])
+            self.assertEqual(tools.history.state["records"], [])
+
+    def test_repeated_bom_in_second_file_blocks_batch_until_a_fresh_proposal(self):
+        path = self.root / "dispatch.py"
+        path.write_bytes(b'\xef\xbb\xbfCOMMAND = "old"\r\nSIZE = 3\r\n')
+        original, approvals = self.source(), []
+        with closing(Tools(self.config, lambda prompt: approvals.append(prompt) or True)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            second.pop("patch")
+            for body in ({"lines": ['\ufeffCOMMAND = "new"', "", "# selected"]},
+                         {"new": '\ufeffCOMMAND = "new"\r\n\r\n# selected\r\n'}):
+                edit = {"start_line": 1, "end_line": 1, **body}
+                failed = tools.execute("patch_files", {"files": [first, {**second, "edits": [edit]}]})
+                self.assertEqual(approvals, [])
+                self.assertEqual(self.source(), original)
+                self.assertEqual((failed["stopped_file"], failed["changed_files"]), (2, 0))
+                self.assertEqual(failed["edit_failure"], {"reason": "duplicate_bom", "source": "read_id"})
+                self.assertIn("U+FEFF", failed["detail"])
+                self.assertNotIn("selected", json.dumps(failed))
+                self.assertEqual(tools.history.state["records"], [])
+            second["edits"] = [{"start_line": 1, "end_line": 1, "lines": ['COMMAND = "new"', "", "# selected"]}]
+            self.assertEqual(tools.execute("patch_files", {"files": [first, second]})["changed_files"], 2)
+            self.assertEqual(len(approvals), 2)
+            self.assertEqual(path.read_bytes(), b'\xef\xbb\xbfCOMMAND = "new"\r\n\r\n# selected\r\nSIZE = 3\r\n')
+
+    def test_structured_batch_uses_original_coordinates_and_only_compacts_valid_complete_edits(self):
+        path = self.root / "registry.py"
+        path.write_bytes(b"\xef\xbb\xbfstart\r\nmiddle\r\nend")
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            first.pop("patch")
+            second.pop("patch")
+            first["edits"] = [{"start_line": 3, "end_line": 3, "new": "tail"},
+                              {"start_line": 1, "end_line": 0, "lines": ["头", ""]},
+                              {"start_line": 2, "end_line": 2, "lines": []}]
+            second["edits"] = [{"start_line": 1, "end_line": 1, "lines": ["changed"]}]
+            args = {"files": [first, second]}
+            result = tools.execute("patch_files", args)
+            self.assertEqual(result["changed_files"], 2)
+            self.assertEqual(path.read_bytes(), "\ufeff头\r\n\r\nstart\r\ntail".encode())
+            self.assertEqual(self.source()[1], b'changed\r\n')
+            for valid in (True, False):
+                if not valid:
+                    second["edits"][0]["lines"] = ["bad\nline"]
+                history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"},
+                           call("group", "patch_files", args),
+                           {"role": "tool", "tool_call_id": "group", "content": json.dumps(result)},
+                           *({"role": "user", "content": "Later"} for _ in range(8))]
+                projected, _ = prepare_context(self.config, history, [], compact=True, force=True)
+                body = json.loads(projected[2]["tool_calls"][0]["function"]["arguments"])
+                self.assertEqual(body.get("completed_files"), 2 if valid else None)
+                self.assertEqual(json.loads(history[2]["tool_calls"][0]["function"]["arguments"]), args)
+                if valid:
+                    self.assertIn("error", tools.execute("patch_files", body))
+                else:
+                    self.assertEqual(body, args)
 
     def test_invalid_last_patch_or_stale_id_never_opens_first_approval(self):
         approvals = []
@@ -754,6 +895,12 @@ class MultiPatchTuiTests(unittest.IsolatedAsyncioTestCase):
     click = ui.TuiTests.click
 
     async def test_real_tui_dispatch_opens_each_approval_and_keeps_rejected_suffix_untouched(self):
+        await self.review_batch(structured=False)
+
+    async def test_structured_proposal_still_asks_for_each_file_and_respects_escape(self):
+        await self.review_batch(structured=True)
+
+    async def review_batch(self, *, structured):
         prepare(self.root)
         protocol, captured = "responses", []
         reads = [(f"read-{index}", "read_file", {"path": path}) for index, path in enumerate(FILES)]
@@ -761,7 +908,13 @@ class MultiPatchTuiTests(unittest.IsolatedAsyncioTestCase):
         def patch(payload):
             identities = {item["path"]: item["read_id"] for item in values(payload)
                           if isinstance(item.get("read_id"), str) and item.get("path") in FILES}
-            return answer(protocol, True, calls=[("group", "patch_files", {"files": manifest(identities)})])
+            entries = manifest(identities)
+            if structured:
+                for entry in entries[:2]:
+                    entry.pop("patch")
+                    entry["edits"] = [{"start_line": 1, "end_line": 1,
+                                       "lines": [FILES[entry["path"]] + ' = "new"']}]
+            return answer(protocol, True, calls=[("group", "patch_files", {"files": entries})])
 
         scripted = [answer(protocol, True, calls=reads), patch, answer(protocol, True, text="Reviewed")]
         with backend(protocol, scripted, captured, stream=True) as url:

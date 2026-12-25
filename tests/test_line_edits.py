@@ -51,6 +51,24 @@ class LineEditTests(unittest.TestCase):
         self.assertTrue(self.tools.change_action("redo")["changed"])
         self.assertEqual(self.path.read_bytes(), expected)
 
+    def test_reject_new_duplicate_file_marker_without_stripping_intentional_content(self):
+        for original, patch in (("\ufefffirst\n", "@@\n-first\n+\ufeffnew\n"),
+                                ("first\n", "@@\n-first\n+\ufeff\ufeffnew\n"),
+                                ("\ufeff", "@@ -0,0 +1 @@\n+\ufeffnew\n")):
+            self.path.write_bytes(original.encode())
+            identity = self.tools.read_file("source.txt")["read_id"]
+            result = self.tools.execute("edit_lines", {"path": "source.txt", "read_id": identity, "patch": patch})
+            self.assertEqual(self.prompts, [])
+            self.assertEqual(result["edit_failure"]["reason"], "duplicate_bom")
+            self.assertEqual(self.path.read_bytes(), original.encode())
+        for prefix in ("", "\ufeff", "\ufeff\ufeff"):
+            self.path.write_bytes((prefix + "first\nlast\n").encode())
+            identity = self.tools.read_file("source.txt")["read_id"]
+            result = self.tools.execute("edit_lines", {"path": "source.txt", "read_id": identity,
+                "edits": [{"start_line": 2, "end_line": 2, "lines": ["\ufeffinside"]}]})
+            self.assertTrue(result["changed"])
+            self.assertEqual(self.path.read_bytes(), (prefix + "first\n\ufeffinside\n").encode())
+
     def test_whole_line_edit_cannot_splice_following_source_before_approval(self):
         original = b"class Old:\n    pass\n\nclass Keep:\n    pass\n"
         self.path.write_bytes(original)

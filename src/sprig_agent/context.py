@@ -793,9 +793,13 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 if arguments is None or set(arguments) != {"files"}:
                     continue
                 try:
-                    total = len(patch_set(arguments["files"]))
+                    files = patch_set(arguments["files"])
                 except ValueError:
                     continue
+                if any("edits" in entry and not edit_path(entry, by_line=True, check_cancelled=check_cancelled)
+                       for entry in files):
+                    continue
+                total = len(files)
                 changed, unchanged = result.get("changed_files"), result.get("unchanged_files")
                 if (result.get("requested_files") == total and type(changed) is int and type(unchanged) is int
                         and 0 < changed <= total and 0 <= unchanged and changed + unchanged == total):

@@ -43,7 +43,7 @@ from .lsp import LanguageServers
 from .lsp_client import LspError
 from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
-from .line_edits import LineEndingFailure, replace_lines, validate_edits
+from .line_edits import DuplicateBOM, LineEndingFailure, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
@@ -81,6 +81,14 @@ def schema(name, description, properties, required=()):
 
 
 STRING = {"type": "string"}
+LINE_EDITS_SCHEMA = {
+    "type": "array", "minItems": 1, "maxItems": MAX_EDITS,
+    "items": {"type": "object", "properties": {
+        "start_line": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "end_line": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "new": STRING, "lines": {"type": "array", "items": STRING}},
+        "required": ["start_line", "end_line"], "additionalProperties": False},
+}
 COMMAND_PLATFORM = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}.get(sys.platform, "POSIX")
 GREP_SYMBOL_HELP = ". symbols: enclosing code"
 TOOL_SCHEMAS = [
@@ -114,15 +122,9 @@ TOOL_SCHEMAS = [
             "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
                       "items": {"type": "object", "properties": {"old": STRING, "new": STRING},
                                 "required": ["old", "new"], "additionalProperties": False}}}, ["path"]),
-    schema("edit_lines", "1-based incl. Insert end=start-1. lines[] adds EOL. new needs EOL midfile. @@ exact/numbered.",
+    schema("edit_lines", "1-based incl. Insert end=start-1. lines[] adds EOL. new needs EOL midfile. Or @@ patch.",
            {"path": STRING, "read_id": {"type": "string", "pattern": READ_ID_PATTERN, "maxLength": 64},
-            "patch": STRING,
-            "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
-                           "items": {"type": "object", "properties": {
-                               "start_line": {"type": "integer", "minimum": 1, "maximum": 1000000},
-                               "end_line": {"type": "integer", "minimum": 0, "maximum": 1000000},
-                               "new": STRING, "lines": {"type": "array", "items": STRING}},
-                               "required": ["start_line", "end_line"], "additionalProperties": False}}}, ["path", "read_id"]),
+            "edits": LINE_EDITS_SCHEMA, "patch": STRING}, ["path", "read_id"]),
     schema("update_plan", "<=1 in_progress. [] clears. No approval or proof.",
            {"plan": {"type": "array", "maxItems": 16, "items": {"type": "object", "properties": {
                "step": {"type": "string", "minLength": 1, "maxLength": 256},
@@ -143,12 +145,16 @@ GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: H
                          {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
                           "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
-PATCH_FILES_SCHEMA = schema("patch_files", f"Send files as a JSON array for 1-{MAX_BATCH_FILES} distinct paths. "
-                            "Preflight all, approve each diff. Bare @@ needs unique original lines and a change. No headers or fences. "
-                            "Replace\n@@\n-old\n+new\nInsert\n@@\n existing\n+added",
-                            {"files": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_FILES, "items": {
-                                "type": "object", "properties": {"path": STRING, "read_id": STRING, "patch": STRING},
-                                "required": ["path", "read_id", "patch"], "additionalProperties": False}}}, ["files"])
+# patch_files always accompanies edit_lines. Describe each replacement once
+# on the wire, leaving room for the actual source and historical log pages.
+PATCH_FILES_SCHEMA = schema(
+    "patch_files", "Per path use edits as in edit_lines or patch. Preflight all, approve each. "
+    "@@ needs unique old lines.\n@@\n-old\n+new\n@@\n existing\n+added",
+    {"files": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_FILES, "items": {
+        "type": "object", "properties": {
+            "path": STRING, "read_id": STRING, "patch": STRING,
+            "edits": {**LINE_EDITS_SCHEMA, "items": {"type": "object"}}},
+        "required": ["path", "read_id"], "additionalProperties": False}}}, ["files"])
 
 
 def configured_schema(config, template):
@@ -2497,7 +2503,7 @@ class Tools:
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
         try:
             result = self._edit_file(path, sha256=digest, line_edits=edits, line_patch=patch, read_id=read_id)
-        except (PatchFailure, LineEndingFailure) as failure:
+        except (PatchFailure, LineEndingFailure, DuplicateBOM) as failure:
             if isinstance(failure, LineEndingFailure) and patch is not _MISSING:
                 # Parsed hunks correspond one-to-one to replacements. A patch has no new/lines fields.
                 failure = PatchFailure("Check the hunk's line ending and EOF marker to avoid joining lines.",

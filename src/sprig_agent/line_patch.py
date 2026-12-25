@@ -7,6 +7,7 @@ from .search import normalize_read_ranges
 
 HEADER = re.compile(r"@@ -([0-9]{1,7})(?:,([0-9]{1,7}))? \+([0-9]{1,7})(?:,([0-9]{1,7}))? @@(?: .*)?")
 NO_NEWLINE = "\\ No newline at end of file"
+PREFIX_ERROR = "Prefix every line, even blank ones, with space, + or -. You can switch to edits with lines[]."
 
 # Public diagnostics contain only static advice and coordinates in the proposal.
 CONTEXT_ERRORS = {
@@ -20,14 +21,19 @@ CONTEXT_ERRORS = {
 
 def patch_format_hint(result):
     failure = result.get("edit_failure")
-    if not isinstance(failure, dict) or failure.get("reason") != "patch_format":
+    if not isinstance(failure, dict):
         return
     issue = failure.get("issue")
+    if failure.get("reason") == "patch_prefix":
+        hint = PREFIX_ERROR
+    elif failure.get("reason") == "patch_format" and isinstance(issue, str) and issue in CONTEXT_ERRORS:
+        hint = CONTEXT_ERRORS[issue]
+    else:
+        return
     positions = (result.get("stopped_file"), failure.get("hunk"), failure.get("patch_line"))
-    if (isinstance(issue, str) and issue in CONTEXT_ERRORS
-            and all(type(n) is int and 1 <= n <= 1_000_000 for n in positions)):
+    if all(type(n) is int and 1 <= n <= 1_000_000 for n in positions):
         file, hunk, line = positions
-        return f"[patch] File {file}, hunk {hunk}, patch line {line}. " + CONTEXT_ERRORS[issue]
+        return f"[patch] File {file}, hunk {hunk}, patch line {line}. " + hint
 
 
 class PatchFailure(ValueError):
@@ -131,7 +137,7 @@ def parse_edits(text, patch, maximum, check):
                 check()
             line = lines[cursor]
             if not line or line[0] not in ' +-':
-                raise PatchFailure('each patch line requires a space, + or - prefix',
+                raise PatchFailure(f"Patch line {cursor + 1}. " + PREFIX_ERROR,
                                    hunk, "patch_prefix", patch_line=cursor + 1)
             kind, body = line[0], line[1:]
             old_size += kind != "+"

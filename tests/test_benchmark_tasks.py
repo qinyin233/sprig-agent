@@ -414,14 +414,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["tools"][1]["diagnostics"]["added_line_endings"], 1)
         self.assertNotIn("sorted(routes", json.dumps(report))
 
-    def test_missing_line_ending_diagnostic_records_only_the_known_category_and_source(self):
+    def test_line_format_diagnostics_record_only_the_known_category_and_source(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics
-        row = ToolDiagnostics().record("edit_lines", {}, {"error": "private-error", "edit_failure": {
-            "reason": "missing_line_ending", "source": "read_id", "edge": "private", "eol": "private", "index": 3}})
-        self.assertEqual(row["edit_failure_reason"], "missing_line_ending")
-        self.assertEqual(row["revision_source"], "read_id")
-        self.assertNotIn("private", json.dumps(row))
-        self.assertNotIn("index", row)
+        for tool, reason in (("edit_lines", "missing_line_ending"), ("patch_files", "duplicate_bom")):
+            row = ToolDiagnostics().record(tool, {}, {"error": "private-error", "edit_failure": {
+                "reason": reason, "source": "read_id", "edge": "private", "eol": "private", "index": 3}})
+            self.assertEqual(row["edit_failure_reason"], reason)
+            self.assertEqual(row["revision_source"], "read_id")
+            self.assertNotIn("private", json.dumps(row))
+            self.assertNotIn("index", row)
 
     def test_line_ending_review_diagnostics_report_only_a_bounded_count_on_success(self):
         from benchmarks.clients.tool_diagnostics import ToolDiagnostics

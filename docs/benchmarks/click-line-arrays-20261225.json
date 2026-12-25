@@ -1,0 +1,219 @@
+{
+  "sprig_agent_git_tree": "0c35615be02088b021078133fe2ff4492d1b1d26",
+  "python": "3.12.12",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "repository": "pallets/click",
+  "snapshot_files": 52,
+  "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+  "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+  "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+  "acceptance_pytest": "8.4.2",
+  "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+  "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+  "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+  "calibration": [
+    {
+      "phase": "base",
+      "collected": 642,
+      "checks_passed": 635,
+      "skipped": 0,
+      "public_exception_contract": false
+    },
+    {
+      "phase": "reference",
+      "collected": 642,
+      "checks_passed": 642,
+      "skipped": 0,
+      "public_exception_contract": true
+    }
+  ],
+  "fixed_reference_only": {
+    "model_requests": 0,
+    "verifier_sha256": "642c222308305ee6ba166242bc4c16109b78ce55a8977da0b948be4f9412bdfc",
+    "form": "JSON file list excluding read_id, sorted keys, ASCII escapes, compact separators, SHA-256",
+    "first_proposal_sha256": "e0d79f5087ab7f284b1d1c49465d96fe73d2df808b13de52b661a5c6ec1f2bab",
+    "first_rejection": {
+      "failure": {"source": "read_id", "hunk": 1, "reason": "patch_prefix", "patch_line": 8},
+      "changed_files": 0,
+      "stopped_file": 4,
+      "revalidated_read": true
+    },
+    "all_verifiers_intact": true,
+    "round_8": {
+      "repeat": {
+        "final_proposal_sha256": "e0d79f5087ab7f284b1d1c49465d96fe73d2df808b13de52b661a5c6ec1f2bab",
+        "request_bytes": [12652, 13937, 15908, 20529, 22678, 24153, 22210, 31291],
+        "independent_post_check": {
+          "status": "failed",
+          "collected": 642,
+          "checks_passed": 635,
+          "skipped": 0,
+          "public_exception_contract": false
+        },
+        "approved_writes": 0,
+        "approved_checks": 2,
+        "first_change_step": null,
+        "edit_outcomes": {"preflight_failed": 2}
+      },
+      "patch": {
+        "final_proposal_sha256": "6909d71c16dffdfefd97b577f4be918cb09cced09b29ae091421b4e35bcc12da",
+        "request_bytes": [12652, 13937, 15908, 20529, 22678, 24153, 22210, 31291],
+        "independent_post_check": {
+          "status": "passed",
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "public_exception_contract": true
+        },
+        "approved_writes": 4,
+        "approved_checks": 3,
+        "first_change_step": 8,
+        "edit_outcomes": {"preflight_failed": 1, "changed": 1}
+      },
+      "lines": {
+        "final_proposal_sha256": "c229bad2e31ff0d43991b7f1ab0478b282d70f39b4d1f2ef12ebc1c315419e3d",
+        "request_bytes": [12652, 13937, 15908, 20529, 22678, 24153, 22210, 31291],
+        "independent_post_check": {
+          "status": "passed",
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "public_exception_contract": true
+        },
+        "approved_writes": 4,
+        "approved_checks": 3,
+        "first_change_step": 8,
+        "edit_outcomes": {"preflight_failed": 1, "changed": 1}
+      }
+    },
+    "before_schema_compaction_request_bytes": [12652, 13937, 16340, 20961, 23110, 24585, 22642, 31723]
+  },
+  "live_provider": "USTC",
+  "live_settings": {
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_steps": 8,
+    "generation_options": {"max_tokens": 4096},
+    "max_context_bytes": 131072,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "request_timeout_seconds": 120.0,
+    "request_deadline_seconds": 180.0,
+    "command_timeout_seconds": 60.0
+  },
+  "live_click": [
+    {
+      "sprig_agent_git_tree": "9273853a428e3260089c6c1022c4ed6eeda80800",
+      "verifier_sha256": "a385bba4c70a7c654345a4e98e07d21fdf1b82a7622da01a10db7ceb1ae57266",
+      "recorded_at_utc": "2026-12-25T08:15:24.875688+00:00",
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "verifier_intact": true,
+      "baseline_status": "failed",
+      "work": {
+        "model_responses": 3,
+        "inspection_calls": 10,
+        "command_proposals": 0,
+        "edit_proposals": 0,
+        "first_change_step": null
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "rounds": [
+        {"http_status": 200, "request_bytes": 12663, "calls": ["list_files", "grep", "grep"]},
+        {"http_status": 200, "request_bytes": 19976, "calls": ["read_file", "read_file", "grep"]},
+        {"http_status": 200, "request_bytes": 39953, "calls": ["read_file", "read_file", "read_file", "grep"]},
+        {"http_status": 503, "request_bytes": 59083, "calls": [], "error": "http_error"}
+      ],
+      "usage": {
+        "prompt_tokens": {"known_requests": 3, "unknown_requests": 1, "reported_sum": 20191},
+        "completion_tokens": {"known_requests": 3, "unknown_requests": 1, "reported_sum": 1704}
+      },
+      "verified_unchanged_files": 52
+    },
+    {
+      "sprig_agent_git_tree": "57b24c7e97a9d8a9848569d355d4e2c341a2813c",
+      "verifier_sha256": "debc24ecf11baab46b25da0892ce02325c53b0d244a90df734b9debda47dd120",
+      "recorded_at_utc": "2026-12-25T08:28:32.836597+00:00",
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "verifier_intact": true,
+      "baseline_status": "failed",
+      "work": {
+        "model_responses": 3,
+        "inspection_calls": 11,
+        "command_proposals": 0,
+        "edit_proposals": 0,
+        "first_change_step": null
+      },
+      "independent_post_check": {
+        "status": "failed",
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "rounds": [
+        {"http_status": 200, "request_bytes": 12663, "calls": ["list_files", "grep"]},
+        {
+          "http_status": 200,
+          "request_bytes": 21099,
+          "calls": ["read_file", "read_file", "read_file", "read_file", "grep"]
+        },
+        {"http_status": 200, "request_bytes": 63264, "calls": ["grep", "read_file", "read_file", "read_file"]},
+        {"http_status": null, "request_bytes": 98425, "calls": [], "error": "timeout"}
+      ],
+      "usage": {
+        "prompt_tokens": {"known_requests": 3, "unknown_requests": 1, "reported_sum": 26598},
+        "completion_tokens": {"known_requests": 3, "unknown_requests": 1, "reported_sum": 951}
+      },
+      "verified_unchanged_files": 52
+    }
+  ],
+  "two_file_probe": {
+    "task_sha256": "ff08576c0b88bb25b59afd0dd3bf45e7945baecf457c4c1219f67978b26cf25c",
+    "model": "deepseek-flash-2",
+    "max_steps": 2,
+    "max_tokens": 2048,
+    "max_context_bytes": 32768,
+    "explicit_lines_request": true,
+    "files": 2,
+    "before_guard": {
+      "sprig_agent_git_tree": "9273853a428e3260089c6c1022c4ed6eeda80800",
+      "live": [
+        {
+          "formats_by_request": [["lines", "lines"], ["lines", "lines"]],
+          "accepted_files": 0,
+          "exact_files": 0,
+          "request_timeout_seconds": 90
+        },
+        {"requests": 1, "responses": 0, "outcome": "timeout", "request_timeout_seconds": 90},
+        {
+          "formats_by_request": [["new", "new"], ["new", "new"]],
+          "accepted_files": 1,
+          "exact_files": 1,
+          "request_timeout_seconds": 120
+        }
+      ],
+      "fixed_valid_lines": {"formats_by_request": [["lines", "lines"], []], "accepted_files": 2, "exact_files": 2}
+    },
+    "after_guard": {
+      "fixed_invalid_then_corrected": {
+        "model_requests": 0,
+        "initial_rejection": {"failure": {"source": "read_id", "reason": "duplicate_bom"}, "changed_files": 0, "stopped_file": 2},
+        "formats_by_request": [["new", "new"], ["lines", "lines"]],
+        "accepted_files": 2,
+        "exact_files": 2
+      }
+    }
+  }
+}

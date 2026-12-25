@@ -14,6 +14,7 @@ READ_ID_PATTERN = r"^r[0-9a-f]{12}-[1-9][0-9]*$"
 MAX_RESUME_READS = 8
 MAX_RESUME_MESSAGES = 48
 MAX_RESUME_RESULT_CHARS = 64 * 1024
+EDIT_FORMAT_FAILURES = ("missing_line_ending", "patch_prefix", "duplicate_bom")
 
 
 def valid_read_id(value):
@@ -151,12 +152,11 @@ def latest_revision_failure(messages):
     failure = result.get("edit_failure")
     if function["name"] == "edit_file" or result.get("skipped") or not isinstance(failure, dict):
         return
-    bad_arguments = function["name"] == "edit_lines" and (
-        failure == {"reason": "edit_arguments"}
-        or (failure.get("source") == "read_id" and failure.get("reason") == "missing_line_ending"))
+    bad_arguments = (function["name"] == "edit_lines" and failure == {"reason": "edit_arguments"})
+    bad_format = failure.get("source") == "read_id" and failure.get("reason") in EDIT_FORMAT_FAILURES
     bad_revision = failure.get("source") == "read_id" and failure.get("reason") in (
         "missing_revision", "invalid_revision", "unknown_read_id", "stale_revision")
-    if not (bad_arguments or bad_revision):
+    if not (bad_arguments or bad_format or bad_revision):
         return
     args = _object(function.get("arguments"), MAX_RESUME_RESULT_CHARS)
     if function["name"] == "patch_files":

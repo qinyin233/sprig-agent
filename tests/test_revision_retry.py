@@ -143,6 +143,40 @@ class RevisionRetryTests(unittest.TestCase):
         self.assertEqual(self.tools.read_versions.snapshot(), ())
         self.approve.assert_not_called()
 
+    def test_prefix_error_preserves_coordinates_and_never_reuses_hidden_or_changed_source(self):
+        rejected = self.check_format_retry({"patch": "@@\n-old\nprivate-new\n"})
+        self.assertEqual(rejected["edit_failure"]["patch_line"], 3)
+        self.assertIn("line 3", rejected["error"])
+
+    def test_bom_error_preserves_correction_and_never_reuses_hidden_or_changed_source(self):
+        self.path.write_bytes("\ufeffold\r\n".encode())
+        rejected = self.check_format_retry({"edits": [{"start_line": 1, "end_line": 1, "lines": ["\ufeffprivate-new"]}]})
+        self.assertEqual(rejected["edit_failure"]["reason"], "duplicate_bom")
+        self.assertIn("U+FEFF", rejected["error"])
+
+    def check_format_retry(self, change):
+        read = {"path": self.path.name}
+        observed = self.tools.read_file(**read)
+        proposal = {**read, "read_id": observed["read_id"], **change}
+        rejected = self.tools.execute("edit_lines", proposal)
+        self.assertNotIn("private-new", json.dumps(rejected))
+        history = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"},
+                   model_call("read", "read_file", read),
+                   {"role": "tool", "tool_call_id": "read", "content": json.dumps(observed)},
+                   model_call("edit", "edit_lines", proposal),
+                   {"role": "tool", "tool_call_id": "edit", "content": json.dumps(rejected)}]
+        self.tools.read_versions.clear()
+        self.assertEqual(self.project(history, spare=0), rejected)
+        self.assertEqual(self.project(history[:2] + history[-2:]), rejected)
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        projected = self.project(history)
+        self.assertEqual(projected["error"], rejected["error"])
+        self.assertNotEqual(projected["revalidated_read"]["read_id"], observed["read_id"])
+        self.path.write_bytes(b"changed\n")
+        self.assertEqual(self.project(history), rejected)
+        self.approve.assert_not_called()
+        return rejected
+
     def test_malformed_arguments_never_apply_or_echo_input_even_with_valid_id(self):
         identity = self.tools.read_file(self.path.name)["read_id"]
         base = {"path": self.path.name, "read_id": identity}
