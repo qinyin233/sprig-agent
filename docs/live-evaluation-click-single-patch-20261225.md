@@ -16,6 +16,26 @@
 
 同名模型[曾在八轮内独立通过全部检查](live-evaluation-click-eight-20261222.md)。下文的固定提案对照还表明，Sprig 的单文件限制会拦住有效编辑。这些开发记录跨越多个版本，无法给出某个版本的稳定成功率，也不能据此计算模型和客户端各自造成的失败比例。
 
+## 哪些文件会改变 635 分的基线
+
+用上游参考修改做了一个[离线文件组合对照](benchmarks/click-file-subsets-20261225.json)。**只换 `parser.py` 后，七个失败用例原样保留。只换 `exceptions.py` 和 `core.py` 后，642 项全部通过，公开接口检查仍然失败。** 因此，判断模型做了什么要看文件差异，判断任务是否完成还要看独立验收。
+
+在同一份 52 文件快照中，按下表选用上游参考版文件。每行从头运行两次，分别保留原版 `parser.py` 和换成参考版。表中数字为 642 项测试的通过数，接口一栏是两次共同的结果。
+
+| 取自参考版的其他文件 | 原版 `parser.py` | 参考版 `parser.py` | 对外导出 `NoSuchCommand` |
+| --- | ---: | ---: | --- |
+| 无 | 635 | 635 | 未通过 |
+| `exceptions.py` | 640 | 640 | 未通过 |
+| `exceptions.py`、`__init__.py` | 640 | 640 | 通过 |
+| `exceptions.py`、`core.py` | 642 | 642 | 未通过 |
+| `exceptions.py`、`core.py`、`__init__.py` | 642 | 642 | 通过 |
+
+`parser.py` 改变了传给异常类的选项集合。五个选项用例要求的提示文字和候选格式由 `exceptions.py` 生成。两个命令建议用例还需要 `core.py` 在命令分派时抛出新异常。包入口 `__init__.py` 则决定调用方能否直接使用 `click.NoSuchCommand`。这组测试没有区分两版解析器，不能由此推断它们在其他输入下也等价。
+
+表内十组均收集 642 项，零跳过。余下六组都保留旧 `exceptions.py`，却从新版 `__init__.py` 或 `core.py` 导入了旧版尚未定义的 `NoSuchCommand`。验收没有产生有效成绩。另起隔离进程执行 `import click`，六组均复现缺少该名称的导入错误。
+
+复核使用 Windows、Sprig [a7fa237](https://github.com/qinyin233/sprig-agent/commit/a7fa23713cf57ec2eef34031df6244856f488f80) 的 Git 归档和锁定的 Click 环境。用 [`fixture.replacements`](../scripts/benchmark-edit-repo.py) 找出四个不同的源码文件，枚举所有子集。每个子集以参考文件的完整字节作为覆盖内容，传给 [`ClickRepositoryTests.verify_candidate`](../benchmarks/repositories/click/tests/test_repository.py)，独立建目录并核对验收包完整性。这里预先给出了参考实现，没有调用模型，不计入上面的 24 次真实运行。
+
 ## 三次独立的真实运行
 
 每次从 52 个原始文件开始。独立复验前逐字节检查工作区。三次都收集了 642 项，零跳过，公开异常检查均失败。[逐轮调用、文件变化和验收记录](benchmarks/click-single-patch-20261225.json)按下表顺序保存。
