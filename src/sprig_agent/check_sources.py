@@ -338,26 +338,33 @@ class _Finding:
     excerpt: _Excerpt | None = None
 
 
-def _batch_candidates(tools, checks, hidden):
+def diagnostic_locations(config, result, hidden=None):
+    """Parse a complete result into inert candidates. No workspace reads or versions."""
+    if not result.get("returncode") or not (text := complete_output(result)):
+        return None
+    if hidden is None:
+        hidden = absolute_check_paths(chain.from_iterable(config.checks))
+    text = mask_check_paths(redact(text, config.secrets), hidden, plain_text=True)
+    report, cases = failure_details({**result, "output": text})
+    delta = result.get("failure_delta")
+    return (_node_locations(cases, delta), {}) if cases else _candidates(text, report, delta)
+
+
+def _batch_candidates(tools, checks, hidden, prepared):
     """Share one scan across reports, taking one candidate per check in turn."""
     groups = []
     for index, (_, cwd), result in checks:
-        if not result.get("returncode") or not (text := complete_output(result)):
-            continue
         tools._check_cancelled()
-        text = mask_check_paths(redact(text, tools.config.secrets), hidden, plain_text=True)
-        report, cases = failure_details({**result, "output": text})
-        delta = result.get("failure_delta")
-        if cases:
-            candidates, test_lines = _node_locations(cases, delta), {}
-        else:
-            candidates, test_lines = _candidates(text, report, delta)
+        locations = prepared.get(index) or diagnostic_locations(tools.config, result, hidden)
+        if not locations:
+            continue
+        candidates, test_lines = locations
         groups.append([(index, cwd, test_lines, candidate) for candidate in candidates])
     for group in zip_longest(*groups):
         yield from (item for item in group if item is not None)
 
 
-def _inspect_checks(tools, checks, *, preview=False, source_paths=()):
+def _inspect_checks(tools, checks, *, preview=False, source_paths=(), prepared=None):
     """At most four files, four reads and four verified name discrepancies across the batch."""
     if not tools.config.tool_enabled("read_file"):
         return []
@@ -367,7 +374,8 @@ def _inspect_checks(tools, checks, *, preview=False, source_paths=()):
     checks = tuple(checks)
     commands = chain(tools.config.checks, (command[0] for _, command, _ in checks))
     hidden = absolute_check_paths(chain.from_iterable(commands))
-    candidates = _batch_candidates(tools, checks, hidden)
+    sampled = {i for i, _, result in checks if result.get("output_truncated")}
+    candidates = _batch_candidates(tools, checks, hidden, prepared or {})
     files, symbols, rows, covered = {}, {}, [], []
     discrepancies = 0
     for index, cwd, test_lines, (name, symbol, number, positions) in islice(candidates, 64):
@@ -375,6 +383,9 @@ def _inspect_checks(tools, checks, *, preview=False, source_paths=()):
         path = _workspace_path(tools.root.path, cwd, name)
         if (not path or (path not in files and len(files) >= 4)
                 or redact(path, secrets) != path or redact(symbol, secrets) != symbol):
+            continue
+        allowed = any(path.startswith(p) if p.endswith("/") else path == p for p in source_paths)
+        if index in sampled and (not allowed or not tools.config.tool_enabled("read_log")):
             continue
         try:
             if path not in files:
@@ -387,7 +398,6 @@ def _inspect_checks(tools, checks, *, preview=False, source_paths=()):
                     continue
                 # Count physical lines without allocating up to half a million strings.
                 total = source.count("\n") + source.count("\r") - source.count("\r\n")
-                allowed = any(path.startswith(p) if p.endswith("/") else path == p for p in source_paths)
                 digest = hashlib.sha256(raw).hexdigest() if allowed else None
                 files[path] = source, total + int(bool(source) and not source.endswith(("\r", "\n"))), digest
             if files[path] is None:
@@ -466,11 +476,11 @@ def locations(tools, command, result, *, preview=False):
     return [(row.args, row.window) for row in _inspect(tools, command, result, preview=preview) if row.args]
 
 
-def batch_suggestions(tools, checks, *, excerpts=None):
+def batch_suggestions(tools, checks, *, excerpts=None, prepared=None):
     """Keep suggestion ordinals local to the tool result that owns each diagnostic."""
     grouped = {}
     paths = tools.config.check_source_paths if excerpts is not None else ()
-    for index, row in _inspect_checks(tools, checks, source_paths=paths):
+    for index, row in _inspect_checks(tools, checks, source_paths=paths, prepared=prepared):
         reads, links = grouped.setdefault(index, ([], []))
         if row.args:
             reads.append(row.args)

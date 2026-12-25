@@ -64,13 +64,16 @@ def _find_source(test, tools, path, query, cache, target):
         cursor = row["next_cursor"]
 
 
-def _check_failure_excerpts(test, agent, observations):
+def _check_failure_excerpts(test, agent, observations, *, noisy=False):
     """Exercise the actual request projection without executing a command or model."""
     agent.tools.read_versions.clear()
     calls = []
     history = [{"role": "system", "content": ""}, {"role": "user", "content": "Inspect failure"},
                {"role": "assistant", "content": None, "tool_calls": calls}]
     for index, (observation, *_) in enumerate(observations, 1):
+        if noisy:
+            observation = {**observation, "output": "X" * 6500 + "\n  " + observation["output"]
+                           + "\n" + "Y" * 6500 + "\nFAIL\n"}
         identity = f"probe{index}"
         calls.append({"id": identity, "type": "function",
                       "function": {"name": "run_check", "arguments": json.dumps({"index": index})}})
@@ -80,9 +83,15 @@ def _check_failure_excerpts(test, agent, observations):
     request, schemas = agent.provider.complete.call_args.args
     test.assertLessEqual(request_size(agent.config, request, schemas), 16384)
     test.assertNotIn("source_excerpts", json.dumps(history))
+    test.assertNotIn("output_context_truncated", json.dumps(history))
     for index, (_, path, line, lines, digest) in enumerate(observations, 1):
         row = json.loads(request[2 + index]["content"])
         test.assertEqual(row["check"], index)
+        if noisy:
+            test.assertTrue(row["output_context_truncated"])
+            test.assertTrue(row["locations_from_complete_check"])
+            test.assertNotIn(path, row["output"])
+            test.assertTrue(row["output"].endswith("FAIL\n"))
         excerpt, = row["source_excerpts"]
         test.assertEqual((excerpt["path"], excerpt["focus_line"]), (path, line))
         start, end = excerpt["start_line"], excerpt["end_line"]
@@ -166,6 +175,13 @@ def check_raise_sites(test, bench, files):
                 for start in range(0, len(sites), 4):
                     with test.subTest(api=api, start=start):
                         _check_failure_excerpts(test, agent, sites[start:start + 4])
+            for count in (1, 4):
+                long_cfg = replace(multi, checks=multi.checks[:count], compact_context=True)
+                with closing(Tools(long_cfg, test.fail)) as noisy_tools:
+                    agent = Agent(long_cfg, Mock(), noisy_tools, lambda _: None)
+                    for start in range(0, len(sites), count):
+                        with test.subTest(api=api, start=start, noisy_batch=count):
+                            _check_failure_excerpts(test, agent, sites[start:start + count], noisy=True)
         for path, raw in files.items():
             test.assertEqual((root / path).read_bytes(), raw)
     return checked, first_page

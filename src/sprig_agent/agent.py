@@ -10,9 +10,10 @@ import os
 from pathlib import PurePosixPath
 import uuid
 
-from .config import MODEL_COMMAND_ERROR, TOOL_NAMES, redact
+from .config import Config, MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
-from .context import failed_checks, prepare_context, request_breakdown, request_size, visible_read_ranges
+from .context import (check_source_preview, failed_checks, prepare_context, request_breakdown, request_size,
+                      visible_read_ranges)
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
@@ -54,7 +55,7 @@ from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, rep
 from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
                           model_check_message, retry_check)
 from .check_failures import failure_delta, failure_list
-from .check_sources import batch_suggestions, fit_excerpts
+from .check_sources import batch_suggestions, diagnostic_locations, fit_excerpts
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
 from .image_inputs import images
@@ -131,6 +132,22 @@ class _InterruptedRequest:
     recovered_output: bool
     request_ceiling: int | None
     scope: dict | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CheckLocations:
+    """Bound to one actual call, policy and conversation, never to a saved log ID."""
+    config: Config
+    conversation: int
+    identity: str
+    returncode: int
+    sampled: bool
+    locations: tuple
+
+    def matches(self, tools, identity, result):
+        return (self.config is tools.config and self.conversation == tools._conversation_version
+                and self.identity == identity and self.returncode == result["returncode"]
+                and self.sampled is result.get("output_truncated", False))
 
 
 class Agent:
@@ -222,6 +239,7 @@ class Agent:
         self.baseline_status = "not_run"
         self.edit_check_status = "not_run"
         self._check_reports = {}
+        self._check_locations = {}
         self._api_reviews = {}
 
     def runtime_snapshot(self):
@@ -911,6 +929,7 @@ class Agent:
         messages.extend(rows)
         self._set_edit_scope(None)
         self._tool_images = []  # New human guidance ends previous pixel-send consent.
+        self._check_locations.clear()
         self._api_reviews.clear()
         self._clear_resumed_reads()
         self.work_progress.reset_inspections()
@@ -1483,12 +1502,23 @@ class Agent:
         # for an actual follow-up, never for history, summaries or previews.
         excerpts = ({} if records is not None and self.config.check_source_paths
                     and not self.tools.jobs.unsettled() else None)
-        options = batch_suggestions(self.tools, failed, excerpts=excerpts)
+        prepared = {}
+        for index, command, result in failed:
+            identity = messages[index]["tool_call_id"]
+            entry = self._check_locations.get(command)
+            if entry and entry.matches(self.tools, identity, result):
+                prepared[index] = entry.locations
+        options = batch_suggestions(self.tools, failed, excerpts=excerpts, prepared=prepared)
         results = {index: result for index, _, result in failed}
+        spare = (report["budget_bytes"] - report["after_bytes"]) // max(1, len(options))
+        for index in prepared.keys() & options.keys():
+            results[index] = check_source_preview(self.config, results[index], spare)
         shown = {}
 
         def offer(index, extra):
             value = {**results[index], **extra}
+            if index in prepared and (value.get("output_context_truncated") or value.get("output_truncated")):
+                value["locations_from_complete_check"] = True
             if self._fit_tool_observations(messages, report, schemas, {index: value}):
                 shown[index] = value
                 return True
@@ -1698,8 +1728,8 @@ class Agent:
         self._event("preparing")
         history = messages
         recovering_output = _output_notice(history[-1])
-        messages, records, reference_reads = self._prepare_request(messages, step, save=True)
-        messages, report = self.project_context(messages, resume_reads=resume_reads)
+        request, records, reference_reads = self._prepare_request(messages, step, save=True)
+        messages, report = self.project_context(request, resume_reads=resume_reads)
         if request_ceiling is not None:
             report["budget_bytes"] = min(report["budget_bytes"], request_ceiling)
         # The focused request may fit even if the normal tool list would not.
@@ -1719,12 +1749,22 @@ class Agent:
             raise ProviderError("recovered request is no longer smaller than the rejected request. "
                                 "Use /context to inspect the current request.", code="request_budget")
         if not schemas:
+            # Use only complete observations actually shortened in this projection.
+            # Earlier folds can move message indices, so join by the unique call ID.
+            clipped = {row["tool_call_id"] for row in report["changes"]
+                       if row.get("operation") == "fit_fixed_check_output"}
+            if clipped:
+                for index, command, result in failed_checks(self.config, request):
+                    identity = request[index]["tool_call_id"]
+                    if identity in clipped and not result.get("output_truncated"):
+                        self._remember_check_locations(identity, command, result, sampled=False)
             schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
                                              recovering_output=recovering_output, records=records,
                                              reference_reads=reference_reads)
             focused = report.get("focused_repair", False)
         else:
             focused = True
+        self._check_locations.clear()
         focus_reason = None
         if focused:
             self._repair_tools = frozenset(schema["function"]["name"] for schema in schemas)
@@ -1836,6 +1876,23 @@ class Agent:
             self.invalidate_verification()
         return {"files": len(self.config.check_files), "state": self.verification_state}
 
+    def _capture_check_output(self):
+        if (isinstance(self.tools, Tools) and self.config.check_source_paths
+                and self.config.tool_enabled("read_file") and self.config.tool_enabled("read_log")):
+            return self.tools.collect_check_output()
+        return nullcontext(None)
+
+    def _remember_check_locations(self, identity, command, result, *, sampled):
+        """Only the next live request can use these locations. Never save the missing output."""
+        if not isinstance(self.tools, Tools) or not self.config.tool_enabled("read_file"):
+            return
+        self._check_cancelled()
+        locations = diagnostic_locations(self.config, result)
+        if locations and locations[0]:
+            self._check_locations[command] = _CheckLocations(
+                self.tools.config, self.tools._conversation_version, identity,
+                result["returncode"], sampled, locations)
+
     def _check_feedback(self, command, phase, result):
         # A rejected, partial or unrecognized result breaks the comparison chain.
         previous = self._check_reports.pop(command, None)
@@ -1898,7 +1955,8 @@ class Agent:
                     "name": "run", "arguments": json.dumps(command)}}]})
             self._checkpoint(messages)
             self.emit("[" + phase + "] " + json.dumps(command if cwd != "." else list(argv), ensure_ascii=False))
-            with self._tool_activity("run", check=phase, check_index=check_index, check_total=total) as activity:
+            with (self._tool_activity("run", check=phase, check_index=check_index, check_total=total) as activity,
+                  self._capture_check_output() as captured):
                 result = redact(self.tools.execute("run", command), self.config.secrets)
             result = self._check_feedback((argv, cwd), phase, result)
             content = json.dumps(result, ensure_ascii=False)
@@ -1913,6 +1971,8 @@ class Agent:
                     scope_stable = False
             finally:
                 self._checkpoint(messages)
+            if captured:
+                self._remember_check_locations(call_id, (argv, cwd), captured.pop(), sampled=True)
             self._event("tool", tool_outcome(result), **activity)
             self.emit(content)
             if self._steer(messages):
@@ -2066,6 +2126,7 @@ class Agent:
         finally:
             self._context_files = []
             self._check_reports.clear()
+            self._check_locations.clear()
             self._api_reviews.clear()
             self._tool_images = []
             self._prepared_reference_context = None
@@ -2404,7 +2465,8 @@ class Agent:
                                if isinstance(self.tools, Tools) and name in {"edit_file", "edit_lines", "patch_files"}
                                else nullcontext(()))
                     journal_clear = isinstance(self.tools, Tools) and self.tools.history.state["pending"] is None
-                    with self._tool_activity(name) as activity, capture as reviews:
+                    diagnostic = self._capture_check_output() if name == "run_check" else nullcontext(None)
+                    with self._tool_activity(name) as activity, capture as reviews, diagnostic as captured:
                         if blocked is not None:
                             result = blocked[index]
                         elif error is not None:
@@ -2449,6 +2511,7 @@ class Agent:
                             and not any(result.get(flag) for flag in ("outcome", "skipped", "cancelled", "interrupted"))):
                         edited = True
                     visible = redact(result, self.config.secrets)
+                    check = None
                     if name == "run_check" and type(result.get("check")) is int and 1 <= result["check"] <= len(self.config.checks):
                         check = self.config.fixed_checks()[result["check"] - 1]
                         visible = self._check_feedback(check, "run_check", visible)
@@ -2457,6 +2520,8 @@ class Agent:
                         content = json.dumps(visible, ensure_ascii=False)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
                     self._checkpoint(messages)
+                    if check is not None and captured:
+                        self._remember_check_locations(call["id"], check, captured.pop(), sampled=True)
                     if reviews:
                         self._record_api_reviews(call["id"], visible, content, reviews)
                     outcome = tool_outcome(result)

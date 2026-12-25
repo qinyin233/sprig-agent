@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-25",
+  "environments": [
+    {
+      "host": "Windows",
+      "python": "3.13.0"
+    },
+    {
+      "host": "WSL Linux",
+      "python": "3.13.14"
+    }
+  ],
+  "previous_commit": "1bd72eaccec65422a664235fa412ba3508db03b5",
+  "previous_src_tree": "4c4e80a648331d3607d927af07405646850ab480",
+  "updated_src_tree": "49ffce53938fe344cc762f5b77f59f2f2f10bc50",
+  "model_requests": 0,
+  "task_commands_executed": 0,
+  "counts": "Per platform, per protocol and batch size. Counts identical on both platforms.",
+  "context_bytes": 16384,
+  "max_output": 16000,
+  "compact_context": true,
+  "check_source_paths": [
+    "src/"
+  ],
+  "probe": "Synthetic traceback per ast.Raise in pinned base src Python files. Pad with 6500 X before and 6500 Y after. Group by sorted path and ast.walk order. Validate focus line, numbered source, version and serialized request size.",
+  "base_commits": {
+    "click": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "requests": "96b22fa18c00831656ee4b286bf1c9062459b00a"
+  },
+  "comparisons": [
+    {"repository": "click", "wire_api": "chat_completions", "max_batch_size": 1, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15788, "windows_max_bytes": 16384, "linux_max_bytes": 16384},
+    {"repository": "click", "wire_api": "messages", "max_batch_size": 1, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15759, "windows_max_bytes": 16384, "linux_max_bytes": 16384},
+    {"repository": "click", "wire_api": "responses", "max_batch_size": 1, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15790, "windows_max_bytes": 16384, "linux_max_bytes": 16384},
+    {"repository": "click", "wire_api": "chat_completions", "max_batch_size": 4, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15788, "windows_max_bytes": 16372, "linux_max_bytes": 16370},
+    {"repository": "click", "wire_api": "messages", "max_batch_size": 4, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15759, "windows_max_bytes": 16370, "linux_max_bytes": 16368},
+    {"repository": "click", "wire_api": "responses", "max_batch_size": 4, "sites": 95, "context_shortened": 95, "previous_excerpts": 0, "updated_excerpts": 95, "previous_max_bytes": 15790, "windows_max_bytes": 16369, "linux_max_bytes": 16383},
+    {"repository": "requests", "wire_api": "chat_completions", "max_batch_size": 1, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15788, "windows_max_bytes": 16383, "linux_max_bytes": 16383},
+    {"repository": "requests", "wire_api": "messages", "max_batch_size": 1, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15759, "windows_max_bytes": 16383, "linux_max_bytes": 16383},
+    {"repository": "requests", "wire_api": "responses", "max_batch_size": 1, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15790, "windows_max_bytes": 16383, "linux_max_bytes": 16383},
+    {"repository": "requests", "wire_api": "chat_completions", "max_batch_size": 4, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15788, "windows_max_bytes": 16360, "linux_max_bytes": 16358},
+    {"repository": "requests", "wire_api": "messages", "max_batch_size": 4, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15759, "windows_max_bytes": 16353, "linux_max_bytes": 16351},
+    {"repository": "requests", "wire_api": "responses", "max_batch_size": 4, "sites": 63, "context_shortened": 63, "previous_excerpts": 0, "updated_excerpts": 63, "previous_max_bytes": 15790, "windows_max_bytes": 16382, "linux_max_bytes": 16380}
+  ]
+}

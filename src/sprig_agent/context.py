@@ -2,6 +2,7 @@
 import io
 import json
 from collections import deque
+from itertools import chain
 from typing import NamedTuple
 from .command_logs import IDENTIFIER as LOG_IDENTIFIER
 from .config import redact
@@ -18,7 +19,8 @@ from .image_inputs import IMAGE_KEY, wire_content
 from .message_origin import ORIGIN, application_origin, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
-from .check_repro import OBSERVATION_KEY, check_command, model_check_message
+from .check_repro import (OBSERVATION_KEY, absolute_check_paths, check_command, mask_check_paths,
+                          model_check_message)
 from .multi_patch import patch_set
 from .requirement_edits import EDIT_SCOPE
 
@@ -499,12 +501,49 @@ def _logged_preview(function, result):
             and (log.get("saved") is True or log.get("storage") == "memory"))
 
 
-def _diagnostic_sample(result, characters, preview):
+def _shortened_diagnostic(result, characters, preview):
     output = result["output"]
     head = characters // 3 if preview else max(0, (characters - CHECK_DIAGNOSTIC_TAIL) // 4)
     label = "command preview" if preview else "fixed check output"
     sampled = output[:head] + f"\n[... {label} shortened for this request ...]\n" + output[-(characters - head):]
-    return json.dumps({**result, "output": sampled, "output_context_truncated": True}, **JSON_OPTIONS)
+    return {**result, "output": sampled, "output_context_truncated": True}
+
+
+def _diagnostic_sample(result, characters, preview):
+    return json.dumps(_shortened_diagnostic(result, characters, preview), **JSON_OPTIONS)
+
+
+def _mask_before_clipping(config, result):
+    # A new slice boundary can otherwise split an absolute check argument
+    # before the provider's path masking sees it.
+    hidden = absolute_check_paths(chain.from_iterable(config.checks))
+    text = mask_check_paths(result["output"], hidden, plain_text=True)
+    return {**result, "output": text}
+
+
+def check_source_preview(config, result, spare):
+    """Make room for a hint and a small excerpt only in an already shortened result."""
+    if not (result.get("output_context_truncated") or result.get("output_truncated")):
+        return result
+    result = _mask_before_clipping(config, result)
+    maximum = config.max_output
+    size = len(json.dumps(result, ensure_ascii=False).encode())
+    reserve = 2048 if config.check_source_paths else 512
+    allowance = min(maximum, size + spare) - min(reserve, maximum // 2)
+    text = result["output"]
+    if size <= allowance or len(text) <= CHECK_DIAGNOSTIC_TAIL:
+        return result
+    # Keep the final diagnostic even if the hint itself proves too large.
+    low, high = CHECK_DIAGNOSTIC_TAIL, len(text) - 1
+    best = _shortened_diagnostic(result, low, False)
+    while low <= high:
+        middle = (low + high) // 2
+        candidate = _shortened_diagnostic(result, middle, False)
+        if len(json.dumps(candidate, ensure_ascii=False).encode()) <= allowance:
+            best, low = candidate, middle + 1
+        else:
+            high = middle - 1
+    return best if len(best["output"]) < len(text) else result
 
 
 class _Diagnostic(NamedTuple):
@@ -550,6 +589,8 @@ def _fit_diagnostics(config, messages, tools, size, ambiguous, wire_size, check_
         elif _fixed_check(config, function, content) is None:
             continue
         result = redact(result, config.secrets)
+        if not preview:
+            result = _mask_before_clipping(config, result)
         output = result["output"]
         if len(output) <= CHECK_DIAGNOSTIC_TAIL:
             continue

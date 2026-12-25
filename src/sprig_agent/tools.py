@@ -20,6 +20,7 @@ import time
 import uuid
 
 from .config import MODEL_COMMAND_ERROR, TOOL_NAMES, redact, terminal_text
+from .check_failures import complete_output
 from .command_launch import CommandNotStarted, MissingExecutable
 from .command_sandbox import Launch, Sandbox
 from .changes import ChangeError, ChangeHistory, unpack
@@ -209,6 +210,7 @@ class Tools:
         self._edit_batch = None
         self._action_observer = None
         self._api_reviews = None
+        self._check_output = None
         self._patch_superseded = None
         self._page_wire_budget = (None, None)
         self.emit_output = emit_output
@@ -355,6 +357,15 @@ class Tools:
             yield self._api_reviews
         finally:
             self._api_reviews = previous
+
+    @contextmanager
+    def collect_check_output(self):
+        """Only the running fixed check can provide a pre-sampling diagnostic."""
+        previous, self._check_output = self._check_output, []
+        try:
+            yield self._check_output
+        finally:
+            self._check_output = previous
 
     @contextmanager
     def guard_patch(self, superseded):
@@ -2800,6 +2811,11 @@ class Tools:
     def _finish_foreground(self, result, stream, preview, capture, memory_generation):
         summary = stream.finish()
         if summary is not None:
+            if (self._check_output is not None and summary["output_truncated"]
+                    and result.get("returncode") and complete_output(result)):
+                # Do not look up a log ID, accept a saved preview, or keep a
+                # second transcript. The caller extracts locations immediately.
+                self._check_output.append(redact(result, self.config.secrets))
             if memory_generation is not None and summary["output_truncated"]:
                 result["log"] = self.logs.retain_memory(memory_generation, result)
             result.update(summary)
@@ -2927,6 +2943,8 @@ class Tools:
                        f"timeout: {seconds}s; output cap: {output_limit} bytes")
         if output_limit > self.config.max_output:
             description += f"; displayed output cap: {self.config.max_output} bytes, head/tail with omission notice"
+            if self._check_output is not None:
+                description += "\nUse complete diagnostics, including omitted lines, to locate opted-in check source."
         if sandbox is None and (self.config.env_allowlist or self.config.command_env or self.config.inherit_env):
             description += ("\nenvironment: " + ("expanded inheritance" if self.config.inherit_env else "minimal inheritance")
                             + "; additional inherited names: " + json.dumps(self.config.env_allowlist)
