@@ -48,7 +48,7 @@ from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
-from .message_origin import ORIGIN, application_message, application_origin
+from .message_origin import ORIGIN, application_message, application_origin, user_request
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
@@ -983,7 +983,16 @@ class Agent:
         instructions = getattr(self.tools, "instructions", None)
         action = instructions.model_action() if isinstance(instructions, ProjectInstructions) else nullcontext()
         page = self.tools.limit_page(name, page_wire_budget) if page_wire_budget is not None else nullcontext()
-        with action, page:
+        focus = nullcontext()
+        if name == "project_map" and isinstance(self.tools, Tools) and self._current_history:
+            start = self.summary["end"] if self.summary else 0
+            for i in range(len(self._current_history) - 1, start - 1, -1):
+                message = self._current_history[i]
+                if user_request(message):
+                    if isinstance(message["content"], str):
+                        focus = self.tools.map_task(message["content"])
+                    break
+        with action, page, focus:
             result = self.tools.execute(name, arguments)
         if name == "read_file" and isinstance(result, ImageReadResult) and result.get("approved") is True:
             try:

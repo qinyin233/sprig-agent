@@ -471,6 +471,32 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.calls, [])
             self.assertIsNone(app.messages)
 
+    async def test_task_map_via_enter_is_local_bounded_and_respects_tool_policy(self):
+        from dataclasses import replace
+        self.config = replace(self.config, read_only=True, max_output=256)
+        (self.root / "code.py").write_text(
+            "def unrelated(): pass\n" * 50 + "def locate_header(): return 'private body'\n", encoding="utf-8")
+        for disabled in ((), ("project_map",)):
+            with self.subTest(disabled=disabled):
+                self.config = replace(self.config, disabled_tools=disabled)
+                provider = ScriptedProvider([])
+                app = self.app(provider)
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await self.send_text(pilot, "/map --task")
+                    await self.until(pilot, lambda: "用法：/map --task" in app.transcript)
+                    await self.send_text(pilot, "/map --task 请检查 locate_header 的调用者")
+                    await self.until(pilot, lambda: not app.busy and "本地操作结果" in app.transcript)
+                    if disabled:
+                        self.assertIn('"error"', app.transcript)
+                        self.assertNotIn('"name": "locate_header"', app.transcript)
+                    else:
+                        self.assertIn('"name": "locate_header"', app.transcript)
+                        self.assertIn('"ranked_by"', app.transcript)
+                    self.assertNotIn("private body", app.transcript)
+                    self.assertIsNone(app.messages)
+                    self.assertIsNone(app.tools._map_task)
+                    self.assertEqual(provider.calls, [])
+
     async def test_slash_readonly_cannot_bypass_disabled_buttons_or_approval(self):
         from dataclasses import replace
         self.config = replace(self.config, read_only=True)

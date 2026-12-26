@@ -31,6 +31,7 @@ from .instructions import InstructionError, ProjectInstructions
 from .planning import TaskPlan, validate_plan
 from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, command_settled, valid_read_id
 from .map_selection import MapSelection, encoded_size, match_score, source_windows
+from .task_map import TaskMap
 from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
 from .command_logs import BackgroundLog, CommandLogs, LogCapture
@@ -214,6 +215,7 @@ class Tools:
         self._check_output = None
         self._patch_superseded = None
         self._page_wire_budget = (None, None)
+        self._map_task = None
         self.emit_output = emit_output
         self.instructions = ProjectInstructions(self._read_instruction, self._check_cancelled,
                                                 config.project_instructions, config.instruction_files)
@@ -375,6 +377,15 @@ class Tools:
             yield
         finally:
             self._patch_superseded = previous
+
+    @contextmanager
+    def map_task(self, task):
+        """A local ranking hint for one broad overview, never a tool argument."""
+        previous, self._map_task = self._map_task, task
+        try:
+            yield
+        finally:
+            self._map_task = previous
 
     @contextmanager
     def limit_page(self, name, wire_budget):
@@ -2187,9 +2198,11 @@ class Tools:
         map_budget = max_output - min(2048, max_output // 3) if include_source and max_output > 1024 else max_output
         selection = MapSelection(map_budget, measure, include_calls=include_calls,
                                  include_source=include_source) if query else None
+        overview = TaskMap(self._map_task, self._check_cancelled) if self._map_task and not query else None
         symbol_options = {"spans": True} if include_source else {}
         sources = {}
         parts = self._parts(path)
+        map_patterns = self.policy.patterns
         files, scanned, budget, truncated = [], 0, 8 * 1024 * 1024, False
         # Reserve the complete envelope; redaction can expand short credentials.
         size = measure({"files": [], "truncated": False})
@@ -2208,7 +2221,7 @@ class Tools:
                 else:
                     try:
                         text = self._decode(raw)
-                        if (include_calls or include_source) and any(secret in text for secret in self.config.secrets):
+                        if (include_calls or include_source or overview) and any(secret in text for secret in self.config.secrets):
                             raise ToolError("configured credential blocks source indexing")
                         symbols = self.index.symbols(text, language, self._check_cancelled, **symbol_options)
                         self._check_cancelled()
@@ -2247,8 +2260,15 @@ class Tools:
             if selection is not None:
                 selection.add(record, query, self._check_cancelled)
                 return True
+            if overview is not None:
+                overview.add(record, language, raw if "symbols" in record else None)
+                if overview.overflow:
+                    return True
             record_size = measure(record) + (2 if files else 0)
             if size + record_size > self.config.max_output:
+                if overview is not None:
+                    overview.overflow = True
+                    return True
                 # Keep a large module discoverable even when its symbol list is too big.
                 record = {"path": record["path"], "symbols_unavailable": True}
                 record_size = measure(record) + (2 if files else 0)
@@ -2268,7 +2288,7 @@ class Tools:
                 for entry in iterator:
                     self._check_cancelled()
                     scanned += 1
-                    if scanned > 5000 or budget <= 0 or (selection is None and size >= self.config.max_output):
+                    if scanned > 5000 or budget <= 0 or (selection is None and overview is None and size >= max_output):
                         truncated = True
                         return
                     if self.policy.excluded((*prefix, entry.name)) or is_link(entry):
@@ -2301,7 +2321,16 @@ class Tools:
         if selection is not None:
             result = selection.result(truncated, self._check_cancelled)
             return self._map_source_windows(result, sources, measure) if include_source else result
-        return {"files": sorted(files, key=lambda item: item["path"]), "truncated": truncated}
+        result = {"files": sorted(files, key=lambda item: item["path"]), "truncated": truncated}
+        if overview is not None:
+            wire = self._wire_budget_for("project_map")
+            if overview.overflow or wire is not None and self._result_wire_size(result) > wire:
+                result = overview.result(self.index, max_output, measure, wire, self._result_wire_size)
+            self._check_cancelled()
+            self.policy.reload()
+            if map_patterns != self.policy.patterns:
+                raise ToolError("file privacy rules changed during project_map; retry the map")
+        return result
 
     def _map_snapshots(self, records, sources):
         """Validate the bounded source set before budgeting or issuing read IDs."""

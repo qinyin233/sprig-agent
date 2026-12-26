@@ -13,6 +13,13 @@ MAX_CACHE_ENTRIES = 128
 MAX_CACHE_BYTES = 1024 * 1024
 
 
+def _parse_python(text):
+    # Warnings may contain source and must not escape a bounded tool result.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ast.parse(text.removeprefix("\ufeff"))
+
+
 class SymbolIndex:
     def __init__(self):
         self.entries = OrderedDict()
@@ -74,13 +81,40 @@ class SymbolIndex:
                     else self.syntax.parse(text, language, check_cancelled))
         return self._cached(text, language, b"\0spans\0" if spans else b"\0", check_cancelled, parse)
 
+    def call_names(self, text, language, check_cancelled):
+        """Distinct syntactic target names for ranking, without each Python call's location and owner."""
+        if language != "python":
+            sites = self.call_sites(text, language, check_cancelled)
+            return {row["name"] for row in sites["calls"]} if sites else set()
+
+        def parse():
+            try:
+                tree = _parse_python(text)
+            except (SyntaxError, ValueError, RecursionError):
+                return []
+            names = set()
+            for number, node in enumerate(ast.walk(tree)):
+                if number % 128 == 0:
+                    check_cancelled()
+                if number >= MAX_NODES:
+                    raise IndexUnavailable("call traversal exceeds index limit")
+                if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+                    name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+                    if len(name.encode("utf-8")) > MAX_NAME_BYTES:
+                        raise IndexUnavailable("call name exceeds index limit")
+                    names.add(name)
+                    if len(names) > MAX_SYMBOLS:
+                        raise IndexUnavailable("call name count exceeds index limit")
+            return sorted(names)
+        return self._cached(text, language, b"\0call_names\0", check_cancelled, parse)
+
     def call_sites(self, text, language, check_cancelled=lambda: None):
         def parse():
             if language != "python":
                 return self.syntax.parse(text, language, check_cancelled, calls=True)
             from .call_sites import python_calls
             try:
-                tree = ast.parse(text.removeprefix("\ufeff"))
+                tree = _parse_python(text)
             except (SyntaxError, ValueError, RecursionError):
                 return None
             check_cancelled()
@@ -109,10 +143,7 @@ class SymbolIndex:
     @staticmethod
     def _python(text, check_cancelled, *, spans=False):
         try:
-            # Source-derived warnings must not escape a bounded search to stderr.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                tree = ast.parse(text.removeprefix("\ufeff"))
+            tree = _parse_python(text)
             symbols, pending, visited = [], [(tree.body, "")], 0
             while pending:
                 check_cancelled()

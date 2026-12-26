@@ -310,7 +310,7 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                     name, args, error = parsed[index]
                     budget = partial(_read_budget, child, system, messages, calls[index:], next_tools, check,
                                      parsed[index + 1:], read_costs, rejected)
-                    with child.limit_page(name, budget):
+                    with child.limit_page(name, budget), child.map_task(task):
                         result = error if error is not None else _read(child, parts, name, args)
                     check_scope()
                     messages.append({"role": "tool", "tool_call_id": call["id"],

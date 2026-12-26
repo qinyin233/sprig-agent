@@ -1273,6 +1273,9 @@ class SprigApp(App[int]):
                 elif name in {"worktree-create", "worktree-list", "worktree-remove", "worktree-integrate"}:
                     from .worktrees import worktree_action
                     result = worktree_action(self.config, self.confirm, cancel_event=self.cancel_event, **arguments)
+                elif name == "task-map":
+                    with self.tools.map_task(redact(arguments["task"], self.config.secrets)):
+                        result = self.tools.execute("project_map", {})
                 else:
                     result = self.tools.execute(name, arguments)
                 self.emit(("[固定检查观察；下次明确请求模型时发送]\n" if name in {"verify", "requirement-verify", "reproduction"} else
@@ -2165,7 +2168,7 @@ class SprigApp(App[int]):
                         "/repro [偏移] 看失败消息号；show、source、run、report 消息号；export 消息号 路径\n"
                         "/requirements board（需求面板）、[偏移]、changes 名称、revert 名称 版本 [ID] [--merge]、work 名称 任务\n"
                         "/requirements show 名称、evidence 名称、set 名称 正文、clear 名称\n"
-                        "/map [名称或路径查询] /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact [edits]\n"
+                        "/map [名称或路径查询] /map --task 任务描述 /git [路径] /diff [--staged|--base|--ours|--theirs] 路径 /compact [edits]\n"
                         "/summary（本地预览） /summary create [END]（逐次确认额外请求） /summary clear\n"
                         "/logs（当前会话日志） /log ID [OFFSET]（本地回查） /logs clear（逐次确认清理）\n"
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
@@ -2520,7 +2523,14 @@ class SprigApp(App[int]):
                 return
             self.start(local=("attach", {"paths": [argument]}))
         elif command == "/map" and argument:
-            self.start(local=("project_map", {"query": argument}))
+            if argument.split(maxsplit=1)[0] == "--task":
+                task = argument[len("--task"):].strip()
+                if not task:
+                    self.append("\n用法：/map --task 任务描述，例如 /map --task 修复解析器的 read_header\n")
+                    return
+                self.start(local=("task-map", {"task": task}))
+            else:
+                self.start(local=("project_map", {"query": argument}))
         elif command in {"/undo-to", "/redo-to"}:
             if not argument:
                 self.append("\n用法：/undo-to ID 或 /redo-to ID；从 /changes 获取完整记录 ID。\n")

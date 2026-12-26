@@ -1,0 +1,182 @@
+"""Choose useful declarations when a task's unfiltered map would overflow."""
+
+from collections import Counter
+from dataclasses import dataclass
+from math import log2
+import re
+
+from .syntax import IndexUnavailable
+
+
+# In addition to the ordinary discovery limits. Keep source only for this
+# sweep, never in the index. Only an overflowing map needs call-site parses.
+MAX_CANDIDATES = 8192
+MAX_CALL_FILES = 256
+MAX_CALL_BYTES = 2 * 1024 * 1024
+_TOKENS = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|[^\x00-\x7f]+")
+_QUALIFIED = re.compile(r"(?<![\w$])[\w$]+(?:\.[\w$]+)+")
+_WORDS = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[A-Z]+|\d+|[^\x00-\x7f]+")
+
+
+def _parts(value):
+    parts = {part.casefold() for part in _WORDS.findall(value) if len(part) > 2}
+    return parts | {word[:-1] for word in parts if len(word) > 4 and word.endswith("s")}
+
+
+def _leaf(name):
+    return name.replace("::", ".").rsplit(".", 1)[-1].removeprefix("r#")
+
+
+@dataclass(slots=True)
+class _Candidate:
+    path: str
+    item: dict
+    total: int
+    target: tuple[str, str] | None
+    exact: int
+    relevance: float
+
+    @property
+    def location(self):
+        return self.path, self.item.get("line", 0)
+
+
+class TaskMap:
+    def __init__(self, task, check):
+        # No task text or identifier list is emitted or cached across calls.
+        excerpt = task if len(task) <= 8192 else task[:4096] + "\n" + task[-4096:]
+        tokens = [token for token in _TOKENS.findall(excerpt) if 1 < len(token) <= 256]
+        identifiers = {token for token in tokens if "_" in token or any(c.isupper() for c in token[1:])}
+        self.names = {token.casefold() for token in tokens}
+        self.qualified = {name.casefold() for name in _QUALIFIED.findall(excerpt.replace("::", "."))}
+        self.members = {tuple(name.rsplit(".", 2)[-2:]) for name in self.qualified}
+        self.identifiers = {token.casefold() for token in identifiers}
+        self.code_words = {word for token in identifiers for word in _parts(token)}
+        self.words = {word for token in tokens for word in _parts(token)}
+        self.check = check
+        self.candidates = []
+        self.sources = {}
+        self.overflow = False
+
+    def _score(self, name):
+        key = name.casefold()
+        words = _parts(name)
+        # Long identifiers collect incidental matches. Normalize by their
+        # length in words so that a whole name remains a stronger signal.
+        hits = 3 * len(words & self.code_words) + len(words & self.words)
+        return key in self.identifiers, hits / max(1, len(words)) ** 0.5 + int(key in self.names)
+
+    def add(self, record, language, raw):
+        path = record["path"]
+        filename = path.rsplit("/", 1)[-1]
+        stem = filename.rsplit(".", 1)[0]
+        mentioned = filename.casefold() in self.qualified
+        if raw is not None:
+            self.sources[path] = (language, raw)
+        symbols = record.get("symbols")
+        if not symbols:
+            exact, parts = self._score(stem)
+            self.candidates.append(_Candidate(path, record, 0, None, 2 if mentioned else int(exact), parts))
+            return
+        for symbol in symbols:
+            self.check()
+            name = _leaf(symbol["name"])
+            exact, parts = self._score(name)
+            qualified = symbol["name"].replace("::", ".").casefold()
+            owner = qualified.rpartition(".")[0]
+            qualified_hit = (qualified in self.qualified or (stem.casefold(), qualified) in self.members
+                             or (owner, name.casefold()) in self.members)
+            priority = 3 if qualified_hit else 2 if exact else int(mentioned)
+            relevance = 2 * parts + 2 * int(owner in self.names)
+            self.candidates.append(_Candidate(path, symbol, len(symbols), (language, name), priority, relevance))
+        if len(self.candidates) > MAX_CANDIDATES * 2:
+            self._trim()
+
+    def _trim(self):
+        self.check()
+        self.candidates.sort(key=lambda row: (-row.exact, -row.relevance, row.location))
+        del self.candidates[MAX_CANDIDATES:]
+
+    def _callers(self, index):
+        """Count distinct other files with syntactic calls, not runtime bindings."""
+        counts = Counter()
+        targets = {(row.path, row.target) for row in self.candidates if row.target}
+        names = {key for _, key in targets}
+        local = set()
+        if len(self.sources) > 1 and names:
+            budget = MAX_CALL_BYTES
+            for path in sorted(self.sources)[:MAX_CALL_FILES]:
+                self.check()
+                language, raw = self.sources[path]
+                if len(raw) > budget:
+                    continue
+                budget -= len(raw)
+                try:
+                    sites = index.call_names(raw.decode("utf-8"), language, self.check)
+                except IndexUnavailable:
+                    continue
+                for name in sites:
+                    self.check()
+                    key = language, name
+                    if key in names:
+                        counts[key] += 1
+                        if (path, key) in targets:
+                            local.add((path, key))
+        return {(path, key): counts[key] - int((path, key) in local) for path, key in targets}
+
+    def result(self, index, limit, measure, wire_limit, wire_size):
+        if len(self.candidates) > MAX_CANDIDATES:
+            self._trim()
+        callers = self._callers(index)
+        frequency = Counter(row.target for row in self.candidates if row.target)
+
+        def order(row):
+            # Many independent declarations of the same simple name make
+            # both a word hit and an unbound call weaker evidence.
+            uses = callers.get((row.path, row.target), 0)
+            score = (row.relevance + 3 * log2(1 + uses)) / max(1, frequency[row.target]) ** 0.25
+            return (-row.exact, not row.relevance, -score, -uses, not row.total,
+                    row.item.get("name", "").startswith("_"), row.location)
+
+        result = {"files": [], "truncated": True, "ranked_by": "task_and_syntactic_calls"}
+        size = measure(result)
+        wire = wire_size(result) if wire_limit is not None else 0
+        if size > limit or wire_limit is not None and wire > wire_limit:
+            return {"files": [], "truncated": True}
+        by_path = {}
+        ranked = sorted(self.candidates, key=order)
+        # A single overloaded API should not consume the whole overview.
+        seen, first, repeats = set(), [], []
+        for row in ranked:
+            key = row.path, row.item.get("name")
+            (repeats if key in seen else first).append(row)
+            seen.add(key)
+        for row in first + repeats:
+            self.check()
+            if size >= limit or wire_limit is not None and wire >= wire_limit:
+                break
+            path, item, count = row.path, row.item, row.total
+            current = by_path.get(path)
+            if current is not None:
+                # A later row adds one delimiter and a single complete declaration.
+                extra = measure(item) + 2
+                on_wire = wire_size(item) if wire_limit is not None else 0
+            else:
+                record = {"path": path, "symbols": [item]} if count else item
+                if count > 1:
+                    record["symbols_truncated"] = True
+                delimiter = 2 if by_path else 0
+                extra = measure(record) + delimiter
+                on_wire = wire_size(record) - 2 + delimiter if wire_limit is not None else 0
+            if size + extra > limit or wire_limit is not None and wire + on_wire > wire_limit:
+                continue
+            if current is not None:
+                current["symbols"].append(item)
+                if len(current["symbols"]) == count:
+                    current.pop("symbols_truncated", None)
+            else:
+                by_path[path] = record
+            size += extra
+            wire += on_wire
+        result["files"] = list(by_path.values())
+        return result

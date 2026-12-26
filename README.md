@@ -304,7 +304,7 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 | `list_files(path=".")` | 列出目录内容 |
 | `read_file(path, offset=1, limit=..., line_numbers=..., cursor=...)` | UTF-8 行范围或版本绑定的字节页；范围默认显示行号，cursor 模式用于超长单行 |
 | `grep(pattern, path=".", glob=..., ignore_case=False, literal=False, context=0, limit=100)` | 在文件或目录中用 RE2 正则检索。`output_mode="windows"` 按行返回多文件片段，[`output_mode="symbols"`](docs/grep.md#一次搜索读到完整实现) 尝试读全命中所在的函数或类 |
-| `project_map(path=".", query=...)` | 映射目录或单个文件，返回有界路径及九种语言的声明名称与行号；支持字面筛选，优先保留精确匹配；不支持的语言只列路径 |
+| `project_map(path=".", query=...)` | 映射目录或单个文件，返回九种语言的声明和行号。指定查询可精确筛选，模型请求的完整地图放不下时按[当前任务与调用关系](docs/task-map.md)选取声明。不支持的语言只列路径 |
 | `edit_file(path, old, new)` 或 `edit_file(path, edits=[...])` | 单片段或同文件多片段替换，展示合并 diff，经确认后一次写入 |
 | `edit_lines(path, read_id, edits=[...])` 或 `patch="@@ ..."` | 读取绑定的整行替换或[紧凑补丁](docs/line-patches.md)；内部核对完整摘要，仍需完整 diff 和新批准 |
 | `patch_files(files=[...])` | 有两个不同文件的有效版本且请求空间充足时可用。每次提议修改 1–16 个文件，每个文件可选行编辑或补丁文本。整组预检后逐文件批准。[多文件补丁](docs/line-patches.md#在一个调用里提议多文件补丁) |
@@ -347,6 +347,8 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 目录搜索会跳过不可读文件、二进制文件、`node_modules`、`.venv`、`.venv-*` 和 `__pycache__`，最多遍历 5,000 个条目、32 层目录，单个文件最多 512 KiB，合计最多 8 MiB。若结果含 `over_file_limit`，表示有文件因过大未检查。启用 `read_file` 时，指定文件路径可搜索最多 8 MiB 的文本。遇到超长单行，可用 [`read_file_cursor` 跳到命中附近](docs/grep.md#定位超长单行)。单文件编辑上限仍为 512 KiB。
 
 代码地图采用相同遍历与读取预算。Python 使用 AST，其他支持的语言使用本地 Tree-sitter 语法包，提取类、函数、方法和类型等声明；Go 方法带接收者名称，Rust 方法带 `impl` 类型名称。`.h` 按 C++ 语法处理，`.C` 表示 C++，`.c` 表示 C；JavaScript 支持 `.js/.mjs/.cjs/.jsx`，TypeScript 支持 `.ts/.mts/.cts/.tsx`。行号从 1 开始，与按行读取的 CR/LF 行号一致。
+
+在 TUI 里输入 `/map --task 修复 Service.get 对空响应的处理`，按 Enter 可在本地查看[与任务相关的声明](docs/task-map.md)。不调用模型。用 `/map Service.get` 可直接筛选名称。
 
 `path` 可以指向具体文件，例如 `project_map(path="src/service.py", query="Service.get")` 只映射这个文件。省略 `path` 时映射工作区。[单文件地图](docs/file-scoped-map.md)同样复用隐私检查、解析缓存和输出限制，返回前再次检查该路径的排除规则。完整 JSON 外壳、分隔符和凭据遮盖后的大小也计入输出预算。
 
