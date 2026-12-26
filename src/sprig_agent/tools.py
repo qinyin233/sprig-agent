@@ -2227,6 +2227,8 @@ class Tools:
                         text = self._decode(raw)
                         if (include_calls or include_source or overview) and any(secret in text for secret in self.config.secrets):
                             raise ToolError("configured credential blocks source indexing")
+                        if overview and language == "python" and overview.defer_python(record["path"], raw):
+                            return True
                         symbols = self.index.symbols(text, language, self._check_cancelled, **symbol_options)
                         self._check_cancelled()
                         if symbols is None:
@@ -2321,6 +2323,8 @@ class Tools:
                     modes += (b"\0calls\0",)
                 with self._directory(parts) as directory, self.index.scan(lambda: not truncated, modes=modes):
                     walk(directory, parts, 0)
+                    if overview and overview.overflow and not overview.prepare(self.index):
+                        truncated = True
         self._check_cancelled()
         if selection is not None:
             result = selection.result(truncated, self._check_cancelled)

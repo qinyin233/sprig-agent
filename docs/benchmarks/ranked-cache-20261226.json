@@ -1,0 +1,363 @@
+{
+  "platform": "native Windows",
+  "python": "3.13.0",
+  "base_tree": "459aa5fba1bf6df1ede57f96ee01e42398cfae0b",
+  "after_sha256_lf": {
+    "src/sprig_agent/agent.py": "7128e4cda3ccfb510d1d1ae316ba61a536eee6ee3cf549e1661f35c7bc11bc11",
+    "src/sprig_agent/index.py": "2414399c0f013fb6edc2d7a9511a6481fe470752e1645e14fa6ceeac30f7a09e",
+    "src/sprig_agent/task_map.py": "4ddf0ffcde9dfb260b399219b0471635ea81b86b495859e0f62a25053221cf75",
+    "src/sprig_agent/tools.py": "7fd464dc484c6c09ac326c70c5e870e253187d3377e6c436fe79a93b8b436180",
+    "scripts/benchmark-task-map.py": "0db541596acb34fda50506771f2becdbbec8891921e63e5c880297d736cc243e",
+    "scripts/benchmark-ranked-cache.py": "478c13b8981f92a51fba0f3c929dd2c4926b1f22cb1979410095445f662a172d"
+  },
+  "source": "Fixed task text, mock model, one cold call and two warm calls per protocol and map mode",
+  "input_sha256": {
+    "click": "d80bf04899a42ae223c97c56a431e2afb42e774b6bfcbeaa973e704c04c2ac07",
+    "requests": "1c99f86f04c7c50f4e6df4147680b3ff85e1517c72458477ee7cd6514f5cf97e",
+    "sprig": "e7828bd4ec19ee488debe31435f099b899747e78bc60cf13cc3dee2312d83cd7"
+  },
+  "trials": [
+    {
+      "protocol": "chat_completions",
+      "package": "click",
+      "mode": "initial",
+      "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+      "request_bytes": 8923,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [718, 110, 102],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [505, 99, 94],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "chat_completions",
+      "package": "click",
+      "mode": "overview",
+      "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+      "request_bytes": 9540,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [733, 153, 153],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [514, 147, 144],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "chat_completions",
+      "package": "requests",
+      "mode": "initial",
+      "map_sha256": "cd33c740acc0b690d5919ff0b5c703f5fb517349a941901d72615b21dbe6df69",
+      "request_bytes": 8615,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [320, 65, 56],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [243, 56, 58],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "chat_completions",
+      "package": "requests",
+      "mode": "overview",
+      "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+      "request_bytes": 9225,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [304, 88, 85],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [229, 76, 75],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "chat_completions",
+      "package": "sprig",
+      "mode": "initial",
+      "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+      "request_bytes": 8046,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [2129, 1832, 1875],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1524, 214, 206],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    },
+    {
+      "protocol": "chat_completions",
+      "package": "sprig",
+      "mode": "overview",
+      "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+      "request_bytes": 8670,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [1883, 1802, 1885],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1369, 265, 266],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "click",
+      "mode": "initial",
+      "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+      "request_bytes": 8804,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [717, 116, 105],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [569, 112, 104],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "click",
+      "mode": "overview",
+      "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+      "request_bytes": 9421,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [691, 160, 167],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [565, 180, 169],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "requests",
+      "mode": "initial",
+      "map_sha256": "f69f2c244aa2255432248a47c8cff3513121cc3cb1e655a309640bbd5b897521",
+      "request_bytes": 8498,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [317, 60, 58],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [277, 70, 69],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "requests",
+      "mode": "overview",
+      "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+      "request_bytes": 9106,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [322, 85, 88],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [255, 90, 93],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "sprig",
+      "mode": "initial",
+      "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+      "request_bytes": 7927,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [2024, 1788, 1730],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1663, 222, 218],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    },
+    {
+      "protocol": "messages",
+      "package": "sprig",
+      "mode": "overview",
+      "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+      "request_bytes": 8551,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [1944, 1855, 1839],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1552, 301, 301],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "click",
+      "mode": "initial",
+      "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+      "request_bytes": 8988,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [783, 107, 113],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [598, 111, 110],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "click",
+      "mode": "overview",
+      "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+      "request_bytes": 9561,
+      "before": {
+        "python_parses": [96, 0, 0],
+        "elapsed_ms": [839, 176, 176],
+        "entries": 96,
+        "cache_bytes": 127651
+      },
+      "after": {
+        "python_parses": [49, 0, 0],
+        "elapsed_ms": [571, 174, 171],
+        "entries": 48,
+        "cache_bytes": 125251
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "requests",
+      "mode": "initial",
+      "map_sha256": "cd33c740acc0b690d5919ff0b5c703f5fb517349a941901d72615b21dbe6df69",
+      "request_bytes": 8680,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [367, 68, 67],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [276, 67, 64],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "requests",
+      "mode": "overview",
+      "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+      "request_bytes": 9246,
+      "before": {
+        "python_parses": [66, 0, 0],
+        "elapsed_ms": [365, 104, 97],
+        "entries": 66,
+        "cache_bytes": 66659
+      },
+      "after": {
+        "python_parses": [36, 0, 0],
+        "elapsed_ms": [241, 89, 84],
+        "entries": 33,
+        "cache_bytes": 65009
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "sprig",
+      "mode": "initial",
+      "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+      "request_bytes": 8111,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [2178, 1929, 2035],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1619, 258, 212],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    },
+    {
+      "protocol": "responses",
+      "package": "sprig",
+      "mode": "overview",
+      "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+      "request_bytes": 8691,
+      "before": {
+        "python_parses": [242, 235, 235],
+        "elapsed_ms": [2072, 2128, 2100],
+        "entries": 128,
+        "cache_bytes": 79434
+      },
+      "after": {
+        "python_parses": [122, 0, 0],
+        "elapsed_ms": [1541, 285, 280],
+        "entries": 121,
+        "cache_bytes": 182797
+      }
+    }
+  ]
+}

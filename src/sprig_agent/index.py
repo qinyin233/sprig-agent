@@ -5,12 +5,24 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import hashlib
 import json
+from typing import NamedTuple
 import warnings
 
 from .syntax import IndexUnavailable, MAX_NAME_BYTES, MAX_NODES, MAX_SYMBOLS, SyntaxParser, language_for
 
 MAX_CACHE_ENTRIES = 128
 MAX_CACHE_BYTES = 1024 * 1024
+
+
+class _CacheEntry(NamedTuple):
+    encoded: str
+    size: int
+    call_names: str | None = None
+
+
+def _key(text, language, mode):
+    # A hit still requires reading and validating the current source.
+    return language.encode("ascii") + mode + hashlib.sha256(text.encode("utf-8")).digest()
 
 
 def _parse_python(text):
@@ -57,7 +69,7 @@ class SymbolIndex:
                 for key in protected - used:
                     entry = self.entries.pop(key, None)
                     if entry is not None:
-                        self.bytes -= entry[1]
+                        self.bytes -= entry.size
         finally:
             self._scan = None
 
@@ -69,8 +81,8 @@ class SymbolIndex:
             victim = next((entry for entry in self.entries if entry not in protected), None)
             if victim is None:
                 return  # Parse and return the result, without evicting this sweep's residents.
-            self.bytes -= self.entries.pop(victim)[1]
-        self.entries[key] = (encoded, size)
+            self.bytes -= self.entries.pop(victim).size
+        self.entries[key] = _CacheEntry(encoded, size)
         self.bytes += size
 
     def symbols(self, text, language, check_cancelled=lambda: None, *, spans=False):
@@ -81,32 +93,72 @@ class SymbolIndex:
                     else self.syntax.parse(text, language, check_cancelled))
         return self._cached(text, language, b"\0spans\0" if spans else b"\0", check_cancelled, parse)
 
-    def call_names(self, text, language, check_cancelled):
-        """Distinct syntactic target names for ranking, without each Python call's location and owner."""
-        if language != "python":
-            sites = self.call_sites(text, language, check_cancelled)
-            return {row["name"] for row in sites["calls"]} if sites else set()
+    def ranked_python(self, text, check_cancelled):
+        """Walk a cold module's tree twice, discarding it before the next file."""
+        tree = None
 
         def parse():
+            nonlocal tree
+            try:
+                tree = _parse_python(text)
+            except (SyntaxError, ValueError, RecursionError):
+                return None
+            return self._python(text, check_cancelled, tree=tree)
+
+        symbols = self._cached(text, "python", b"\0", check_cancelled, parse)
+        if symbols is None:
+            return None, ()
+        try:
+            names = self.call_names(text, "python", check_cancelled, tree)
+        except IndexUnavailable:
+            # Call traversal has a separate work limit. Declarations remain usable.
+            names = ()
+        return symbols, names
+
+    def call_names(self, text, language, check_cancelled, tree=None):
+        """Enrich resident declarations without evicting them during the ranking sweep."""
+        check_cancelled()
+        key = _key(text, language, b"\0")
+        entry = self.entries.get(key)
+        if entry is not None and entry.call_names is not None:
+            return json.loads(entry.call_names)
+        if language == "python":
+            names = self._python_call_names(text, check_cancelled, tree)
+        else:
+            # The task map needs only distinct names. Keep full locations in
+            # their separate cache exclusively for explicit call-site queries.
+            sites = self.syntax.parse(text, language, check_cancelled, calls=True)
+            names = sorted({row["name"] for row in sites["calls"]}) if sites else []
+        check_cancelled()
+        if entry is not None and self.entries.get(key) is entry:
+            encoded = json.dumps(names, ensure_ascii=False, separators=(",", ":"))
+            extra = len(encoded.encode("utf-8"))
+            if self.bytes + extra <= MAX_CACHE_BYTES:
+                self.entries[key] = _CacheEntry(entry.encoded, entry.size + extra, encoded)
+                self.bytes += extra
+        return names
+
+    @staticmethod
+    def _python_call_names(text, check_cancelled, tree):
+        if tree is None:
             try:
                 tree = _parse_python(text)
             except (SyntaxError, ValueError, RecursionError):
                 return []
-            names = set()
-            for number, node in enumerate(ast.walk(tree)):
-                if number % 128 == 0:
-                    check_cancelled()
-                if number >= MAX_NODES:
-                    raise IndexUnavailable("call traversal exceeds index limit")
-                if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
-                    name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-                    if len(name.encode("utf-8")) > MAX_NAME_BYTES:
-                        raise IndexUnavailable("call name exceeds index limit")
-                    names.add(name)
-                    if len(names) > MAX_SYMBOLS:
-                        raise IndexUnavailable("call name count exceeds index limit")
-            return sorted(names)
-        return self._cached(text, language, b"\0call_names\0", check_cancelled, parse)
+        names = set()
+        for number, node in enumerate(ast.walk(tree)):
+            if number % 128 == 0:
+                check_cancelled()
+            if number >= MAX_NODES:
+                raise IndexUnavailable("call traversal exceeds index limit")
+            if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+                name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+                if len(name.encode("utf-8")) > MAX_NAME_BYTES:
+                    raise IndexUnavailable("call name exceeds index limit")
+                names.add(name)
+                if len(names) > MAX_SYMBOLS:
+                    raise IndexUnavailable("call name count exceeds index limit")
+        return sorted(names)
 
     def call_sites(self, text, language, check_cancelled=lambda: None):
         def parse():
@@ -123,14 +175,12 @@ class SymbolIndex:
 
     def _cached(self, text, language, mode, check_cancelled, parse):
         check_cancelled()
-        # Content, not mtime, identifies a parse. Never cache raw source or ASTs.
-        key = language.encode("ascii") + mode + hashlib.sha256(text.encode("utf-8")).digest()
+        key = _key(text, language, mode)
         if self._scan is not None and key in self._scan[0]:
             self._scan[1].add(key)
         if key in self.entries:
-            encoded, size = self.entries.pop(key)
-            self.entries[key] = (encoded, size)
-            return json.loads(encoded)
+            self.entries.move_to_end(key)
+            return json.loads(self.entries[key].encoded)
         else:
             data = parse()
             check_cancelled()
@@ -141,9 +191,10 @@ class SymbolIndex:
         return data
 
     @staticmethod
-    def _python(text, check_cancelled, *, spans=False):
+    def _python(text, check_cancelled, *, spans=False, tree=None):
         try:
-            tree = _parse_python(text)
+            if tree is None:
+                tree = _parse_python(text)
             symbols, pending, visited = [], [(tree.body, "")], 0
             while pending:
                 check_cancelled()

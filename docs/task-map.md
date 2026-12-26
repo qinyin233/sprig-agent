@@ -48,6 +48,34 @@ uv run --locked python -I -B scripts/benchmark-task-map.py --click ./click-pinne
 
 这些调用位置仅按语言和名称匹配，可能遗漏别名、跨语言调用和动态分派，也可能混入同名方法。一般地图不返回源码和 `read_id`。例如从地图得知 `Service.get` 在 `src/service.py` 后，可用 `read_file(path="src/service.py", symbol="Service.get")` 核对正文，或用[带源码的调用查询](call-sites.md)检查用法。修改仍需当前版本和新的批准。
 
+## 连续查询大仓库
+
+同一进程中多次查询时，调用名称与声明现在共用文件内容摘要对应的缓存项。此前用 121 个不同的模块填满 128 项缓存后，第二次遍历收集调用名又会淘汰大部分声明。现在补充调用名的空间不足时，仍返回本轮结果，只放弃这次补充缓存。缓存上限仍为 128 项、1 MiB 编码元数据。源码和语法树仅用于本次扫描。查询前仍读文件、验证访问规则和内容，修改时间相同也会识别字节变化。
+
+当已确定需要排序时，后续的 Python 模块按路径顺序处理。同一棵树可用于提取声明和调用名，处理完一个文件就释放。语法损坏的文件不占已解析文件名额。需要调用位置或声明全文时，仍另行获取相应索引并复核内容。
+
+### 2026-12-26 离线对照
+
+Windows、Python 3.13，分别在三个协议下运行首轮附加和模型调用地图两种流程。每个组合都建立全新缓存，依次测首轮及两次重复请求。下表每个首轮数值取 3 次中位数，重复请求取 6 次中位数，箭头左侧为旧实现。18 组共 54 对请求的地图 JSON 摘要和请求字节数一致。[完整数字与源码摘要](benchmarks/ranked-cache-20261226.json)
+
+| 输入和操作 | 首轮 Python 解析次数 | 重复解析次数 | 首轮耗时（毫秒） | 重复耗时（毫秒） |
+| --- | ---: | ---: | ---: | ---: |
+| Sprig 首轮附加 | 242 → 122 | 235 → 0 | 2129 → 1619 | 1853.5 → 216 |
+| Sprig 工具调用 | 242 → 122 | 235 → 0 | 1944 → 1541 | 1870 → 282.5 |
+| Click 首轮附加 | 96 → 49 | 0 → 0 | 718 → 569 | 108.5 → 107 |
+| Click 工具调用 | 96 → 49 | 0 → 0 | 733 → 565 | 163.5 → 170 |
+| Requests 首轮附加 | 66 → 36 | 0 → 0 | 320 → 276 | 62.5 → 65.5 |
+| Requests 工具调用 | 66 → 36 | 0 → 0 | 322 → 241 | 88 → 86.5 |
+
+Sprig 的缓存使用从 79,434 增至 182,797 字节。两个较小项目原本就能装入缓存，重复耗时有升有降。耗时包括固定回复的本地请求准备和文件扫描，受同期机器负载影响，不能代表网络延迟、模型速度或修复成功率。解析次数依赖文件内容、调用预算和目录遍历顺序。
+
+按下面的命令从完整 Git 历史导出 121 个模块的固定输入。准备好 [Click](repository-task-benchmark.md) 和 [Requests](requests-task-benchmark.md) 的私有夹具。复测旧代码时，在相同代码树的 `scripts/` 中放入新版[回放脚本](../scripts/benchmark-ranked-cache.py)。协议可替换为 `messages` 或 `responses`。
+
+```sh
+git -c core.autocrlf=false archive --format=tar --output=../sprig-121.tar 459aa5fba1bf6df1ede57f96ee01e42398cfae0b -- src/sprig_agent
+uv run --locked python -I -B scripts/benchmark-ranked-cache.py --sprig-archive ../sprig-121.tar --click ./click-pinned --requests ./requests-pinned --protocol chat_completions
+```
+
 ## 实现参考
 
 阅读了 [Aider 的声明和引用加权](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L465-L558)和[按长度选择地图](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L648-L701)。Aider 在文件图上使用 PageRank。Sprig 复用本地解析器，按任务匹配和不同调用文件数直接排序。没有新增依赖。

@@ -56,6 +56,8 @@ class TaskMap:
         self.check = check
         self.candidates = []
         self.sources = {}
+        self.pending = set()
+        self.call_sources = None
         self.related_only = related_only
         # An opt-in request hint always ranks a subset, even for a tiny project.
         self.overflow = related_only
@@ -107,24 +109,63 @@ class TaskMap:
         self.candidates.sort(key=lambda row: (-row.exact, -row.relevance, row.location))
         del self.candidates[MAX_CANDIDATES:]
 
+    def defer_python(self, path, raw):
+        """After the map fills, finish later modules in the call sweep's path order."""
+        if not (self.overflow and self.sources and self.candidates):
+            return False
+        self.sources[path] = ("python", raw)
+        self.pending.add(path)
+        return True
+
+    def prepare(self, index):
+        """Respect the same file and byte cutoffs even on unsorted directory scans."""
+        self.call_sources = {}
+        complete = True
+        files, budget = MAX_CALL_FILES, MAX_CALL_BYTES
+        for path in sorted(self.sources):
+            self.check()
+            language, raw = self.sources[path]
+            eligible = files > 0 and len(raw) <= budget
+            calls = None
+            if path in self.pending:
+                text = raw.decode("utf-8")
+                try:
+                    if eligible:
+                        symbols, calls = index.ranked_python(text, self.check)
+                    else:
+                        symbols = index.symbols(text, "python", self.check)
+                except IndexUnavailable:
+                    complete = False
+                    symbols = None
+                if symbols is None:
+                    del self.sources[path]
+                    self.add({"path": path, "symbols_unavailable": True}, "python", None)
+                    continue
+                self.add({"path": path, "symbols": symbols}, "python", None)
+            files -= 1
+            if eligible:
+                budget -= len(raw)
+                self.call_sources[path] = (language, raw if calls is None else None, calls)
+        if len(self.sources) < 2:
+            self.call_sources.clear()
+        self.sources.clear()
+        self.pending.clear()
+        return complete
+
     def _callers(self, index):
         """Count distinct other files with syntactic calls, not runtime bindings."""
         counts = Counter()
         targets = {(row.path, row.target) for row in self.candidates if row.target}
         names = {key for _, key in targets}
         local = set()
-        if len(self.sources) > 1 and names:
-            budget = MAX_CALL_BYTES
-            for path in sorted(self.sources)[:MAX_CALL_FILES]:
+        if names:
+            for path, (language, raw, sites) in self.call_sources.items():
                 self.check()
-                language, raw = self.sources[path]
-                if len(raw) > budget:
-                    continue
-                budget -= len(raw)
-                try:
-                    sites = index.call_names(raw.decode("utf-8"), language, self.check)
-                except IndexUnavailable:
-                    continue
+                if sites is None:
+                    try:
+                        sites = index.call_names(raw.decode("utf-8"), language, self.check)
+                    except IndexUnavailable:
+                        continue
                 for name in sites:
                     self.check()
                     key = language, name
@@ -135,6 +176,8 @@ class TaskMap:
         return {(path, key): counts[key] - int((path, key) in local) for path, key in targets}
 
     def result(self, index, limit, measure, wire_limit, wire_size):
+        if self.call_sources is None:
+            self.prepare(index)
         if len(self.candidates) > MAX_CANDIDATES:
             self._trim()
         callers = self._callers(index)
