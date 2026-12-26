@@ -1932,8 +1932,11 @@ class Agent:
             self._stop_reason = "check_scope"
             self.emit(f"[{phase}] Could not read the configured check files. Review their availability and rerun /verify.")
             return "incomplete"
+        # A text answer can trigger acceptance before the last model turn.
+        # Manual verification has no model step and never needs repair handles.
+        can_repair = phase == "acceptance" and 0 < self._step < self.config.max_steps
         check_reads = (self.tools.read_versions.snapshot()
-                       if after_edit and jobs is not None and self.tools._jobs_revision == revision else ())
+                       if (after_edit or can_repair) and jobs is not None and self.tools._jobs_revision == revision else ())
         read_owner = (self.tools.config, self.tools._conversation_version) if check_reads else None
         checks_settled = True
         passed = True
@@ -1997,7 +2000,7 @@ class Agent:
             self._stop_reason = "background"
             self.emit("[" + phase + "] Background state changed during checks; results are not final acceptance.")
             return "incomplete"
-        if check_reads and checks_settled:
+        if check_reads and checks_settled and (after_edit or (not passed and scope_stable)):
             self.tools.revalidate_check_reads(check_reads, read_owner, revision)
         after = self._capture_verification() if scoped and (passed or target is not None) else None
         if target is not None and scoped and checks_settled and scope_stable and after == before:
@@ -2458,7 +2461,7 @@ class Agent:
                     function = call["function"]
                     self.emit(f"[tool] {function['name']}")
                     name, arguments, error = requests[index]
-                    if name not in {"run", "read_file", "grep", "search", "project_map", "glob", "list_files"}:
+                    if name not in INSPECTIONS and name not in {"run", "run_check", "update_plan"}:
                         self._command_reads = None
                     patch_guidance = []
                     capture = (self.tools.collect_api_reviews()
@@ -2525,6 +2528,11 @@ class Agent:
                     if reviews:
                         self._record_api_reviews(call["id"], visible, content, reviews)
                     outcome = tool_outcome(result)
+                    # Keep an earlier foreground command's pending refresh
+                    # across a local plan or a reliably finished fixed check.
+                    if ((name == "run_check" and not command_settled(result))
+                            or (name == "update_plan" and outcome != "completed")):
+                        self._command_reads = None
                     batch_completed = batch_completed and outcome == "completed"
                     if batch_completed and index + 1 == len(calls):
                         self.work_progress.inspection_batch(step, requests, messages[-len(calls):])

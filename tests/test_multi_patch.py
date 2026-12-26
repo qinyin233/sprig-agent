@@ -157,6 +157,19 @@ class MultiPatchTests(unittest.TestCase):
                                  {"preflight_failed": 1, "changed": 1})
                 self.assertEqual(self.source()[2], original[2])
 
+    def test_carriage_return_in_a_later_hunk_stops_the_whole_batch_before_approval(self):
+        (self.root / "dispatch.py").write_bytes(b'COMMAND = "old"\r\nkeep\r\ntail\r\n')
+        original = self.source()
+        with closing(Tools(self.config, self.fail)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            second["patch"] = '@@ -1 +1 @@\n-COMMAND = "old"\n+ok\n@@ -3 +3 @@\n-tail\n+new\rextra\n'
+            failed = tools.execute("patch_files", {"files": [first, second]})
+            self.assertEqual((failed["stopped_file"], failed["changed_files"]), (2, 0))
+            self.assertEqual(failed["edit_failure"], {"source": "read_id", "reason": "patch_format",
+                                                      "issue": "bare_cr", "hunk": 2, "patch_line": 6})
+            self.assertFalse(tools.history.state["records"])
+            self.assertEqual(self.source(), original)
+
     def test_suppressed_blanks_must_be_present_before_approval_and_still_require_consent(self):
         source = self.root / "dispatch.py"
         source.write_bytes(source.read_bytes() + b"\r\n")

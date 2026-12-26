@@ -19,7 +19,7 @@ from sprig_agent.tools import Tools
 from sprig_agent.tui import ApprovalScreen
 from tests import test_tui as ui
 from tests.test_call_windows import QUERY, SOURCES_BEFORE, edits, seed
-from tests.test_glob_protocols import answer
+from tests.test_glob_protocols import answer, values
 from tests.test_multi_patch import offered, tool_result
 from tests.test_native_protocols import backend
 from tests.test_read_versions import model_call
@@ -59,6 +59,110 @@ class CommandReadTests(unittest.TestCase):
                              max_steps=3, max_context_bytes=16384)
         seed(self.root)
 
+    def test_failed_acceptance_leaves_a_verified_two_file_repair_on_the_last_response(self):
+        check = tuple(probe("import sys; sys.path.insert(0,'.'); import library, client; "
+                            "assert library.load(label='ok') == client.value")["argv"])
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
+            seed(self.root)
+            captured, approvals = [], []
+
+            def repair(body):
+                mapped = next(row for row in values(body) if row.get("calls_are_syntactic"))
+                return answer(protocol, stream, calls=[("fix", "patch_files", {"files": edits(mapped)})])
+
+            replies = [answer(protocol, stream, calls=[("map", "project_map", QUERY)]),
+                       answer(protocol, stream, text="Done"), repair]
+            with self.subTest(protocol=protocol, stream=stream), backend(protocol, replies, captured, stream=stream) as url:
+                config = replace(self.config, base_url=url, wire_api=protocol, stream=stream,
+                                 checks=(check,), check_files=tuple(SOURCES_BEFORE))
+                with closing(Tools(config, lambda text: approvals.append(text.split()[0]) or True)) as tools:
+                    history, done = Agent(config, Provider(config), tools, lambda _: None).run("Rename name to label")
+                    self.assertEqual(tools.read_versions.snapshot(), ())
+                self.assertEqual(len(captured), 3)
+                self.assertIn("patch_files", offered(captured[-1]["body"]))
+                self.assertTrue(all(row["bytes"] <= 16384 for row in captured))
+                self.assertEqual(approvals, ["RUN", "WRITE", "WRITE", "RUN"])
+                self.assertEqual(tool_result(history, "fix")["changed_files"], 2)
+                self.assertEqual([tool_result(history, row["tool_calls"][0]["id"])["returncode"]
+                                  for row in history if row.get("sprig_check") == "acceptance"], [1, 0])
+                self.assertTrue(done)
+
+    def test_failed_acceptance_rechecks_each_file_and_the_whole_watched_scope(self):
+        check = tuple(probe("from pathlib import Path; Path('client.py').write_bytes(b'# changed'); "
+                            "raise SystemExit(1)")["argv"])
+        for watched in ((), ("client.py",)):
+            seed(self.root)
+            config = replace(self.config, checks=(check,), check_files=watched)
+            provider = Mock()
+            provider.complete.side_effect = [model_call("map", "project_map", QUERY),
+                                             {"role": "assistant", "content": "Done"},
+                                             model_call("list", "list_files", {})]
+            with self.subTest(watched=watched), closing(Tools(config, lambda _: True)) as tools:
+                _, complete = Agent(config, provider, tools, lambda _: None).run("Inspect load")
+                self.assertFalse(complete)
+                self.assertEqual(provider.complete.call_count, 3)
+                live = {parts for _, (parts, _) in tools.read_versions.snapshot()}
+                self.assertEqual(live, set() if watched else {("library.py",)})
+                self.assertNotIn("patch_files", offered({"tools": provider.complete.call_args.args[1]}))
+
+    def test_bad_patch_after_failed_acceptance_needs_a_fresh_proposal_before_any_write(self):
+        check = tuple(probe("import sys; sys.path.insert(0,'.'); import library, client; "
+                            "assert library.load(label='ok') == client.value")["argv"])
+        protocol, stream = "responses", True
+        captured, approvals, files = [], [], []
+
+        def malformed(body):
+            files.extend(edits(next(row for row in values(body) if row.get("calls_are_syntactic"))))
+            files[1]["patch"] = files[1]["patch"].replace("@@", "@@ -3 +4 @@")
+            return answer(protocol, stream, calls=[("bad", "patch_files", {"files": files})])
+
+        def repair(body):
+            failure = next(row for row in values(body) if row.get("stopped_file") == 2)
+            self.assertEqual(failure["changed_files"], 0)
+            self.assertEqual(approvals, ["RUN"])
+            self.assertEqual(failure["revalidated_read"]["read_id"], files[1]["read_id"])
+            hint = failure["edit_failure"]["suggested_header"]
+            files[1]["patch"] = files[1]["patch"].replace("@@ -3 +4 @@", hint)
+            return answer(protocol, stream, calls=[("fix", "patch_files", {"files": files})])
+
+        replies = [answer(protocol, stream, calls=[("map", "project_map", QUERY)]),
+                   answer(protocol, stream, text="Done"), malformed, repair]
+        with backend(protocol, replies, captured, stream=stream) as url:
+            cfg = replace(self.config, base_url=url, wire_api=protocol, stream=stream, checks=(check,), max_steps=4)
+            with closing(Tools(cfg, lambda text: approvals.append(text.split()[0]) or True)) as tools:
+                history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Rename name to label")
+        self.assertTrue(done)
+        self.assertEqual(approvals, ["RUN", "WRITE", "WRITE", "RUN"])
+        self.assertEqual(len(captured), 4)
+        self.assertTrue(all(row["bytes"] <= 16384 for row in captured))
+        self.assertNotIn("revalidated_read", json.dumps(history))
+        self.assertIn("@@ -3 +4 @@", json.dumps(history))
+
+    def test_no_restoration_after_timeout_overflow_steering_or_terminal_acceptance(self):
+        for reason in ("timeout", "limit", "steer", "last", "pass", "denied"):
+            with self.subTest(reason=reason):
+                code = {"timeout": "import time; time.sleep(2)", "limit": "print('x'*80000)",
+                        "pass": "pass"}.get(reason, "raise SystemExit(1)")
+                config = replace(self.config, checks=(tuple(probe(code)["argv"]),), command_output_limit=4000,
+                                 timeout=.05 if reason == "timeout" else 5, max_steps=2 if reason == "last" else 3)
+                pending = []
+                provider = Mock()
+                provider.complete.side_effect = [model_call("map", "project_map", QUERY),
+                                                 {"role": "assistant", "content": "Done"},
+                                                 model_call("read", "list_files", {})]
+
+                def approve(_):
+                    if reason == "steer":
+                        pending.append("Stop editing")
+                    return reason != "denied"
+
+                with closing(Tools(config, approve)) as tools, patch.object(tools, "revalidate_check_reads") as refresh:
+                    _, done = Agent(config, provider, tools, lambda _: None,
+                                    receive_input=lambda: [pending.pop()] if pending else []).run("Inspect load")
+                    refresh.assert_not_called()
+                    self.assertEqual(done, reason == "pass")
+                    self.assertEqual(provider.complete.call_count, 3 if reason in {"timeout", "limit", "steer"} else 2)
+
     def test_real_import_then_patch_without_another_map_on_all_three_protocols(self):
         check = tuple(probe("import sys; sys.path.insert(0,'.'); import client; assert client.value == 'ok'")["argv"])
         for protocol, stream in product(("chat_completions", "messages", "responses"), (True, False)):
@@ -88,7 +192,7 @@ class CommandReadTests(unittest.TestCase):
                 self.assertIsNone(agent._command_reads)
                 self.assertEqual(agent._resumed_reads, {})
 
-    def run_commands(self, calls, *, approve=lambda _: True, receive=None, config=None):
+    def run_commands(self, calls, *, approve=lambda _: True, receive=None, config=None, expect_done=True):
         config = config or self.config
         provider = Mock()
         batch = [model_call(str(i), name, arguments)["tool_calls"][0] for i, (name, arguments) in enumerate(calls)]
@@ -98,7 +202,7 @@ class CommandReadTests(unittest.TestCase):
         with closing(Tools(config, approve)) as tools:
             agent = Agent(config, provider, tools, lambda _: None, receive_input=receive)
             history, complete = agent.run("Investigate load")
-            self.assertTrue(complete)
+            self.assertEqual(complete, expect_done)
             self.assertIsNone(agent._command_reads)
             latest, schemas = provider.complete.call_args.args[:2]
             self.assertLessEqual(request_size(config, latest, schemas), config.max_context_bytes)
@@ -111,6 +215,30 @@ class CommandReadTests(unittest.TestCase):
         self.assertEqual([row["path"] for row in replacements(body)], ["library.py"])
         self.assertNotIn("patch_files", offered(body))
         self.assertEqual((self.root / "client.py").read_bytes(), b"# changed")
+
+    def test_plan_and_settled_check_do_not_erase_a_pending_command_refresh(self):
+        plan = ("update_plan", {"plan": [{"step": "Repair callers", "status": "in_progress"}]})
+        check = ("run_check", {"index": 1})
+        command = ("run", probe())
+        cfg = replace(self.config, checks=(tuple(probe("raise SystemExit(1)")["argv"]),))
+        for calls in ([command, plan], [command, check], [check, command, plan], [plan, command, check]):
+            with self.subTest(order=[name for name, _ in calls]):
+                history, body = self.run_commands(calls, config=cfg, expect_done=False)
+                ids = {row["path"]: row["read_id"] for row in tool_result(history, "map")["files"]}
+                rows = replacements(body)
+                self.assertEqual({row["path"]: row["previous_read_id"] for row in rows}, ids)
+                self.assertTrue(set(ids.values()).isdisjoint(row["read_id"] for row in rows))
+                self.assertIn("patch_files", offered(body))
+
+    def test_unsettled_check_or_invalid_plan_abandons_a_pending_refresh(self):
+        cfg = replace(self.config, checks=(tuple(probe()["argv"]),))
+        for call in (("run_check", {"index": 1}), ("run_check", {"index": 2}), ("update_plan", {"plan": "bad"})):
+            approvals = iter((True, False, False))
+            with self.subTest(call=call):
+                _, body = self.run_commands([("run", probe()), call], config=cfg, expect_done=False,
+                                            approve=lambda _: next(approvals))
+                self.assertFalse(replacements(body))
+                self.assertNotIn("patch_files", offered(body))
 
     def test_still_live_read_in_same_batch_keeps_its_own_id(self):
         history, body = self.run_commands([("run", probe()), ("read_file", {"path": "client.py"})])

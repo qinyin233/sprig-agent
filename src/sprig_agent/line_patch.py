@@ -10,7 +10,8 @@ NO_NEWLINE = "\\ No newline at end of file"
 PREFIX_ERROR = "Use space for exact context, + or - for changes (even empty lines). Or use edits with lines[]."
 
 # Public diagnostics contain only static advice and coordinates in the proposal.
-CONTEXT_ERRORS = {
+FORMAT_ERRORS = {
+    "bare_cr": "Use LF or CRLF in the patch. Put each added line on its own + line.",
     "empty_hunk": "Empty @@ hunk requires a change. Remove the extra @@ or supply -old and +new lines.",
     "missing_anchor": "An insertion requires unique adjacent context. Prefix the original line with one space. "
                       "Reuse a current read_id and observed lines. For an empty file use @@ -0,0 +1 @@ and +added.",
@@ -24,10 +25,14 @@ def patch_format_hint(result):
     if not isinstance(failure, dict):
         return
     issue = failure.get("issue")
+    header = failure.get("suggested_header")
     if failure.get("reason") == "patch_prefix":
         hint = PREFIX_ERROR
-    elif failure.get("reason") == "patch_format" and isinstance(issue, str) and issue in CONTEXT_ERRORS:
-        hint = CONTEXT_ERRORS[issue]
+    elif (failure.get("reason") in ("patch_counts", "patch_coordinates") and isinstance(header, str)
+          and re.fullmatch(r"@@ -[0-9]{1,7},[0-9]{1,7} \+[0-9]{1,7},[0-9]{1,7} @@", header)):
+        hint = f"Check the proposed header {header} and resubmit. Nothing was written."
+    elif failure.get("reason") == "patch_format" and isinstance(issue, str) and issue in FORMAT_ERRORS:
+        hint = FORMAT_ERRORS[issue]
     else:
         return
     positions = (result.get("stopped_file"), failure.get("hunk"), failure.get("patch_line"))
@@ -39,8 +44,9 @@ def patch_format_hint(result):
 class PatchFailure(ValueError):
     """Bounded facts about the first rejected hunk. Never contains source text."""
 
-    def __init__(self, message, hunk, reason, *, total_lines=None, **facts):
+    def __init__(self, message, hunk, reason, *, total_lines=None, candidate=None, **facts):
         super().__init__(message)
+        self.candidate = candidate
         self.details = {"hunk": hunk, "reason": reason, **facts}
         if total_lines:
             locations = facts.get("first_matches") or facts.get("anchor_lines") or []
@@ -73,6 +79,15 @@ def _anchor_lines(source, old_lines, check):
 
 def _prefix_failure(hunk, line):
     return PatchFailure(f"Patch line {line}. " + PREFIX_ERROR, hunk, "patch_prefix", patch_line=line)
+
+
+def _patch_line(lines, index, hunk):
+    # A lone CR would become a physical line boundary after hunk counting.
+    line = lines[index]
+    if "\r" in line:
+        raise PatchFailure(FORMAT_ERRORS["bare_cr"], hunk, "patch_format",
+                           issue="bare_cr", patch_line=index + 1)
+    return line
 
 
 def _context_start(source, old_lines, check, hunk, physical, bare_blank):
@@ -119,10 +134,32 @@ def parse_edits(text, patch, maximum, check):
         if ending:
             endings.add(ending)
     # The patch's line separators are transport framing, not file EOL changes.
-    lines = patch.split('\n')
+    lines = patch.replace('\r\n', '\n').split('\n')
     if lines[-1] == '':
         lines.pop()
-    lines = [line[:-1] if line.endswith('\r') else line for line in lines]
+    try:
+        return _parse_hunks(lines, source, endings, check)
+    except PatchFailure as failure:
+        if failure.candidate and "\0" not in patch:
+            # Try a single header change against the same immutable source.
+            # Never return the trial edits or move the old-side anchor.
+            index = failure.details["patch_line"] - 1
+            size = len(patch.encode("utf-8")) - len(lines[index].encode("utf-8")) + len(failure.candidate)
+            if size > maximum:
+                raise
+            lines[index] = failure.candidate
+            try:
+                trial = _parse_hunks(lines, source, endings, check)
+                updated = replace_lines(text, trial, check)
+            except ValueError:
+                pass
+            else:
+                if updated != text and len(updated.encode("utf-8")) <= maximum:
+                    failure.details["suggested_header"] = failure.candidate
+        raise
+
+
+def _parse_hunks(lines, source, endings, check):
     contextual = lines[0] == "@@"
     # Normalize the search view only. Replacement still uses original EOLs.
     context_source = "\n" + "".join(body + ("\n" if ending else "") for body, ending in source) if contextual else ""
@@ -131,7 +168,7 @@ def parse_edits(text, patch, maximum, check):
         check()
         hunk = len(edits) + 1
         header_line = cursor + 1
-        marker_line = lines[cursor]
+        marker_line = _patch_line(lines, cursor, hunk)
         header = HEADER.fullmatch(marker_line)
         if len(edits) == 32 or (header is None and marker_line != "@@"):
             raise PatchFailure("patch requires 1-32 @@ hunks with no file headers, fences or routing directives",
@@ -145,7 +182,7 @@ def parse_edits(text, patch, maximum, check):
         while cursor < len(lines) and not lines[cursor].startswith('@@'):
             if len(payload) % 256 == 0:
                 check()
-            line = lines[cursor]
+            line = _patch_line(lines, cursor, hunk)
             if not line:
                 # Git diff.suppressBlankEmpty omits the space on unchanged empty
                 # lines. Count both sides and verify the original line as usual.
@@ -169,23 +206,29 @@ def parse_edits(text, patch, maximum, check):
                 issue = "missing_anchor" if not old_lines else "missing_change"
                 if not payload:
                     issue = "empty_hunk"
-                raise PatchFailure(CONTEXT_ERRORS[issue], hunk, "patch_format",
+                raise PatchFailure(FORMAT_ERRORS[issue], hunk, "patch_format",
                                    issue=issue, patch_line=header_line)
             start = _context_start(context_source, old_lines, check, hunk, source, bare_blank)
             old_count, new_count = old_size, new_size
-            target = start + delta
         else:
             old_start, old_count, new_start, new_count = [int(value) if value is not None else 1 for value in header.groups()]
-            if (old_count, new_count) != (old_size, new_size) or not (old_count or new_count):
-                raise PatchFailure("patch hunk counts must match complete payload lines", hunk, "patch_counts",
-                                   payload_old=old_size, payload_new=new_size)
+            start = old_start - bool(old_count)
+            target = new_start - bool(new_count)
+            counts_wrong = (old_count, new_count) != (old_size, new_size) or not (old_count or new_count)
+            if counts_wrong or target != start + delta:
+                candidate = None
+                if old_count and old_size and old_start:
+                    expected = start + delta + bool(new_size)
+                    candidate = f"@@ -{old_start},{old_size} +{expected},{new_size} @@"
+                if counts_wrong:
+                    raise PatchFailure("patch hunk counts must match complete payload lines", hunk, "patch_counts",
+                                       payload_old=old_size, payload_new=new_size, patch_line=header_line, candidate=candidate)
+                raise PatchFailure("invalid new hunk position after earlier changes", hunk, "patch_coordinates",
+                                   patch_line=header_line, candidate=candidate)
             if (max(old_start, old_count, new_start, new_count) > 1000000
                     or (old_count and not old_start) or (new_count and not new_start)):
                 raise PatchFailure("invalid patch line coordinates", hunk, "patch_coordinates")
-            start = old_start - bool(old_count)
-            target = new_start - bool(new_count)
-        if (start < previous_end or start == previous_start or start + old_count > len(source)
-                or target != start + delta):
+        if start < previous_end or start == previous_start or start + old_count > len(source):
             raise PatchFailure("patch hunks overlap, are out of order, or have invalid coordinates",
                                hunk, "patch_coordinates")
         old_seen, replacement = 0, []

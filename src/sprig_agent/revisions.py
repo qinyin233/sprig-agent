@@ -14,7 +14,8 @@ READ_ID_PATTERN = r"^r[0-9a-f]{12}-[1-9][0-9]*$"
 MAX_RESUME_READS = 8
 MAX_RESUME_MESSAGES = 48
 MAX_RESUME_RESULT_CHARS = 64 * 1024
-EDIT_FORMAT_FAILURES = ("missing_line_ending", "patch_prefix", "duplicate_bom")
+EDIT_FORMAT_FAILURES = ("missing_line_ending", "patch_prefix", "duplicate_bom",
+                        "patch_format", "patch_counts", "patch_coordinates")
 
 
 def valid_read_id(value):

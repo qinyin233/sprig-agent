@@ -78,7 +78,7 @@ class ToolDiagnostics:
                 summary["revision_source"] = failure["source"]
             if summary.get("edit_failure_reason") == "patch_format":
                 issue = failure.get("issue")
-                if isinstance(issue, str) and issue in {"empty_hunk", "missing_anchor", "missing_change"}:
+                if isinstance(issue, str) and issue in {"empty_hunk", "missing_anchor", "missing_change", "bare_cr"}:
                     summary["patch_format_issue"] = issue
         if name == "list_files" and isinstance(result.get("entries"), list):
             summary["listed_entries"] = len(result["entries"])

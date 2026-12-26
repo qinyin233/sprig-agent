@@ -88,6 +88,20 @@ class LinePatchTests(unittest.TestCase):
         self.assertIn("-same", self.prompts[0])
         self.assertIn("+unique界", self.prompts[0])
 
+    def test_bare_cr_cannot_smuggle_extra_physical_lines_or_change_their_ending(self):
+        for header in ("@@ -1 +1 @@", "@@"):
+            for body in ("first\rhidden\n", "first\r\r\n", "first\r"):
+                with self.subTest(header=header, body=repr(body)):
+                    failure = self.change(f"{header}\n-one\n+{body}")
+                    self.assertEqual(failure["edit_failure"], {"source": "read_id", "reason": "patch_format",
+                                                               "issue": "bare_cr", "hunk": 1, "patch_line": 3})
+                    self.assertNotIn("first", json.dumps(failure))
+        self.assertFalse(self.prompts)
+        self.assertEqual(self.path.read_bytes(), b"one\nkeep\nlast\n")
+        # Only CR and LF delimit physical lines, not Unicode text separators.
+        patch = "@@ -1 +1 @@\r\n-one\r\n+first\u2028next\r\n@@ -3 +3 @@\n-last\n+tail"
+        self.assertEqual(apply("one\rkeep\rlast\r", patch, MAX_FILE, lambda: None), "first\u2028next\rkeep\rtail\r")
+
     def test_suppressed_empty_context_is_a_physical_line_in_both_hunk_formats(self):
         for header in ("@@ -1,5 +1,5 @@", "@@"):
             for ending in ("\n", "\r\n", "\r"):
@@ -223,6 +237,40 @@ class LinePatchTests(unittest.TestCase):
                 self.assertEqual(failed["edit_failure"]["hunk"], 1)
                 self.assertTrue(facts.items() <= failed["edit_failure"].items(), failed)
         self.assertEqual(self.path.read_bytes(), b"one\nkeep\nlast\n")
+        self.assertFalse(self.prompts)
+
+    def test_bad_header_hint_requires_the_entire_reproposal_to_match(self):
+        first = "@@ -1 +1,2 @@\n-one\n+A\n+extra\n"
+        for patch, line, hint, expected in (
+            ("@@ -1 +1 @@\n-one\n+A\n keep\n", 1, "@@ -1,2 +1,2 @@", b"A\nkeep\nlast\n"),
+            (first + "@@ -3 +3 @@\n-last\n+C\n", 5, "@@ -3,1 +4,1 @@", b"A\nextra\nkeep\nC\n"),
+            ("@@ -1 +1 @@\n-one\n", 1, "@@ -1,1 +0,0 @@", b"keep\nlast\n"),
+        ):
+            with self.subTest(line=line, hint=hint):
+                self.prompts.clear()
+                failed = self.change(patch)
+                self.assertFalse(failed["changed"])
+                self.assertFalse(self.prompts)
+                self.assertEqual(self.path.read_bytes(), b"one\nkeep\nlast\n")
+                self.assertEqual(failed["edit_failure"]["patch_line"], line)
+                self.assertEqual(failed["edit_failure"]["suggested_header"], hint)
+                corrected = patch.split("\n")
+                corrected[line - 1] = hint
+                self.assertTrue(self.change("\n".join(corrected))["changed"])
+                self.assertEqual(len(self.prompts), 1)
+                self.assertEqual(self.path.read_bytes(), expected)
+                self.assertTrue(self.tools.change_action("undo")["changed"])
+
+    def test_no_header_suggestion_when_recounting_is_not_enough(self):
+        bad = "@@ -1 +1 @@\n-one\n+A\n keep\n"
+        for patch in (bad.replace("one", "wrong"), bad.replace("-1 ", "-8 "),
+                      bad + "@@ -2 +2 @@\n-keep\n+overlap\n",
+                      bad + "@@\n-last\n+mixed\n", bad + "@@ -3 +3 @@\n-wrong\n+tail\n",
+                      bad.replace("+A", "+A\0"), bad.replace("A", "x" * (MAX_FILE - len(bad) + 1)),
+                      "@@ -1,0 +2,3 @@\n+insert\n", "@@ -1 +1 @@\n+insert\n",
+                      "@@ -1 +9 @@\n-one\n+A\n\\ No newline at end of file\n"):
+            with self.subTest(patch=patch[:64]):
+                self.assertNotIn("suggested_header", self.change(patch)["edit_failure"])
         self.assertFalse(self.prompts)
 
     def test_missing_hunk_navigation_is_cancellable_and_limited(self):
