@@ -719,6 +719,60 @@ def _share_read_notice(messages, elisions, wire_size, check_cancelled):
         change["after_bytes"] = wire_size(message["content"])
 
 
+def refill_focused_reads(config, original, messages, report, schemas, check_cancelled):
+    """Spend space released by the final tool selection on whole historical reads."""
+    if (not report["compaction_triggered"] or not report["within_budget"] or report["folded_inspections"]
+            or report["budget_bytes"] != config.max_context_bytes
+            or report["after_bytes"] + 256 > report["budget_bytes"]
+            or report["retained_read_bytes"] >= report["keep_read_bytes"]):
+        return messages, report
+    # Only application-elided, unambiguous file results qualify. Reuse the
+    # normal version, overlap, redaction and retention policy with the final
+    # prompt and tools. Never treat the saved read_id as a new edit grant.
+    omitted = {row["tool_call_id"] for row in report["changes"]
+               if "sha256" in row["fields"] and "content" in row["fields"] and not row.get("retained_read")}
+    if not omitted:
+        return messages, report
+    source = [messages[0], *original[1:]]
+    repeated = next((row for row in report["changes"] if row.get("operation") == "fold_repeated_read"), None)
+    if repeated:
+        # The last page already shares a suffix with another protected read.
+        # Keep that exact projection and its provenance, including any gap.
+        if len(source) != len(messages) or source[-1].get("tool_call_id") != repeated["tool_call_id"]:
+            return messages, report
+        source[-1] = messages[-1]
+    candidate, updated = prepare_context(
+        config, source, schemas, compact=True, force=True,
+        compact_recent_edits=report["compact_recent_edits"], check_cancelled=check_cancelled)
+    gained = omitted.intersection(row["tool_call_id"] for row in updated["retained_reads"])
+    if not gained or not updated["within_budget"] or len(candidate) != len(messages):
+        return messages, report
+    # A repack may select different snapshots or change an existing
+    # diagnostic. Only accept additions. Keep every other result, notice,
+    # user message and signed assistant block unchanged.
+    for before, after in zip(messages, candidate):
+        check_cancelled()
+        if before == after:
+            continue
+        identity = before.get("tool_call_id")
+        if (before["role"] != "tool" or identity not in omitted
+                or {**before, "content": after.get("content")} != after):
+            return messages, report
+        old, new = _result(before["content"]), _result(after["content"])
+        if not old or not new or old.get("context_elided") is not True:
+            return messages, report
+        if identity in gained:
+            if new.get("context_retained") is not True or "read_id" in new:
+                return messages, report
+        elif new != {**old, "note": _OMITTED_READ}:
+            return messages, report
+    if repeated:
+        updated["before_bytes"] += repeated["before_bytes"] - repeated["after_bytes"]
+        updated["changes"].append(repeated)
+    updated["refilled_reads"] = len(gained)
+    return candidate, updated
+
+
 def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
                     pending_byte_call=None, compact_recent_edits=None, reserve_for_reads=None, sizing_page=False):
     """Keep the saved transcript intact; never discard user instructions or refusals."""

@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "scope": "Offline replay of seven fixed reads with simulated failed checks and fixed replies. No model scores.",
+  "before_git_tree": "4fe1168abc58bd86f3f04162a6e7ecd25e76c93a",
+  "source_sha256": {
+    "src/sprig_agent/agent.py": "7128e4cda3ccfb510d1d1ae316ba61a536eee6ee3cf549e1661f35c7bc11bc11",
+    "src/sprig_agent/context.py": "9e69edf92401cd123cd1ef5d2b477f15b388b747b4e1b95d24ad12b12d4b84bb",
+    "scripts/benchmark-focused-context.py": "6f46ca6503ca988377f475a6171360811410f7c7a50c7720a90b6d81e704eb2e"
+  },
+  "protocols": [
+    "chat_completions",
+    "messages",
+    "responses"
+  ],
+  "stream": [
+    false,
+    true
+  ],
+  "unit": "sum of distinct requested (path,line) pairs over six runs at each budget",
+  "unique_requested_per_run": 135,
+  "final_tools_each_run": [
+    "edit_file",
+    "edit_lines",
+    "patch_files"
+  ],
+  "rows": [
+    {
+      "kib": 16,
+      "unique_read_lines": 698,
+      "visible_before": 278,
+      "visible_after": 590,
+      "largest_final_request_bytes": 15990,
+      "improved": 6
+    },
+    {
+      "kib": 17,
+      "unique_read_lines": 808,
+      "visible_before": 428,
+      "visible_after": 700,
+      "largest_final_request_bytes": 16726,
+      "improved": 6
+    },
+    {
+      "kib": 18,
+      "unique_read_lines": 810,
+      "visible_before": 430,
+      "visible_after": 734,
+      "largest_final_request_bytes": 17985,
+      "improved": 6
+    },
+    {
+      "kib": 19,
+      "unique_read_lines": 810,
+      "visible_before": 498,
+      "visible_after": 810,
+      "largest_final_request_bytes": 18944,
+      "improved": 6
+    },
+    {
+      "kib": 20,
+      "unique_read_lines": 810,
+      "visible_before": 598,
+      "visible_after": 810,
+      "largest_final_request_bytes": 18944,
+      "improved": 6
+    },
+    {
+      "kib": 24,
+      "unique_read_lines": 810,
+      "visible_before": 810,
+      "visible_after": 810,
+      "largest_final_request_bytes": 18944,
+      "improved": 0
+    },
+    {
+      "kib": 32,
+      "unique_read_lines": 810,
+      "visible_before": 810,
+      "visible_after": 810,
+      "largest_final_request_bytes": 19546,
+      "improved": 0
+    },
+    {
+      "kib": 128,
+      "unique_read_lines": 810,
+      "visible_before": 810,
+      "visible_after": 810,
+      "largest_final_request_bytes": 19546,
+      "improved": 0
+    }
+  ]
+}

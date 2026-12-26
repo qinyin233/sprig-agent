@@ -12,7 +12,7 @@ import uuid
 
 from .config import Config, MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
-from .context import (check_source_preview, distinct_read_prefix, failed_checks, prepare_context,
+from .context import (check_source_preview, distinct_read_prefix, failed_checks, prepare_context, refill_focused_reads,
                       request_breakdown, request_size, visible_read_ranges)
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
@@ -1829,6 +1829,10 @@ class Agent:
         if self._repair_batch is None and (remaining in (0, 1) or repeated):
             schemas = self._focus_repair(messages, report, with_feedback=remaining > 0, repeated=repeated,
                                          recovering_output=recovering_output)
+            if (schemas and request_ceiling is None and not resume_reads and not recovering_output
+                    and not self._command_reads and not self._resumed_reads):
+                messages, report = refill_focused_reads(
+                    self.config, request, messages, report, schemas, check_request)
         if not report["within_budget"]:
             raise ProviderError(
                 f"context byte budget exceeded ({report['after_bytes']} of {report['budget_bytes']} bytes); "
@@ -1897,6 +1901,9 @@ class Agent:
             self._checkpoint(history)  # Metadata only; never save the projected file bodies.
         if report["changes"]:
             self.emit(f"[context] {report['before_bytes']} → {report['after_bytes']} bytes; saved history unchanged")
+            if count := report.get("refilled_reads"):
+                noun = "snapshot" if count == 1 else "snapshots"
+                self.emit(f"[context] Retained {count} more historical source {noun} after tool selection")
             omitted = sum(row.get("operation") == "compact_completed_edit" for row in report["changes"])
             if omitted:
                 noun = "edit" if omitted == 1 else "edits"
