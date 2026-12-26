@@ -1,0 +1,173 @@
+{
+  "scope": "One live run, four isolated candidate checks and a separate offline static-review replay. No model comparison or success rate.",
+  "client_tree": "713b8f4ee24f48338295a64ace2978d9464d5379",
+  "inputs": {
+    "provider": "USTC",
+    "model": "deepseek-flash-2",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "verifier_sha256": "58c2ede4a24ad7313315ed6a06ef9c0172ac89f0ad8f987d40a396c352170027",
+    "verifier_intact": true,
+    "python": "3.12.12",
+    "wire_api": "chat_completions",
+    "max_steps": 8,
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "stream": false,
+    "max_context_bytes": 131072,
+    "preserve_reasoning": true,
+    "recover_output_limit": true,
+    "compact_context": true,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "request_timeout_seconds": 120,
+    "request_deadline_seconds": 180,
+    "command_timeout_seconds": 60
+  },
+  "live": {
+    "report_sha256": "1de6f59ac5350184e68a9f51d10880890607d58ffaf91138d24d8ebb7af98b70",
+    "recorded_at_utc": "2026-12-26T12:01:09.087079+00:00",
+    "outcome": "not_completed",
+    "acceptance_passed": false,
+    "approvals": {
+      "requests": 10,
+      "accepted": 10,
+      "rejected": 0,
+      "wait_ms": 117419.22
+    },
+    "independent_post_check": {
+      "status": "failed",
+      "collected": 642,
+      "checks_passed": 640,
+      "skipped": 0,
+      "public_exception_contract": true
+    },
+    "requests": [
+      {"step":1,"http_status":200,"request_bytes":12663,"prompt_tokens":3347,"completion_tokens":264},
+      {"step":2,"http_status":200,"request_bytes":22094,"prompt_tokens":6198,"completion_tokens":425},
+      {"step":3,"http_status":200,"request_bytes":54103,"prompt_tokens":14959,"completion_tokens":696},
+      {"step":4,"http_status":200,"request_bytes":68795,"prompt_tokens":19432,"completion_tokens":1366},
+      {"step":5,"http_status":200,"request_bytes":83946,"prompt_tokens":23590,"completion_tokens":3098},
+      {"step":6,"http_status":200,"request_bytes":98891,"prompt_tokens":27102,"completion_tokens":684},
+      {"step":7,"http_status":200,"request_bytes":104600,"prompt_tokens":28631,"completion_tokens":300},
+      {"step":8,"http_status":200,"request_bytes":58107,"prompt_tokens":15025,"completion_tokens":1311}
+    ],
+    "tools": [
+      {"tool":"run","error":false,"approved":true,"returncode":1},
+      {"tool":"glob","error":false,"truncated":false},
+      {"tool":"grep","error":false,"truncated":false},
+      {"tool":"read_file","error":true},
+      {"tool":"read_file","error":false,"truncated":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":true},
+      {"tool":"grep","error":false,"truncated":false},
+      {"tool":"grep","error":false,"truncated":false},
+      {"tool":"read_file","error":false,"truncated":false,"range_complete":true},
+      {"tool":"glob","error":false,"truncated":false},
+      {"tool":"read_file","error":false,"truncated":false,"range_complete":true},
+      {"tool":"grep","error":true},
+      {"tool":"edit_lines","error":false,"approved":true},
+      {"tool":"unknown","error":true},
+      {"tool":"run","error":false,"approved":true,"returncode":1},
+      {"tool":"edit_file","error":false,"approved":true},
+      {"tool":"edit_file","error":false,"approved":true},
+      {"tool":"edit_file","error":false,"approved":true},
+      {"tool":"run","error":false,"approved":true,"returncode":1},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"edit_lines","error":false,"approved":true},
+      {"tool":"edit_lines","error":false,"approved":true},
+      {"tool":"read_file","error":false,"truncated":true,"range_complete":true},
+      {"tool":"run","error":false,"approved":true,"returncode":1}
+    ],
+    "first_change_step": 5,
+    "changes": 6
+  },
+  "replay": [
+    {
+      "stage": "first",
+      "files": {
+        "src/click/exceptions.py": "b7a5f895e656e851231fff31fc4ce2e3548507fe2e80fff4ea737abfb005afb6"
+      },
+      "result": {
+        "checks_passed": 635,
+        "collected": 642,
+        "skipped": 0,
+        "public_exception_contract": false,
+        "other_failures": 0
+      }
+    },
+    {
+      "stage": "middle",
+      "files": {
+        "src/click/exceptions.py": "074d2a17411fd90a51f29e3145a40974cee90d22766bf785f5882308f4b1bb02",
+        "src/click/core.py": "c18ecb469f182bb68c0be07935a8206531c1fa61122582bbcae52338ad124d3e",
+        "src/click/__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d"
+      },
+      "result": {
+        "checks_passed": 579,
+        "collected": 642,
+        "skipped": 0,
+        "public_exception_contract": true,
+        "other_failures": 56
+      }
+    },
+    {
+      "stage": "last",
+      "files": {
+        "src/click/exceptions.py": "4371652fbd8f04583f2dccef6a2c8479c7a9e7baa90427a8ea80388f78ba4528",
+        "src/click/core.py": "27735213a17850af61a8952ed0f02418677552a92ecebaf8b91100ed9a118718",
+        "src/click/__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d"
+      },
+      "result": {
+        "checks_passed": 640,
+        "collected": 642,
+        "skipped": 0,
+        "public_exception_contract": true,
+        "other_failures": 0
+      }
+    },
+    {
+      "stage": "punctuation",
+      "files": {
+        "src/click/exceptions.py": "f7fa503fcb8c92d099f513276f860d9d458c7ff810a34b051207ed7f4c820e68",
+        "src/click/core.py": "27735213a17850af61a8952ed0f02418677552a92ecebaf8b91100ed9a118718",
+        "src/click/__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d"
+      },
+      "result": {
+        "checks_passed": 642,
+        "collected": 642,
+        "skipped": 0,
+        "public_exception_contract": true,
+        "other_failures": 0
+      }
+    }
+  ],
+  "offline_python_review": [
+    [
+      {
+        "line": 233,
+        "column": 16,
+        "kind": "call"
+      }
+    ],
+    [
+      {
+        "line": 20,
+        "column": 8,
+        "kind": "name"
+      },
+      {
+        "line": 137,
+        "column": 24,
+        "kind": "call"
+      }
+    ],
+    []
+  ]
+}

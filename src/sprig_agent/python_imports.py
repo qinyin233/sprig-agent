@@ -1,4 +1,4 @@
-"""Bounded checks for references left after an approved module import is removed."""
+"""Bounded comparison of Python runtime references before and after an edit."""
 import ast
 import builtins
 from dataclasses import dataclass, field
@@ -7,6 +7,8 @@ from .syntax import MAX_NODES
 
 
 MAX_IMPORTS = 512
+_IMPLICIT = frozenset({"__file__", "__class__", "__annotations__", "__cached__", "__path__",
+                       "__builtins__", "__package__", "__loader__", "__spec__"})
 
 
 def module_imports(tree, check_cancelled):
@@ -29,6 +31,7 @@ def module_imports(tree, check_cancelled):
 class _Scope:
     parent: "_Scope | None" = None
     is_class: bool = False
+    comprehension: bool = False
     bound: set = field(default_factory=set)
 
 
@@ -49,7 +52,9 @@ def _runtime_nodes(tree, check_cancelled):
         inner = scope
         if isinstance(node, _SCOPED):
             # A method does not close over the class namespace.
-            inner = _Scope(scope.parent if scope.is_class else scope, isinstance(node, ast.ClassDef))
+            inner = _Scope(scope.parent if scope.is_class else scope, isinstance(node, ast.ClassDef),
+                           isinstance(node, _COMPREHENSIONS))
+            inner.bound.update(parameter.name for parameter in getattr(node, "type_params", ()))
         for field, child in ast.iter_fields(node):
             if field in ("annotation", "returns", "type_params"):
                 continue
@@ -88,36 +93,79 @@ def _binding(node):
     return None
 
 
-def removed_imports(previous, tree, check_cancelled):
-    if not previous:
-        return []
-    current = module_imports(tree, check_cancelled)
-    if current is None:
-        return []
-    missing = previous.keys() - current.keys() - vars(builtins).keys()
-    if not missing:
-        return []
+def _unbound(tree, check_cancelled):
+    """One use per name. Keep neither syntax trees nor scope objects in the result."""
     loads = []
+    calls = set()
     for node, scope in _runtime_nodes(tree, check_cancelled):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            calls.add(node.func)
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            # The target may be bound dynamically outside this function.
+            # Suppress it only in this scope, never for unrelated functions.
+            scope.bound.update(node.names)
+        if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            # In a comprehension the assignment binds in its enclosing scope.
+            owner = scope
+            while owner.comprehension and owner.parent is not None:
+                owner = owner.parent
+            owner.bound.add(node.target.id)
         binding = _binding(node)
-        if binding in missing:
+        if binding:
             scope.bound.add(binding)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in missing:
-            loads.append((node.id, node.lineno, scope))
+        if (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+                and node.id not in vars(builtins) and node.id not in _IMPLICIT):
+            loads.append((node.id, (node.lineno, node.col_offset + 1, node in calls), scope))
     # Resolve after visiting all statements: a later assignment can make a name local.
     uses = {}
     work = 0
-    for name, line, scope in loads:
+    for name, position, scope in loads:
         while scope is not None:
             work += 1
             if work > MAX_NODES:
-                return []
+                raise ValueError("analysis limit")
             if work % 128 == 0:
                 check_cancelled()
             if name in scope.bound:
                 break
             scope = scope.parent
         else:
-            uses[name] = min(uses.get(name, line), line)
-    return [{"kind": "import", "change": "removed", "before_line": previous[name],
-             "line": uses[name], "risks": ["still_referenced"]} for name in previous if name in uses]
+            uses[name] = min(uses.get(name, position), position)
+    return uses
+
+
+@dataclass(frozen=True)
+class References:
+    imports: dict
+    unbound: dict | None
+
+    @classmethod
+    def collect(cls, tree, check_cancelled):
+        imports = module_imports(tree, check_cancelled)
+        if imports is None:
+            return None  # Wildcard imports or too many aliases.
+        try:
+            return cls(imports, _unbound(tree, check_cancelled))
+        except ValueError:
+            # A large body need not invalidate a separate signature review.
+            return cls(imports, None)
+
+
+def changed_references(before, after, check_cancelled):
+    if before is None or after is None or after.unbound is None:
+        return [], []
+    removed, unresolved = [], []
+    for name, line in before.imports.items():
+        check_cancelled()
+        if name in after.unbound and name not in after.imports:
+            removed.append({"kind": "import", "change": "removed", "before_line": line,
+                            "line": after.unbound[name][0], "risks": ["still_referenced"]})
+    if before.unbound is not None:
+        for name, (line, column, called) in after.unbound.items():
+            check_cancelled()
+            if name in before.unbound or name in before.imports:
+                continue
+            unresolved.append({"kind": "call" if called else "name", "change": "unresolved",
+                               "line": line, "column": column, "risks": ["possible_name_error"]})
+        unresolved.sort(key=lambda row: (row["line"], row["column"]))
+    return removed, unresolved

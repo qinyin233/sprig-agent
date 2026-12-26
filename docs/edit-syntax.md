@@ -58,6 +58,20 @@ CLI 和 TUI 共用 `[syntax; parser observations, not acceptance]` 输出。诊�
 
 这些观察不能确认错误。动态绑定、条件赋值、生成器和不会返回的调用都可能影响结论。Sprig 不会自动放回删除的内容。下一次修复仍显示单独的差异，用户可以拒绝。
 
+### 语法正确但名称失效
+
+例如把 `def _normalize(value)` 改成 `def _display(label)`，却保留了 `return value.strip()` 和旧调用 `_normalize(item)`。新文件仍能解析。此时 Sprig 会在编辑结果中提示可能的 `NameError`，分别指出未找到绑定的名字和直接调用。
+
+```text
+[Python API review] "module.py" L2:12 unresolved name (possible NameError) | L5:12 unresolved call (possible NameError)
+```
+
+位置指向编辑后文件，行号和 UTF-8 字节列从 1 开始。每个名称只报第一处，沿用原有最多三项的审查上限。新提示和公开签名分析共用语法树，也覆盖私有函数。只显示位置和风险类型，不显示名称或代码。启用读取工具并通过实际写入后才会展示，下一次请求有足够空间时附上。提示不会写入会话历史，也不会自动改名。
+
+比较会排除先前版本中已经无法解析到绑定的同名引用。已有的删除导入提示优先，不对同一名称重复报警。分析会考虑参数、闭包、推导式、默认值求值位置和部分运行时绑定。遇到星号导入或超出遍历上限时跳过这类比较。条件赋值、动态注入、运行时修改全局作用域以及同名遮蔽都可能造成误报或漏报。它不检查属性是否存在，也不证明使用前一定已赋值。
+
+参见[真实改动的逐版复核](live-evaluation-click-bindings-20261226.md)。可运行 `uv run --locked python -m unittest tests.test_python_bindings -v` 验证诊断、取消、单独批准和协议预算。
+
 ### 本地修复最近一次编辑
 
 在 TUI 或 CLI 连续对话中，等当前任务停止后操作。即使模型已用完本轮步数，也可以使用这些命令。

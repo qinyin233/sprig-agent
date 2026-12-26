@@ -3,7 +3,7 @@ import ast
 from dataclasses import dataclass
 from inspect import Parameter, Signature
 
-from .python_imports import module_imports, removed_imports
+from .python_imports import References, changed_references
 
 
 MAX_DECLARATIONS = 512
@@ -187,7 +187,7 @@ class EditReview:
     def __init__(self, check_cancelled, *, creating):
         self.check = check_cancelled
         self.before = {} if creating else None
-        self.imports = None
+        self.references = References({}, {}) if creating else None
         self.report = None
 
     def observe(self, tree):
@@ -195,18 +195,16 @@ class EditReview:
             current = declarations(tree, self.check)
             if self.before is None:
                 self.before = current
-                self.imports = module_imports(tree, self.check)
+                self.references = References.collect(tree, self.check)
             else:
-                try:
-                    removed = removed_imports(self.imports, tree, self.check)
-                except ValueError:  # Reference walk exceeded its budget. Keep the signature review.
-                    removed = []
-                self.report = compare(self.before, current, self.check, removed)
+                references = References.collect(tree, self.check)
+                removed, unresolved = changed_references(self.references, references, self.check)
+                self.report = compare(self.before, current, self.check, removed, unresolved)
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
 
-def compare(before, after, check_cancelled, removed=()):
+def compare(before, after, check_cancelled, removed=(), unresolved=()):
     if before is None or after is None:
         return None
     changes = []
@@ -238,17 +236,19 @@ def compare(before, after, check_cancelled, removed=()):
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns):
+    if not (changes or removed or returns or unresolved):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Keep one example of each regression even during a broad cleanup.
-    changes = [*removed[:1], *returns[:1], *changes, *removed[1:], *returns[1:]]
+    changes = [*removed[:1], *returns[:1], *unresolved[:1], *changes, *unresolved[1:], *removed[1:], *returns[1:]]
     advice = []
     if removed:
         advice.append("Check remaining references to deleted imports.")
     if returns:
         advice.append("Check whether a previously valid path now returns None.")
+    if unresolved:
+        advice.append("New unbound references. Check definitions, renamed parameters and calls at the listed lines.")
     if not advice:
         advice.append("Check direct calls, keyword arguments and defaults against the requested contract.")
     return {"changes": changes[:MAX_CHANGES], "omitted": max(0, len(changes) - MAX_CHANGES),
@@ -259,6 +259,9 @@ def summary(review):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["change"] == "unresolved":
+            labels.append(f"L{item['line']}:{item['column']} unresolved {item['kind']} (possible NameError)")
+            continue
         if item["kind"] == "import":
             labels.append(f"L{item['line']} uses import removed from old L{item['before_line']}")
             continue
