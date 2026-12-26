@@ -344,6 +344,29 @@ def _read_spans(result):
     return (None,)  # Entire observed file.
 
 
+def distinct_read_prefix(recent, page, limit, check_cancelled):
+    """Only shorten a clipped prefix when one protected read covers the entire suffix."""
+    version = page["path"], page["sha256"], page["read_id"]
+    start, end = page["offset"], page["end_line"]
+    requested = min(start + limit - 1, page["total_lines"])
+    for observed, window in recent_read_results(recent, check_cancelled):
+        if observed != version or window is None:
+            continue
+        earlier, arguments, mode = window
+        if (mode or "offset" not in earlier or earlier.get("line_numbers") != page.get("line_numbers")
+                or not _complete_read(earlier, arguments)
+                or not start < earlier["offset"] <= end < requested <= earlier["end_line"]):
+            continue
+        cut = earlier["offset"]
+        lines = list(io.StringIO(page["content"], newline=""))
+        old = list(io.StringIO(earlier["content"], newline=""))
+        if (len(lines) != end - start + 1 or len(old) != earlier["end_line"] - cut + 1
+                or lines[cut - start:] != old[:end - cut + 1]):
+            continue
+        return {**page, "content": "".join(lines[:cut - start]), "end_line": cut - 1, "next_offset": cut,
+                "previous_read_range": [cut, earlier["end_line"]]}
+
+
 def visible_read_ranges(messages, check_cancelled):
     """Index complete, still visible line ranges by version, newest reads first."""
     ranges = {}
@@ -697,7 +720,7 @@ def _share_read_notice(messages, elisions, wire_size, check_cancelled):
 
 
 def prepare_context(config, messages, tools, compact=False, *, force=False, check_cancelled=None,
-                    pending_byte_call=None, compact_recent_edits=None, reserve_for_reads=None):
+                    pending_byte_call=None, compact_recent_edits=None, reserve_for_reads=None, sizing_page=False):
     """Keep the saved transcript intact; never discard user instructions or refusals."""
     if compact_recent_edits is None:
         compact_recent_edits = config.compact_recent_edits
@@ -741,7 +764,11 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 break
         if changes:
             size = request_size(config, selected, tools, check_cancelled=check_cancelled)
-    triggered = compact and (force or before >= config.max_context_bytes * config.context_trigger_ratio)
+    # The small error placeholder used to size an incoming page can fall below
+    # the trigger even when the page itself would cross the hard limit. Measure
+    # what fits after compaction, without spending space on optional snapshots.
+    # The actual request still uses the configured trigger and restores what fits.
+    triggered = compact and (force or sizing_page or before >= config.max_context_bytes * config.context_trigger_ratio)
     if triggered or size > config.max_context_bytes:
         calls, results, ambiguous = {}, {}, set()
         # Correlate each historical intent with one completed result. Duplicate
@@ -763,7 +790,8 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
         # Record explicit single-file reads before looking at result bodies.
         # Cross-file scopes need bounded result metadata to identify paths.
         latest_reads, read_calls, window_calls = {}, {}, {}
-        if config.context_keep_read_bytes:
+        keep_reads = config.context_keep_read_bytes and not sizing_page
+        if keep_reads:
             for identity, (index, call) in calls.items():
                 function = call.get("function", {})
                 name = function.get("name")
@@ -916,7 +944,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 if search_read and "next_cursor" in result:
                     fields.append("next_cursor")
                 note = _OMITTED_READ
-                if config.context_keep_read_bytes and _complete_read(result, read_arguments, mode="read" if search_read else None):
+                if keep_reads and _complete_read(result, read_arguments, mode="read" if search_read else None):
                     read_candidates.append((index, identity, message["content"], result["path"],
                                             result["sha256"], _read_spans(result), "symbol" in result, None))
             if ("files" in fields and identity in window_calls and read[0] < index

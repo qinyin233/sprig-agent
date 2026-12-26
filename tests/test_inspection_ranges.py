@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
@@ -16,7 +17,8 @@ from sprig_agent.message_origin import application_origin
 from sprig_agent.provider import Provider
 from sprig_agent.session import validate_history
 from sprig_agent.tools import Tools
-from tests.test_glob_protocols import answer
+from tests.test_glob_protocols import answer, values
+from tests.test_multi_patch import offered, tool_result
 from tests.test_native_protocols import backend
 from tests.test_tui import call
 
@@ -84,6 +86,93 @@ class InspectionRangesTests(unittest.TestCase):
                     self.assertLessEqual(request["bytes"], cfg.max_context_bytes)
                 self.assertNotIn(MARKER, json.dumps(history))
                 self.assertEqual(history, validate_history(history))
+
+    def test_foreground_probe_then_three_inspections_index_only_newly_read_lines(self):
+        def read(line):
+            return f"line{line}", "read_file", {"path": self.target.name, "offset": line, "limit": 1}
+
+        probe = {"argv": [sys.executable, "-I", "-B", "-c",
+                          "from pathlib import Path; print(Path('target.txt').read_text().splitlines()[1])"]}
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.target.write_bytes(ORIGINAL)
+                requests, approvals = [], []
+
+                def propose(data):
+                    latest = next(row for row in values(data)
+                                  if row.get("path") == self.target.name and "before" in row.get("content", ""))
+                    return answer(protocol, stream, calls=[("fix", "edit_lines", {
+                        "path": self.target.name, "read_id": latest["read_id"],
+                        "edits": [{"start_line": 2, "end_line": 2, "lines": ["after"]}]})])
+
+                batches = [[read(5)], [("probe", "run", probe), read(1)], [read(2)], [read(3)]]
+                replies = [answer(protocol, stream, calls=batch) for batch in batches]
+                replies.extend([propose, answer(protocol, stream, text="Checked")])
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.cfg, wire_api=protocol, stream=stream, base_url=url)
+                    with closing(Tools(cfg, lambda text: approvals.append(text.split()[0]) or True)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Fix the second line")
+                self.assertTrue(done)
+                self.assertEqual(approvals, ["RUN", "RUN", "WRITE", "RUN", "RUN"])
+                self.assertEqual(tool_result(history, "probe")["returncode"], 0)
+                self.assertEqual(self.target.read_bytes(), ORIGINAL.replace(b"before", b"after"))
+                self.assertEqual([i for i, row in enumerate(requests, 1) if MARKER in json.dumps(row["body"])], [5])
+                body = requests[4]["body"]
+                self.assertTrue({"run", "read_file", "grep", "edit_lines"} <= offered(body))
+                last = body["input" if protocol == "responses" else "messages"][-1]
+                note = last["content"][-1]["text"] if protocol == "messages" else last["content"]
+                self.assertNotIn("Baseline failed.", note)
+                current = tool_result(history, "line1")["read_id"]
+                self.assertNotEqual(current, tool_result(history, "line5")["read_id"])
+                self.assertEqual(json.loads(note.split(MARKER)[1]), {current: [[1, 3]]})
+                self.assertTrue(all(row["bytes"] <= cfg.max_context_bytes for row in requests))
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(history, validate_history(history))
+
+    def test_probe_advice_requires_settled_current_evidence_and_never_narrows_tools(self):
+        other = self.root / "other.txt"
+        other.write_bytes(b"other file\n")
+        for case in ("settled", "declined", "overflow", "steered", "stale"):
+            with self.subTest(case=case):
+                command = "print('x'*80000)" if case == "overflow" else "pass"
+                cfg = replace(self.cfg, max_steps=6, command_output_limit=4000)
+                pending = []
+                approvals = []
+
+                def approve(prompt):
+                    approvals.append(prompt.split()[0])
+                    if len(approvals) == 2 and case == "steered":
+                        pending.append("Review only")
+                    return len(approvals) != 2 or case != "declined"
+
+                def on_event(event):
+                    if case == "stale" and event.phase == "preparing" and event.step == 4:
+                        for path in (self.target, other):
+                            path.write_bytes(path.read_bytes() + b"\nexternal change\n")
+
+                provider = Mock()
+                first = call("probe", "run", {"argv": [sys.executable, "-I", "-B", "-c", command]})
+                first["tool_calls"].extend(call("extra", "read_file", {"path": other.name})["tool_calls"])
+                provider.complete.side_effect = [first, *(call(f"r{i}", "read_file", {
+                    "path": self.target.name, "offset": i, "limit": 1}) for i in range(1, 6))]
+                with closing(Tools(cfg, approve)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None, on_event=on_event,
+                                  receive_input=lambda: [pending.pop()] if pending else [])
+                    history, done = agent.run("Investigate")
+                self.assertFalse(done)
+                self.assertEqual(approvals, ["RUN", "RUN"])
+                self.assertEqual(provider.complete.call_count, 6)
+                requests = provider.complete.call_args_list
+                indices = [i for i, req in enumerate(requests, 1) if MARKER in json.dumps(req.args[0])]
+                self.assertEqual(indices, [4] if case == "settled" else [])
+                for req in requests[-2:]:
+                    self.assertIn("grep", offered({"tools": req.args[1]}))
+                if case == "overflow":
+                    self.assertTrue(tool_result(history, "probe")["output_limited"])
+                if case == "steered":
+                    self.assertIn("Review only", json.dumps(history))
+                if case == "stale":
+                    self.assertIn(b"external change", self.target.read_bytes())
 
     def investigated(self, cfg):
         tools = Tools(cfg, self.fail)

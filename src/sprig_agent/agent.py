@@ -12,8 +12,8 @@ import uuid
 
 from .config import Config, MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
-from .context import (check_source_preview, failed_checks, prepare_context, request_breakdown, request_size,
-                      visible_read_ranges)
+from .context import (check_source_preview, distinct_read_prefix, failed_checks, prepare_context,
+                      request_breakdown, request_size, visible_read_ranges)
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
@@ -669,12 +669,14 @@ class Agent:
         return candidate, {"attached": summary, "snapshot": True, "network_contacted": False}
 
     def project_context(self, request, *, force=False, recent_edits=None, pending_byte_call=None,
-                        check_cancelled=None, resume_reads=False):
+                        check_cancelled=None, resume_reads=False, sizing_page=False):
         """Use the same runtime policy for previews, continuation preflight and the actual request."""
         reserve = self._resume_notice_size if resume_reads or self._resumed_reads or self._command_reads else None
+        if not reserve and not sizing_page and isinstance(self.tools, Tools):
+            reserve = self._patch_schema_size
         return prepare_context(self.config, request, self.schemas, self.compact_context or force,
                                force=force, check_cancelled=check_cancelled or self._check_cancelled,
-                               pending_byte_call=pending_byte_call, reserve_for_reads=reserve,
+                               pending_byte_call=pending_byte_call, reserve_for_reads=reserve, sizing_page=sizing_page,
                                compact_recent_edits=self.compact_recent_edits if recent_edits is None else recent_edits)
 
     def context_preview(self, messages, *, force=False, recent_edits=None):
@@ -1393,10 +1395,11 @@ class Agent:
 
     def _show_inspected_ranges(self, messages, report, schemas, remaining):
         """Leave time for check feedback without withdrawing any tools or inventing a new task."""
+        after_command = self.work_progress.post_command_inspection
         if (not 2 <= remaining <= 4 or not isinstance(self.tools, Tools) or self.config.read_only
                 or not self.config.check_before_task or not self.config.check_after_edit
                 or self.baseline_status != "failed" or self.had_rejected_action
-                or not self.work_progress.only_prolonged_inspection or self.tools.jobs.unsettled()
+                or not (self.work_progress.only_prolonged_inspection or after_command) or self.tools.jobs.unsettled()
                 or not {"read_file", "edit_lines"} <= {schema["function"]["name"] for schema in schemas}):
             return
         known = dict(self.tools.read_versions.snapshot())
@@ -1416,7 +1419,9 @@ class Agent:
             return
         # Only opaque application IDs and integers go after tool results.
         # Keep filenames and file contents out of this application message.
-        note = (f"Application progress, no new user request or approval. Baseline failed. {remaining} further "
+        status = ("The earlier baseline predates a command. Current status unverified." if after_command
+                  else "Baseline failed.")
+        note = (f"Application progress, no new user request or approval. {status} {remaining} further "
                 "responses after this one. For requested implementation, propose the smallest supported "
                 "edit now with edit_lines so you can use check feedback. If blocked, target the specific "
                 "missing evidence. For reviews give findings. Do not guess. Writes and checks need fresh approval. "
@@ -1627,7 +1632,7 @@ class Agent:
         self._refresh_instructions(history, upcoming=scopes)
         request = self._request_messages(history, step, reference_context=self._prepared_reference_context)
         pending_byte_call = pending_calls[0]["id"] if byte_page else None
-        projected, report = self.project_context(request, pending_byte_call=pending_byte_call)
+        projected, report = self.project_context(request, pending_byte_call=pending_byte_call, sizing_page=True)
         # The next request can drop optional Git context to fit the actual page.
         # Two completed reads can make patch_files newly eligible mid-batch.
         # Fit that optional schema to the final results in _finalize_request.
@@ -1646,6 +1651,49 @@ class Agent:
         if name == "read_file" and read_costs is not None:
             return read_budget(available, page_count, placeholder, upcoming, self.tools.estimate_read_file, read_costs)
         return placeholder + available // page_count
+
+    def _patch_schema_size(self, messages):
+        """Do not let optional historical text displace a live multi-file proposal."""
+        if not self._patch_available(messages, ()):
+            return 0
+        # Tool definitions are independent of the transcript in all three protocols.
+        base = request_size(self.config, messages[:1], self.schemas, check_cancelled=self._check_cancelled)
+        return request_size(self.config, messages[:1], [*self.schemas, PATCH_FILES_SCHEMA],
+                            check_cancelled=self._check_cancelled) - base
+
+    def _fit_repeated_read(self, request, sent, report, pending):
+        """Trade duplicate lines for whole older windows only in the outgoing request."""
+        receipt, page, limit = pending
+        keep = self.config.context_keep_recent_messages
+        # Steering, job notices and other application messages can move a
+        # previous window out of the protected tail after the read completed.
+        if (not report["compaction_triggered"] or not self.config.context_keep_read_bytes
+                or not report["within_budget"] or len(request) <= keep or request[-1] != receipt
+                or sent[-keep:] != request[-keep:]):
+            return sent, report
+        prefix = distinct_read_prefix(sent[-keep:-2], page, limit, self._check_cancelled)
+        if not prefix:
+            return sent, report
+        content = json.dumps(prefix, ensure_ascii=False)
+        before, after = encoded_size(receipt["content"]), encoded_size(content)
+        if after >= before:
+            return sent, report
+        trial = [*request[:-1], {**receipt, "content": content}]
+        candidate, stats = self.project_context(trial)
+        if not stats["within_budget"] or candidate[-keep:] != trial[-keep:]:
+            return sent, report
+
+        def snapshots(rows, info):
+            restored = {row["tool_call_id"] for row in info["retained_reads"]}
+            return {(m["tool_call_id"], m["content"]) for m in rows if m.get("tool_call_id") in restored}
+
+        if not snapshots(sent, report) < snapshots(candidate, stats):
+            return sent, report
+        stats["before_bytes"] = report["before_bytes"]
+        stats["changes"].append({"message": len(request) - 1, "tool_call_id": receipt["tool_call_id"],
+                                 "operation": "fold_repeated_read", "fields": ["content"],
+                                 "before_bytes": before, "after_bytes": after})
+        return candidate, stats
 
     def _resume_notice_size(self, messages):
         """Leave space for one already visible read before restoring optional history."""
@@ -1734,7 +1782,8 @@ class Agent:
     def _new_steering(self, before):
         return before is not None and not self.steering_ids().issubset(before)
 
-    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, steering_before=None):
+    def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, steering_before=None,
+                  pending_read=None):
         def check_request():
             self._check_cancelled()
             if self._new_steering(steering_before):
@@ -1745,6 +1794,8 @@ class Agent:
         recovering_output = _output_notice(history[-1])
         request, records, reference_reads = self._prepare_request(messages, step, save=True)
         messages, report = self.project_context(request, resume_reads=resume_reads)
+        if pending_read and request_ceiling is None and not resume_reads:
+            messages, report = self._fit_repeated_read(request, messages, report, pending_read)
         if request_ceiling is not None:
             report["budget_bytes"] = min(report["budget_bytes"], request_ceiling)
         # The focused request may fit even if the normal tool list would not.
@@ -2352,6 +2403,7 @@ class Agent:
         recovery_count = retry.recovery_count if retry else 0
         retry_ceiling = retry.request_ceiling if retry else None
         last_edit_end = None
+        pending_read = None
         steps = iter(range(self._step + 1, self.config.max_steps + 1))
         for step in steps:
             self._step = step
@@ -2363,8 +2415,9 @@ class Agent:
             try:
                 refresh, resume_reads = resume_reads, False
                 ceiling, retry_ceiling = retry_ceiling, None
+                previous_read, pending_read = pending_read, None
                 response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling,
-                                          steering_before=steering_before)
+                                          steering_before=steering_before, pending_read=previous_read)
             except (ResponseSuperseded, ProviderError) as error:
                 if isinstance(error, ResponseSuperseded) or self._new_steering(steering_before):
                     self._check_cancelled()
@@ -2561,6 +2614,11 @@ class Agent:
                     else:
                         content = json.dumps(visible, ensure_ascii=False)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+                    if (name == "read_file" and len(calls) == 1 and name in page_errors
+                            and visible.get("range_complete") is False and visible.get("read_id")
+                            and visible.get("line_truncated") is False and visible.get("truncated")
+                            and type(arguments.get("limit")) is int and "offset" in visible and "symbol" not in visible):
+                        pending_read = messages[-1], visible, arguments["limit"]
                     self._checkpoint(messages)
                     if check is not None and captured:
                         self._remember_check_locations(call["id"], check, captured.pop(), sampled=True)

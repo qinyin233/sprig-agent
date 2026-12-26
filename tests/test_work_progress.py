@@ -84,6 +84,25 @@ class WorkProgressTests(unittest.TestCase):
         self.assertEqual(progress.approved_commands, 1)
         self.assertEqual(progress.file_changes, 1)
 
+    def test_only_settled_foreground_commands_allow_new_inspections_to_restore_range_advice(self):
+        for case in ("nonzero", "negative", "background", "timeout", "cancelled", "prior_edit", "guidance"):
+            with self.subTest(case=case):
+                progress = WorkProgress()
+                if case == "prior_edit":
+                    progress.observe(1, "edit_lines", {"approved": True, "changed": True})
+                for step in range(2, 5):
+                    progress.observe(step, "read_file", {})
+                result = {"approved": True, "returncode": -1 if case == "negative" else 1,
+                          "timed_out": case == "timeout", "cancelled": case == "cancelled"}
+                progress.observe(5, "run", result, arguments={"background": case == "background"})
+                if case == "guidance":
+                    progress.reset_inspections()
+                for step in range(6, 9):
+                    self.assertFalse(progress.post_command_inspection)
+                    progress.observe(step, "read_file", {})
+                self.assertEqual(progress.post_command_inspection, case == "nonzero")
+                self.assertFalse(progress.only_prolonged_inspection)
+
     def test_advice_is_request_only_and_resets_on_a_new_invocation(self):
         provider = ScriptedProvider([*self.inspections(), response(), response()])
         saved = []

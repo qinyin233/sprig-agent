@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .command_launch import CommandNotStarted
+from .revisions import command_settled
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
 FILE_CHANGES = frozenset({"edit_file", "edit_lines", "patch_files", "file_action"})
@@ -131,6 +132,7 @@ class WorkProgress:
         self.edit_outcomes = Counter()
         self._last_inspection_step = None
         self.only_inspected = True
+        self._after_command = False
         self.skipped_repair_step = None
 
     @property
@@ -140,6 +142,11 @@ class WorkProgress:
     @property
     def only_prolonged_inspection(self):
         return self.only_inspected and self.total_inspection_rounds >= INSPECTION_REMINDER_ROUNDS
+
+    @property
+    def post_command_inspection(self):
+        """New inspections can support a range reminder, never a narrower tool set."""
+        return self._after_command and self.prolonged_inspection
 
     def _reset_reminder(self):
         self.inspection_rounds = 0
@@ -184,9 +191,10 @@ class WorkProgress:
             return False
         return period > 1 or (len(self._batch_keys) >= 3 and self._batch_keys[-3] == self._batch_keys[-1])
 
-    def reset_inspections(self):
+    def reset_inspections(self, *, after_command=False):
         self._reset_reminder()
         self.only_inspected = False
+        self._after_command = after_command
         self.skipped_repair_step = None
 
     def model_response(self, step, schemas, requests):
@@ -219,12 +227,18 @@ class WorkProgress:
             self.approved_commands += 1
             self._reset_reminder()
             return
+        # Normal exit gives us a new point to count from. It says nothing
+        # about what the command changed, even when it returned zero.
+        settled_command = (name == "run" and (self.only_inspected or self._after_command)
+                           and isinstance(result, dict) and command_settled(result)
+                           and not (arguments or {}).get("background") and not result.get("partial"))
         if unavailable_repair:
             # The application skipped the whole response before dispatch.
             # Count skipped proposals, but no tool interrupted the investigation.
             self.skipped_repair_step = step
         elif name not in INSPECTIONS and name != "update_plan":
             self.only_inspected = False
+            self._after_command = False
         if not isinstance(result, dict):
             return
         if _edit(name, arguments):
@@ -235,7 +249,7 @@ class WorkProgress:
         if name in APPROVAL_ACTIONS and result.get("approved") is True:
             # An approved attempt can have uncertain effects. Reset exploration
             # without inferring a file change or check success from its output.
-            self.reset_inspections()
+            self.reset_inspections(after_command=settled_command)
             if name in COMMANDS:
                 self.approved_commands += 1
                 if type(result.get("returncode")) is int:

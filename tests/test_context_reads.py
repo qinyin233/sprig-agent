@@ -12,12 +12,14 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
-from sprig_agent.context import prepare_context, request_body
+from sprig_agent.context import distinct_read_prefix, prepare_context, request_body
 from sprig_agent.provider import Provider
 from sprig_agent.revisions import recent_visible_reads
 from sprig_agent.session import validate_history
 from sprig_agent.tools import TOOL_SCHEMAS, Tools
 from tests.test_context_checks import call, replies
+from tests.test_glob_protocols import answer, values
+from tests.test_native_protocols import backend
 
 
 class ReadRetentionTests(unittest.TestCase):
@@ -333,6 +335,166 @@ class ReadRetentionTests(unittest.TestCase):
         for invalid in (True, -1, 262145, 1.5, "8192"):
             with self.assertRaises(ValueError):
                 replace(self.config, context_keep_read_bytes=invalid)
+
+    def test_pending_read_takes_priority_over_optional_snapshots_on_all_protocols(self):
+        # The first read leaves the six-message tail when the fourth result arrives.
+        # Either large file fits alone. Together they exceed the request budget.
+        old = "previous_value = 1234567890\n" * 140
+        target = 'current_value = "源代码"\n' * 70
+        paths = ("old.py", "a.py", "b.py", "target.py")
+        for path, source in zip(paths, (old, "a = 1\n", "b = 2\n", target)):
+            (self.root / path).write_bytes(source.encode())
+        for api in ("chat_completions", "messages", "responses"):
+            with self.subTest(api=api):
+                captured = []
+                responses = [answer(api, False, calls=[(f"r{i}", "read_file",
+                             {"path": path, "limit": 150, "line_numbers": False})]) for i, path in enumerate(paths)]
+                responses.append(answer(api, False, text="Reviewed"))
+                with backend(api, responses * 2, captured) as url:
+                    for keep in (0, 8192):
+                        captured.clear()
+                        cfg = replace(self.config, wire_api=api, base_url=url, proxy="direct", stream=False,
+                                      max_steps=5, context_trigger_ratio=0.8, max_context_bytes=16384,
+                                      context_keep_read_bytes=keep)
+                        with closing(Tools(cfg, self.fail)) as tools:
+                            history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Review source")
+                        self.assertTrue(done)
+                        self.assertEqual(len(captured), cfg.max_steps)
+                        self.assertTrue(all(row["bytes"] <= cfg.max_context_bytes for row in captured))
+                        saved = [json.loads(row["content"]) for row in history if row["role"] == "tool"]
+                        self.assertEqual(saved[0]["content"], old)
+                        self.assertIn("read_id", saved[0])
+                        self.assertEqual(saved[-1].get("end_line"), 70, f"keep_read_bytes={keep}")
+                        self.assertEqual(saved[-1]["content"], target)
+                        self.assertIn("read_id", saved[-1])
+                        final = list(values(captured[-1]["body"]))
+                        for result in saved[1:]:
+                            self.assertIn(result, final)
+                        self.assertFalse(any(row.get("content") == old for row in final))
+                        self.assertEqual(history, validate_history(history))
+
+    def test_compaction_threshold_uses_the_page_not_its_error_placeholder(self):
+        # The placeholder fits under the trigger. The requested pair of reads
+        # only fits with the oldest body omitted. A small page fits with both.
+        names = ("old.py", "a.py", "b.py", "target.py")
+        for path, source in zip(names[:3], ("previous_value = 1234567890\n" * 110, "a = 1\n", "b = 2\n")):
+            (self.root / path).write_bytes(source.encode())
+        (self.root / "sibling.py").write_bytes(b"second = True\n" * 8)
+        for api in ("chat_completions", "messages", "responses"):
+            for mode in ("pair", "small", "disabled"):
+                with self.subTest(api=api, mode=mode):
+                    (self.root / "target.py").write_bytes(('current_value = "源代码"\n' *
+                                                          (10 if mode == "small" else 94)).encode())
+                    cfg = replace(self.config, wire_api=api, stream=True, max_steps=5, max_context_bytes=16384,
+                                  context_trigger_ratio=0.8 if mode == "small" else 1,
+                                  compact_context=mode != "disabled")
+                    calls = [call(str(i), "read_file", {"path": path, "limit": count})
+                             for i, (path, count) in enumerate(zip(names, (150, 3, 3, 150)))]
+                    if mode == "pair":
+                        sibling = call("more", "read_file", {"path": "sibling.py", "limit": 10})
+                        calls[-1]["tool_calls"].extend(sibling["tool_calls"])
+                    provider = Mock()
+                    provider.complete.side_effect = [*calls, {"role": "assistant", "content": "Reviewed"}]
+                    with closing(Tools(cfg, self.fail)) as tools:
+                        history, done = Agent(cfg, provider, tools, lambda _: None).run("Review source")
+                    self.assertTrue(done)
+                    final, schemas = provider.complete.call_args.args[:2]
+                    self.assertLessEqual(len(request_body(cfg, final, schemas)), cfg.max_context_bytes)
+                    sent = [json.loads(row["content"]) for row in final if row["role"] == "tool"]
+                    saved = [json.loads(row["content"]) for row in history if row["role"] == "tool"]
+                    self.assertEqual(sent[1:], saved[1:])
+                    if mode == "pair":
+                        self.assertTrue(sent[0]["context_elided"])
+                        self.assertEqual([row["end_line"] for row in sent[3:]], [94, 8])
+                    elif mode == "small":
+                        self.assertTrue(sent[0]["context_retained"])
+                        self.assertEqual(sent[0]["content"], saved[0]["content"])
+                        self.assertNotIn("read_id", sent[0])
+                        self.assertEqual(sent[3]["end_line"], 10)
+                    else:
+                        self.assertEqual(sent[0], saved[0])
+                        self.assertLess(sent[3]["end_line"], 94)
+
+    def test_clipped_repeated_suffix_makes_space_for_older_evidence_and_a_multi_file_edit(self):
+        calls = [("one.py", 1, 10), ("two.py", 1, 10), ("two.py", 20, 32), ("three.py", 1, 18),
+                 ("target.py", 11, 40), ("four.py", 1, 15), ("target.py", 1, 50)]
+        for name in {row[0] for row in calls}:
+            width = 30 if name == "target.py" else 36
+            (self.root / name).write_bytes(b"".join(
+                f"{i:03} ".encode() + b"x" * width + b"\r\n" for i in range(1, 71)))
+        for api in ("chat_completions", "messages", "responses"):
+            for budget, steer in ((16384, False), (32768, False), (16384, True)):
+                with self.subTest(api=api, budget=budget, steer=steer):
+                    cfg = Config(self.root, "offline", max_steps=8, max_tokens=4096, max_context_bytes=budget,
+                                 compact_context=True, preserve_reasoning=True, wire_api=api, stream=False)
+                    replies = [call(f"s{i}", "read_file", {"path": path, "offset": offset, "limit": count})
+                               for i, (path, offset, count) in enumerate(calls)]
+                    client = Mock()
+                    client.complete.side_effect = [*replies, {"role": "assistant", "content": "Reviewed"}]
+                    saved, pending = [], []
+
+                    def checkpoint(history):
+                        if history[-1].get("tool_call_id") == "s6" and not saved:
+                            saved.append(copy.deepcopy(history[-1]))
+                            if steer:
+                                pending.extend(["Continue review.", "Explain 11-50."])
+
+                    def receive():
+                        tasks = pending.copy()
+                        pending.clear()
+                        return tasks
+
+                    with closing(Tools(cfg, self.fail)) as tools:
+                        agent = Agent(cfg, client, tools, lambda _: None, checkpoint=checkpoint, receive_input=receive)
+                        history, done = agent.run("Read the requested source windows")
+                    self.assertTrue(done)
+                    final, schemas = client.complete.call_args.args[:2]
+                    self.assertLessEqual(len(request_body(cfg, final, schemas)), budget)
+                    sent = [json.loads(m["content"]) for m in final if m["role"] == "tool"]
+                    recent, page = sent[-3], sent[-1]
+                    original = json.loads(saved[0]["content"])
+                    self.assertIn(saved[0], history)
+                    self.assertNotIn("previous_read_range", original)
+                    self.assertGreater(original["end_line"], 10)
+                    if steer:
+                        self.assertIn("Explain 11-50.", json.dumps(final))
+                        self.assertTrue(recent.get("context_elided"))
+                        self.assertEqual(original, page)
+                        continue
+                    self.assertEqual(final[-6:-1], history[-7:-2])
+                    self.assertIn("patch_files", {s["function"]["name"] for s in schemas})
+                    self.assertEqual(page["read_id"], recent["read_id"])
+                    if budget == 32768:
+                        self.assertTrue(page["range_complete"])
+                        self.assertEqual(page["end_line"], 50)
+                        self.assertNotIn("previous_read_range", page)
+                        continue
+                    self.assertTrue(any(row.get("context_retained") for row in sent))
+                    self.assertEqual(page["previous_read_range"], [11, 50])
+                    self.assertEqual((page["end_line"], page["next_offset"]), (10, 11))
+                    self.assertFalse(page["range_complete"])
+                    self.assertTrue(page["truncated"])
+                    self.assertEqual(len((page["content"] + recent["content"]).split("\r\n")), 51)
+                    self.assertEqual(history, validate_history(history))
+
+    def test_shorter_page_needs_an_exact_protected_suffix_of_the_current_read(self):
+        original = {"path": "target.py", "sha256": "a" * 64, "read_id": "r0123456789ab-1",
+                    "offset": 3, "end_line": 5, "total_lines": 6, "content": "c\rd\u2028d\ne\r\n",
+                    "truncated": True, "line_truncated": False, "range_complete": True}
+        page = {**original, "offset": 1, "end_line": 4, "content": "a\r\nb\nc\rd\u2028d\n",
+                "range_complete": False, "next_offset": 5}
+
+        def prefix(changes, *, limit=5, more=()):
+            recent = [call("r", "read_file", {"path": original["path"], "offset": 3, "limit": 3}),
+                      {"role": "tool", "tool_call_id": "r", "content": json.dumps({**original, **changes})}]
+            return distinct_read_prefix([*recent, *more], page, limit, lambda: None)
+
+        self.assertEqual(prefix({})["content"], "a\r\nb\n")
+        self.assertIsNone(prefix({}, limit=6))
+        self.assertIsNone(prefix({}, more=[{"role": "user", "content": "New request"}]))
+        for changes in ({"sha256": "e" * 64}, {"read_id": "r0123456789ab-2"}, {"line_numbers": True},
+                        {"range_complete": False}, {"content": "c\rd\u2028x\ne\r\n"}, {"line_truncated": True}):
+            self.assertIsNone(prefix(changes))
 
     def test_http_snapshot_cannot_replay_old_read_id_and_fresh_read_edit_and_final_check_work(self):
         (self.root / "source.py").write_text("old\n" * 80)
