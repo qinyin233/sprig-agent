@@ -153,6 +153,16 @@ class SyntaxParser:
         return {"status": "parse_error", "locations": locations}
 
 
+def first_parse_error(report):
+    """A small, source-free observation about the proposed bytes."""
+    if not report or report["after"]["status"] != "parse_error":
+        return None
+    issue = {"language": report["language"], "before": report["before"]["status"]}
+    if locations := report["after"].get("locations"):
+        issue.update(line=locations[0]["line"], column=locations[0]["column"])
+    return issue
+
+
 def declarations(root, raw, language, check_cancelled, *, spans=False, positions=False):
     symbols, seen, pending, visited = [], set(), [(root, "")], 0
 

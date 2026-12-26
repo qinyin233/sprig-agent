@@ -2681,6 +2681,10 @@ class Agent:
                             hint = redact(hint, self.config.secrets)
                             if len(hint.encode("utf-8")) <= self.config.max_output:
                                 self.emit(hint)
+                        if name == "patch_files" and visible.get("detail", "").startswith("Syntax guard:"):
+                            self.emit(f"[patch file {visible['stopped_file']}] {visible['detail']}")
+                        if name == "patch_files" and visible.get("syntax_errors"):
+                            self.emit("[syntax; earlier writes] " + json.dumps(visible["syntax_errors"], ensure_ascii=False))
                     elif result.get("approved") is False:
                         self.emit("[rejected] No action taken")
                     elif name == "update_plan":

@@ -190,6 +190,7 @@ class Config:
     context_keep_recent_messages: int = 6
     context_keep_read_bytes: int = 8192
     task_map_bytes: int = field(default=0, kw_only=True)
+    syntax_guard: bool = field(default=False, kw_only=True)
     tui_theme: str | None = None
     tui_sidebar: bool = True
     tui_editor_height: int = 5
@@ -237,6 +238,8 @@ class Config:
             raise ValueError("execution.background must be a boolean")
         if type(self.explore_enabled) is not bool:
             raise ValueError("execution.explore must be a boolean")
+        if type(self.syntax_guard) is not bool:
+            raise ValueError("agent.syntax_guard must be a boolean")
         if type(self.recover_output_limit) is not bool:
             raise ValueError("agent.recover_output_limit must be a boolean")
         if type(self.recover_context_budget) is not bool:
@@ -644,6 +647,8 @@ class Config:
             binding["check_source_paths"] = list(self.check_source_paths)
         if self.task_map_bytes:
             binding["task_map_bytes"] = self.task_map_bytes
+        if self.syntax_guard:
+            binding["syntax_guard"] = True
         if self.check_before_task:
             binding["check_before_task"] = True
         if self.check_after_edit:

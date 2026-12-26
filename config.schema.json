@@ -116,6 +116,11 @@
           "default": [],
           "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
         },
+        "syntax_guard": {
+          "type": "boolean",
+          "default": false,
+          "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
+        },
         "recover_output_limit": {
           "type": "boolean",
           "default": false,
@@ -1474,6 +1479,11 @@
                 },
                 "default": [],
                 "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
+              },
+              "syntax_guard": {
+                "type": "boolean",
+                "default": false,
+                "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
               },
               "recover_output_limit": {
                 "type": "boolean",

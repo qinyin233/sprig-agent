@@ -52,7 +52,7 @@ from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SE
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
                      enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
                      normalize_read_ranges, ranges_before_eof, search_pages, window_reader)
-from .syntax import IndexUnavailable
+from .syntax import IndexUnavailable, first_parse_error
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
 from .path_suggestions import suggest_paths, visible_path
@@ -2636,7 +2636,8 @@ class Tools:
             return None, None
 
         review = None
-        if language == "python" and self._api_reviews is not None and self.config.tool_enabled("read_file"):
+        if (language == "python" and not self._edit_preview and self._api_reviews is not None
+                and self.config.tool_enabled("read_file")):
             from .python_api import EditReview
             review = EditReview(self._check_cancelled, creating=before is None)
 
@@ -2765,6 +2766,20 @@ class Tools:
             self._decode(data)
             if any(secret in before or secret in after for secret in self.config.credential_secrets):
                 raise ToolError("configured API key must not appear in change backups")
+            config, version = self.config, self._conversation_version
+            guarded = (config.syntax_guard and self._edit_preview != "fragment"
+                       and (before_stat is None or before != after))
+            if guarded:
+                syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
+                self._check_cancelled()
+                issue = first_parse_error(syntax)
+                if issue and issue["before"] in {"parsed", "absent"}:
+                    problem = "Syntax guard: proposal does not parse"
+                    if config.tool_enabled("read_file"):
+                        problem = f"Syntax guard: proposed {issue['language']} parse error"
+                        if "line" in issue:
+                            problem += f" at line {issue['line']}, column {issue['column']}"
+                    return {"error": problem + ". Revise and retry.", "changed": False}
             if self._edit_preview:
                 return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
                                    line_edits if by_line else None)
@@ -2774,7 +2789,6 @@ class Tools:
             if before_stat is not None and before == after:
                 return {"changed": False}
             diff = self._diff(path, before if before_stat else None, after)
-            config, version = self.config, self._conversation_version
             label = f" (combined edit_lines calls {', '.join(map(str, calls))})" if calls else ""
             adjustment = None
             if added_endings:
@@ -2786,9 +2800,9 @@ class Tools:
             operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
             if not self.request_approval(f"{operation} {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
-            # Parse only the already approved proposal, before side effects.
-            # Cancellation and fresh identity checks still precede the write.
-            syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
+            # Unless the user opted into preflight, parse only after approval.
+            if not guarded:
+                syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
             if repair:
                 if (self.config is not config or self._conversation_version != version or self.jobs.unsettled()
                         or self.jobs.revision != repair[2] or self.history.plan("undo") != repair[:2]):
@@ -2822,6 +2836,10 @@ class Tools:
         if by_line:
             result["sha256"] = written_digest
         if syntax is not None:
+            # A patch has a single outer output budget. Preserve the location
+            # before trimming this intermediate file receipt to its own limit.
+            if self._edit_batch is not None and (issue := first_parse_error(syntax)):
+                self._edit_batch.syntax_errors[path] = issue
             result["syntax"] = syntax
             if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > self.config.max_output:
                 result["syntax"] = {"status": "omitted", "reason": "output_limit", "not_acceptance": True}

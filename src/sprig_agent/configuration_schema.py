@@ -51,6 +51,7 @@ def configuration_schema():
                         "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."},
         "check_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
                                "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
+        "syntax_guard": {**boolean, "default": False, "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."},
         "recover_output_limit": {**boolean, "default": False, "description": "Allow one fresh request after an output-token limit, within max_steps. Trusted user or profile setting."},
         "recover_context_budget": {**boolean, "default": False, "description": "Offer individually approved summaries after a local or recognized provider context limit. Trusted user or profile setting."},
         "max_recovery_summaries": {**integer(1, 100), "default": 1, "description": "Limit recovery summaries per run within max_steps. Values above 1 allow partial checkpoints. Requires recover_context_budget. Trusted user or profile setting."},

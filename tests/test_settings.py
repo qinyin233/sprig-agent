@@ -97,6 +97,23 @@ class SettingsTests(unittest.TestCase):
         with patch.dict(os.environ, {"SPRIG_API_KEY": self.secret, "OPENAI_API_KEY": "lower", "AGNES_API_KEY": "lower-agnes"}):
             self.assertEqual(self.resolve(settings)[0].api_key, self.secret)
 
+    def test_syntax_guard_is_user_owned_and_bound_to_the_session(self):
+        self.write(TEMPLATE.replace("# syntax_guard = true", "syntax_guard = true")
+                   + "\n[profiles.fixture.agent]\nsyntax_guard=false\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings)
+            self.assertTrue(public_config(config, details)["agent"]["syntax_guard"])
+            self.assertIs(config.binding()["syntax_guard"], True)
+            self.assertNotIn("syntax_guard", self.resolve(settings, profile="fixture")[0].binding())
+            for flag, expected in (("--syntax-guard", True), ("--no-syntax-guard", False)):
+                status, body, _ = self.invoke(["--config", str(self.path), flag, "--show-config"])
+                self.assertEqual(status, 0)
+                self.assertIs(json.loads(body)["agent"]["syntax_guard"], expected)
+            project = self.write('[agent]\nsyntax_guard=false', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.syntax_guard"):
+                self.resolve(settings.with_project(project))
+
     def test_task_map_opt_in_is_trusted_only_with_profile_and_cli_override(self):
         self.write(TEMPLATE.replace("task_map_bytes = 0", "task_map_bytes = 2048")
                    + "\n[profiles.quiet.context]\ntask_map_bytes=0\n")

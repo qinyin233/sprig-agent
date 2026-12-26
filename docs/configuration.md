@@ -59,6 +59,8 @@ Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显�
 
 可信用户或 profile 可设 `[agent].check_source_paths = ["src/", "tests/test_api.py"]`，允许模型在下一次请求里直接看到[固定检查失败位置的源码](manual-verification.md#在检查失败时附带源码)。默认列表为空。文件路径只选单个文件，目录必须以 `/` 结尾。可重复的 `--check-source PATH` 会替换配置中的列表，`--no-check-sources` 清空本次选择。选择范围绑定到会话。受限项目层不能设置该项。
 
+`[agent].syntax_guard=true` 在文件编辑审批前拒绝新引入的解析错误。默认关闭，可信 profile 或 `--syntax-guard` / `--no-syntax-guard` 可覆盖，项目配置不能修改。详见[写入前语法保护](edit-syntax.md#写入前语法保护)。
+
 `[agent].recover_output_limit=true` 允许一次输出截断恢复，占用 `max_steps` 中尚未使用的一步。它默认关闭，可由可信用户配置、profile 或 `--recover-output-limit` 开启。CLI 可用 `--no-recover-output-limit` 关闭。[模型输出配置](model-generation.md)
 
 `[agent].recover_context_budget=true` 允许在本地或服务端上下文超限时询问是否生成摘要。默认关闭。`max_recovery_summaries` 默认 1，范围 1 至 100，超过 1 时允许分段保留已批准的进度。每段仍需单独确认并占用一个模型步骤，至少留一步继续任务。只接受用户配置、profile 及 CLI 参数 `--recover-context-budget`、`--no-recover-context-budget` 和 `--max-recovery-summaries`。[分段恢复与回查](summary-checkpoints.md#在任务中恢复)

@@ -62,6 +62,7 @@ class EditBatch:
         self.identity = uuid.uuid4().hex
         self.failed = False
         self.completed = 0
+        self.syntax_errors = {}
         self.guard = guard or (lambda: None)
 
     def route(self, name, arguments):
@@ -139,18 +140,20 @@ def preflight(tools, requests, guard=None, *, model_action=True):
     if tools._edit_preview or tools._edit_batch is not None:
         raise RuntimeError("nested edit batch")
     previews, combined, failure = [], {}, None
-    tools._edit_preview = True
+    tools._edit_preview = "file"
     try:
         with (tools.instructions.model_action() if model_action else nullcontext()):
             for index, (name, arguments, error) in enumerate(requests):
                 if guard is not None:
                     guard()
                 tools._check_cancelled()
+                group = groups.get(index)
+                # A single fragment may be invalid until its siblings are joined.
+                tools._edit_preview = "fragment" if group else "file"
                 result = error if error is not None else tools.execute(name, arguments)
                 if not isinstance(result, EditPreview):
                     failure = index, result
                     break
-                group = groups.get(index)
                 if group:
                     # Validate each original call first, including its read_id,
                     # before checking the union for overlaps and aggregate limits.
@@ -162,6 +165,7 @@ def preflight(tools, requests, guard=None, *, model_action=True):
                     joined["edits"].extend(result.line_edits)
                     if index != group[-1]:
                         continue
+                    tools._edit_preview = "file"
                     result = tools.execute(name, joined)
                     if not isinstance(result, EditPreview):
                         failure = index, result

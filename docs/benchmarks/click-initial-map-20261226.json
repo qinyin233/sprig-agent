@@ -1,0 +1,147 @@
+{
+  "scope": "One fixed local Click task with an external USTC model. No success-rate, causal or ranking estimate.",
+  "client_tree": "48a580fb7cdd09c4508dedd444f03de383bf7caa",
+  "client_archive_sha256": "8b8ee130b093110e68cc239a7512f454fb4d34ae96e692c3ec19874896a98b95",
+  "recorded_at_utc": "2026-12-26T13:06:27.405359+00:00",
+  "report_sha256": "107c0bc91c60c6374d48f36ba756434cd0e174626d092a9445fa82d898ecd1a3",
+  "inputs": {
+    "case": "click-command-suggestions",
+    "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+    "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+    "verifier_sha256": "ebd1c4a14142cf1fdc3988471b8ec141d85632ac20596d84f8927beffe6d3c94",
+    "driver_sha256": "8cbd6fc6d16f6b193feca119f7c91cb93e901af454f3100e80e8059057e0324d",
+    "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+    "python": "3.12.12",
+    "model": "deepseek-flash-2",
+    "wire_api": "chat_completions",
+    "stream": false,
+    "max_steps": 8,
+    "max_context_bytes": 131072,
+    "task_map_bytes": 2048,
+    "check_before_task": true,
+    "check_after_edit": true,
+    "preserve_reasoning": true,
+    "recover_output_limit": true,
+    "compact_context": true,
+    "generation_options": {
+      "max_tokens": 4096
+    }
+  },
+  "calibration": [
+    {
+      "phase": "base",
+      "collected": 642,
+      "checks_passed": 635,
+      "skipped": 0,
+      "passed": false,
+      "public_exception_contract": false
+    },
+    {
+      "phase": "reference",
+      "collected": 642,
+      "checks_passed": 642,
+      "skipped": 0,
+      "passed": true,
+      "public_exception_contract": true
+    }
+  ],
+  "requests": {
+    "attempts": 8,
+    "request_bytes": 473535,
+    "response_bytes": 37405,
+    "elapsed_ms": 171072.069
+  },
+  "input_tokens": 126468,
+  "output_tokens": 7795,
+  "approvals": {
+    "requests": 9,
+    "accepted": 9,
+    "rejected": 0
+  },
+  "work": {
+    "model_responses": 8,
+    "inspection_rounds": 5,
+    "inspection_calls": 11,
+    "edit_proposals": 3,
+    "first_edit_step": 5,
+    "first_change_step": 5,
+    "edit_outcomes": {
+      "changed": 3
+    },
+    "prepared_task_maps": 1,
+    "prepared_task_map_bytes": 1911
+  },
+  "tools": [
+    "run",
+    "grep",
+    "read_file",
+    "read_file",
+    "grep",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "patch_files",
+    "run",
+    "patch_files",
+    "run",
+    "read_file",
+    "edit_lines",
+    "run"
+  ],
+  "acceptance_passed": true,
+  "verifier_intact": true,
+  "independent_post_check": {
+    "status": "passed",
+    "collected": 642,
+    "checks_passed": 642,
+    "skipped": 0,
+    "public_exception_contract": true
+  },
+  "observed_stages": [
+    {
+      "phase": "first_patch",
+      "checks_passed": 637,
+      "collected": 642,
+      "skipped": 0,
+      "public_exception_contract": true,
+      "file_sha256": {
+        "exceptions.py": "1ddf704460a41498bea721010acf1b69442bb0e99172693413fca960f1ff5e52",
+        "core.py": "34c2fb36545dacf72ce76e31e26eee1e75e2a12383f4199de5c993d2ce525a09",
+        "__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d",
+        "parser.py": "6128dbeae13fecc7fe210144b01ec72efcdb6ab2c32b2138585c5fdf22eb0480"
+      }
+    },
+    {
+      "phase": "second_patch",
+      "status": "candidate_result_invalid",
+      "checks_passed": null,
+      "collected": null,
+      "skipped": null,
+      "python_parse_error": {
+        "file": "exceptions.py",
+        "line": 236,
+        "column": 9
+      },
+      "file_sha256": {
+        "exceptions.py": "e8bbbb8308e63ba31985fae8f135240ce9ae1e8f521879732bec8d6c4e45614d",
+        "core.py": "34c2fb36545dacf72ce76e31e26eee1e75e2a12383f4199de5c993d2ce525a09",
+        "__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d",
+        "parser.py": "6128dbeae13fecc7fe210144b01ec72efcdb6ab2c32b2138585c5fdf22eb0480"
+      }
+    },
+    {
+      "phase": "final_edit",
+      "status": "acceptance_passed",
+      "file_sha256": {
+        "exceptions.py": "699518d8c2b825147b50b0d1c4d03d0f0f7a1f62c8f389aed3b3eed3d37a3d8c",
+        "core.py": "34c2fb36545dacf72ce76e31e26eee1e75e2a12383f4199de5c993d2ce525a09",
+        "__init__.py": "1487767d7092241df27960fe7b6b8e37e9818456b661cf4cbd71a61eef0e5c6d",
+        "parser.py": "6128dbeae13fecc7fe210144b01ec72efcdb6ab2c32b2138585c5fdf22eb0480"
+      }
+    }
+  ]
+}

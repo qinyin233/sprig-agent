@@ -53,7 +53,7 @@ def patch_set(files):
     return files
 
 
-def _bounded(tools, summary, details, error=None, failure=None):
+def _bounded(tools, summary, details, error=None, failure=None, *, syntax=()):
     budget = tools.config.max_output
     secrets = tools.config.secrets
 
@@ -67,6 +67,24 @@ def _bounded(tools, summary, details, error=None, failure=None):
         candidate = {**summary, "detail": text}
         if fits(candidate):
             summary = candidate
+    # Preserve at least one actionable location even when the outer receipt
+    # cannot carry every path, read handle or per-file parser report.
+    if syntax:
+        compact = [{key: value for key, value in row.items() if key in {"file", "line", "column"}}
+                   for row in syntax]
+        for count in range(len(syntax), 0, -1):
+            remaining = len(syntax) - count
+            candidate = {**summary, "syntax_errors": syntax[:count]}
+            if remaining:
+                candidate["syntax_errors_omitted"] = remaining
+            if not fits(candidate):
+                candidate["syntax_errors"] = compact[:count]
+            if fits(candidate):
+                summary = candidate
+                break
+        else:
+            if fits({**summary, "syntax_errors_omitted": len(syntax)}):
+                summary["syntax_errors_omitted"] = len(syntax)
     if details and fits({**summary, "files_omitted": len(details)}):
         summary["files_omitted"] = len(details)
         for detail in details:
@@ -113,12 +131,12 @@ def apply_request(tools, arguments, *, superseded=None):
                             (), result.get("error"), result.get("edit_failure"))
 
         summary["batch_id"] = tools._edit_batch.identity
-        details = []
+        details, syntax = [], []
         for index, (name, arguments, _) in enumerate(requests, 1):
             tools._check_cancelled()
             if superseded is not None and superseded():
                 return _bounded(tools, {**summary, "error": "Patch superseded by user guidance", "stopped_file": index,
-                                        "partial": summary["changed"]}, details)
+                                        "partial": summary["changed"]}, details, syntax=syntax)
             result = tools.execute(name, arguments)
             if ("error" in result or result.get("approved") is False
                     or any(result.get(flag) for flag in ("skipped", "outcome", "interrupted", "cancelled"))):
@@ -127,11 +145,13 @@ def apply_request(tools, arguments, *, superseded=None):
                     summary["approved"] = False
                 if result.get("outcome") or tools.history.state["pending"] is not None:
                     summary.update(outcome="uncertain", partial=True)
-                return _bounded(tools, summary, details, result.get("error"))
+                return _bounded(tools, summary, details, result.get("error"), syntax=syntax)
             changed = result.get("approved") is True and result.get("changed") is True
             if changed:
                 summary["changed_files"] += 1
                 summary["changed"] = summary["approved"] = True
+                if issue := tools._edit_batch.syntax_errors.get(arguments["path"]):
+                    syntax.append({"file": index, **issue})
             else:
                 summary["unchanged_files"] += 1
             detail = {"file": index, "changed": changed}
@@ -140,4 +160,4 @@ def apply_request(tools, arguments, *, superseded=None):
                 if "sha256" in result:
                     detail["sha256"] = result["sha256"]
             details.append(detail)
-    return _bounded(tools, summary, details)
+    return _bounded(tools, summary, details, syntax=syntax)
