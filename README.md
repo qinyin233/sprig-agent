@@ -1,6 +1,31 @@
 # Sprig Agent
 
-一个小而直接的 Python 命令行编程代理：把任务交给支持工具调用的模型，由模型读取项目、提出修改、请求执行命令。你逐次确认每次写入和命令执行。
+Sprig 是运行在终端里的编程助手，支持 Windows、macOS 和 Linux。用自然语言描述问题，审阅模型提出的修改，逐次决定是否写入和执行命令。
+
+## 第一次使用
+
+在 Sprig 仓库根目录打开终端，安装 [uv](https://docs.astral.sh/uv/) 后运行以下命令。已有个人配置时跳过 `--init-config`。首次创建后，按[配置指南](docs/configuration.md)在 `~/.sprig/config.toml` 选择提供商和模型，并设置配置引用的密钥环境变量。
+
+```sh
+uv sync --locked --managed-python
+uv run --locked sprig --init-config
+uv run --locked sprig --doctor
+uv run --locked sprig --tui --workdir .
+```
+
+将最后一行的 `.` 换为要处理的项目目录。按 Enter 发送任务，执行中再按 Enter 发送补充要求。例如先发「定位未知命令的报错逻辑」，再发「先看现有测试，暂时不要改文件」。要强制禁止写入和执行命令，启动时加 [`--read-only`](#文件隐私与只读模式)。
+
+| 想做的事 | 操作 |
+| --- | --- |
+| 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
+| 让模型首轮看到相关定义 | 启动时加 [`--task-map-bytes 2048`](docs/task-map.md#首轮地图)，会向提供商发送部分路径、声明名和行号，默认关闭 |
+| 编辑前拦住新引入的语法错误 | 启动时加 [`--syntax-guard`](docs/edit-syntax.md#写入前语法保护)，仍需审核通过检查的差异 |
+| 处理合并冲突 | 输入 [`/resolve src/worker.py`](docs/conflict-resolution.md)，逐块选择并预览，批准后写入，不自动暂存 |
+
+**命令默认以当前用户权限运行。** 即使指定了工作目录，获准的命令仍可能访问目录外的文件和网络。请先检查[确认流程](#确认流程)和可选的 [Linux 命令隔离](docs/command-sandbox.md)。
+
+<details>
+<summary>查看全部功能与专题文档</summary>
 
 - Python 3.11+，模型与文件执行核心使用标准库，TUI 使用 Textual，跨语言声明索引使用 Tree-sitter，技能元数据使用 PyYAML
 - Linux / macOS / Windows 10+ / Windows WSL
@@ -40,9 +65,9 @@
 - 运行诊断后，Sprig 可为内容未变的文件[重新核对并提供读取标识](docs/read-bound-edits.md#运行诊断后继续编辑)，跨文件修改仍逐个文件审批
 - 可选私有命令日志保留，模型和用户按会话句柄分页回查省略内容，见[日志回查](docs/command-logs.md)
 
-**命令默认以当前用户权限运行。** 逐次批准的程序可能访问工作区外的文件和网络。满足宿主要求的 Linux 可以启用 [bubblewrap 命令隔离](docs/command-sandbox.md)，覆盖前台、固定验收、后台管道和 PTY。
-
 在可信配置中启用 `execution.explore` 后，Sprig 可以把局部代码调查交给同一模型的独立上下文。完成后可凭调查标识在原目录续查，恢复已保存的会话也能使用。每次均展示任务、目录和请求上限，并重新批准。详见[只读调查](docs/exploration.md)。
+
+</details>
 
 ## 安装
 

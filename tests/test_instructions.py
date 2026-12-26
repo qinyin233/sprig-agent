@@ -419,7 +419,9 @@ class InstructionTests(unittest.TestCase):
             def log_message(handler, *args):
                 pass
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
         try:
             check = (sys.executable, "-I", "-c", "from pathlib import Path; assert Path('src/a.py').read_text() == 'value = 2\\n'")

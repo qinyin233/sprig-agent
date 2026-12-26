@@ -291,7 +291,9 @@ class RegexSearchTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
         try:
             config = replace(self.config, base_url=f"http://127.0.0.1:{server.server_port}/v1", stream=False)

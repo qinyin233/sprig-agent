@@ -44,7 +44,9 @@ def backend(reply, captured, status=200):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/v1"
@@ -508,6 +510,8 @@ api_key_env="CUSTOM_KEY"
         config, _ = settings.resolve({"workdir": self.root, "profile": "review"}, {"AGNES_API_KEY": self.secret})
         self.assertTrue(config.read_only)
         self.assertEqual(config.model, "agnes-3.0-flash")
+        self.assertFalse(config.syntax_guard)
+        self.assertEqual(config.task_map_bytes, 0)
         self.assertEqual(json.loads((root / "config.schema.json").read_text(encoding="utf-8")), configuration_schema())
         schema = configuration_schema()["properties"]
         for layer in (schema, schema["profiles"]["additionalProperties"]["properties"]):

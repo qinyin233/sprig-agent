@@ -126,7 +126,9 @@ def server(version="2026-07-28", streaming=False):
         def log_message(self, *args):
             pass
     listener = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=listener.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=listener.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
     thread.start()
     state.url = f"http://127.0.0.1:{listener.server_port}/mcp"
     try:

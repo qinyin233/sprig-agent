@@ -394,7 +394,9 @@ class LineEditTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
         checks = ((sys.executable, "-I", "-B", "-c", "from pathlib import Path;assert Path('source.txt').read_bytes().endswith(b'done')"),)
         config = replace(self.config, base_url=f"http://127.0.0.1:{server.server_port}/v1", proxy="direct", checks=checks)

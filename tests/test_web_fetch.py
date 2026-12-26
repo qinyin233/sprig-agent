@@ -68,7 +68,9 @@ def document_server(routes, captured, *, tls=False):
         server.socket = server_context.wrap_socket(server.socket, server_side=True)
         client_context = ssl.create_default_context()
         ca.configure_trust(client_context)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
     thread.start()
     actual = public_address
     # Production never has an allow-private switch. All real fixture HTTP goes
