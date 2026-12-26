@@ -90,6 +90,11 @@ class RequestsBenchmarkTests(unittest.TestCase):
         result = entry.prepare(target, adapter)
         self.assertEqual((target / "workspace/src/requests/__init__.py").read_bytes(), b"VALUE='BASE'\n")
         self.assertEqual(result["repository_task"]["snapshot_files"], 2)
+        pieces = result["repository_task"]["verifier_parts"]
+        self.assertEqual(pieces["checks_files"], 4)
+        self.assertEqual(pieces["runner_files"] + pieces["checks_files"], len(adapter.oracle))
+        self.assertEqual(pieces["checks_sha256"], entry.bench.suite.digest(
+            {name: body for name, body in adapter.oracle.items() if not name.startswith("runner/")}))
         second = self.parent / "second"
         second.mkdir()
         _, _, intact = adapter.bundle(second, adapter.case)
@@ -221,6 +226,25 @@ class RequestsBenchmarkTests(unittest.TestCase):
                 self.assertEqual(entry.main(), 1)
                 adapter.assert_not_called()
                 key.assert_not_called()
+
+    def test_syntax_guard_is_forwarded_only_to_sprig_model_runs(self):
+        base = ["requests-task", "--fixture", str(self.fixture), "--syntax-guard"]
+        for flags in (["--self-test"], ["--run", "--client", "mini"]):
+            with (self.subTest(flags=flags), patch.object(sys, "argv", base + flags),
+                  patch.object(entry.task_module, "RequestsTask") as adapter,
+                  patch.object(entry, "environment_api_key") as key, redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as error):
+                entry.main()
+            self.assertEqual(error.exception.code, 2)
+            adapter.assert_not_called()
+            key.assert_not_called()
+        with (patch.object(sys, "argv", base + ["--run", "--model", "fixture"]),
+              patch.object(sys, "version_info", (3, 12, 12)), patch.object(sys.stdin, "isatty", return_value=True),
+              patch.object(sys.stdout, "isatty", return_value=True), patch.object(entry, "environment_api_key", return_value="fixture"),
+              patch.object(entry.task_module, "RequestsTask"), patch.object(entry.bench, "run_case",
+                  return_value={"acceptance_passed": False}) as run, patch("builtins.print")):
+            self.assertEqual(entry.main(), 1)
+            self.assertTrue(run.call_args.args[1]["syntax_guard"])
 
     def test_mini_comparison_rejects_invalid_environment_lock_before_sdk_access(self):
         mini = entry.load_mini()

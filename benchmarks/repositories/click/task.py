@@ -68,6 +68,7 @@ class ClickTask:
         self.case = {"id": "click-command-suggestions", "language": "python",
                      "category": "repository-feature", "task": TASK}
         self.metadata = {"protocol": 1, "repository": "pallets/click", "snapshot_files": len(self.files),
+                         "verifier_parts": fixture.bench.suite.verifier_parts(self.oracle),
                          "base_commit": fixture.PINS["base"][0], "base_sha256": fixture.PINS["base"][2],
                          "acceptance_commit": fixture.PINS["reference"][0],
                          "acceptance_snapshot_sha256": fixture.PINS["reference"][2],

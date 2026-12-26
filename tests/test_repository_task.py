@@ -51,7 +51,7 @@ class RepositoryTaskTests(unittest.TestCase):
         argv = ["repository-task", "--run", "--fixture", "unused", "--request-timeout", "120",
                 "--command-timeout", "60", "--request-deadline", "180", "--max-steps", "12",
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
-                "--check-before-task", "--check-after-edit", "--compact-context",
+                "--check-before-task", "--check-after-edit", "--compact-context", "--syntax-guard",
                 "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
         with (patch.object(sys, "argv", argv), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True),
@@ -67,12 +67,13 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual((options["max_steps"], options["max_tokens"], options["wire_api"]), (12, 2048, "responses"))
             self.assertEqual(options["task_map_bytes"], 2048)
             for flag in ("stream", "request_usage", "check_before_task", "check_after_edit",
-                         "compact_context", "preserve_reasoning", "recover_output_limit"):
+                         "compact_context", "preserve_reasoning", "recover_output_limit", "syntax_guard"):
                 self.assertIs(options[flag], True)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
                       ["--client", "mini", "--task-map-bytes", "1024"],
+                      ["--client", "mini", "--syntax-guard"],
                       ["--command-timeout", "0"], ["--request-usage"]):
             with (self.subTest(flags=flags), patch.object(sys, "argv", argv[:4] + flags),
                   patch.object(driver.task_module, "ClickTask") as adapter, patch("sys.stderr", io.StringIO()),
@@ -139,6 +140,8 @@ class RepositoryTaskTests(unittest.TestCase):
             files = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
             self.assertEqual(files, dict(adapter.files))
             self.assertEqual(report["fixture_sha256"], driver.bench.suite.digest(files))
+            self.assertEqual(report["repository_task"]["verifier_parts"],
+                             driver.bench.suite.verifier_parts(adapter.oracle))
             self.assertEqual(report["acceptance_argv"][1:3], ["-I", "-B"])
             self.assertFalse(Path(report["acceptance_argv"][-1]).is_relative_to(root))
             self.assertFalse(any(b"reference-implementation-marker" in body for body in adapter.oracle.values()))

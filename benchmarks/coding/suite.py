@@ -63,6 +63,16 @@ def digest(files):
     return result.hexdigest()
 
 
+def verifier_parts(files):
+    """Explain changes in the full verifier digest without weakening its integrity check."""
+    checks, runner = {}, {}
+    for name, body in files.items():
+        target = runner if name.startswith("runner/") else checks
+        target[name] = body
+    return {"checks_sha256": digest(checks), "checks_files": len(checks),
+            "runner_sha256": digest(runner), "runner_files": len(runner)}
+
+
 def fixture_files(case, reference=False):
     files = dict(case["files"])
     if reference:

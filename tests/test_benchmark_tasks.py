@@ -20,6 +20,23 @@ suite = benchmark.suite
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_verifier_digests_distinguish_changed_checks_and_changed_runner(self):
+        files = {"upstream/test_a.py": b"fixed-test-code", "oracle.py": b"fixed-oracle-code",
+                 "runner/sprig_agent/tools.py": b"bytes-for-runner"}
+        suite = benchmark.suite
+        original = suite.verifier_parts(files)
+        self.assertNotIn("fixed-test-code", repr(original))
+        self.assertNotIn("runner/sprig_agent", repr(original))
+        self.assertEqual((original["checks_files"], original["runner_files"]), (2, 1))
+        self.assertEqual(original, suite.verifier_parts(dict(reversed(list(files.items())))))
+        for name in files:
+            with self.subTest(name=name):
+                altered = {**files, name: b"updated"}
+                report = suite.verifier_parts(altered)
+                self.assertNotEqual(suite.digest(files), suite.digest(altered))
+                self.assertEqual(report["checks_sha256"] == original["checks_sha256"], name.startswith("runner/"))
+                self.assertEqual(report["runner_sha256"] == original["runner_sha256"], not name.startswith("runner/"))
+
     def test_all_baselines_are_rejected_and_all_references_pass_on_native_runtimes(self):
         self.assertIsNotNone(shutil.which("node"), "Node is required: JavaScript skips are not passes")
         report = benchmark.self_test()
@@ -134,10 +151,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(rejected["outcome"], "not_completed")
         self.assertEqual(rejected["approvals"]["accepted"], 0)
         self.assertFalse(rejected["tools"][0]["diagnostics"]["approved"])
-        with_baseline = benchmark.run_case(case, {**options, "check_before_task": True},
+        self.assertFalse(report["syntax_guard"])
+        with_baseline = benchmark.run_case(case, {**options, "check_before_task": True, "syntax_guard": True},
                                           provider_factory=ScriptedProvider, confirm=lambda _: True)
         self.assertTrue(with_baseline["acceptance_passed"])
         self.assertTrue(with_baseline["check_before_task"])
+        self.assertTrue(with_baseline["syntax_guard"])
         self.assertEqual(with_baseline["baseline_status"], "failed")
         self.assertEqual(with_baseline["approvals"]["requests"], 3)
         self.assertEqual([row["tool"] for row in with_baseline["tools"]], ["run", "edit_file", "run"])

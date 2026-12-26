@@ -129,6 +129,7 @@ def main():
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--compact-context", action="store_true")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
+    parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
                         help="allow one recovery request within the Sprig model step budget")
     parser.add_argument("--independent-post-check", action="store_true",
@@ -143,6 +144,8 @@ def main():
             parser.error("--recover-output-limit requires --run --client sprig")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
             parser.error("--task-map-bytes requires --run --client sprig")
+        if args.syntax_guard and (not args.run or args.client != "sprig"):
+            parser.error("--syntax-guard requires --run --client sprig")
         if args.fetch:
             report = task_module.fetch(args.fixture)
         else:
@@ -156,7 +159,8 @@ def main():
                 "check_before_task": args.check_before_task, "check_after_edit": args.check_after_edit,
                 "preserve_reasoning": args.preserve_reasoning, "check_history_format": args.check_history_format,
                 "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
-                "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes}
+                "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
+                "syntax_guard": args.syntax_guard}
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)
             bench.RequestPacer(args.request_interval)
             if args.client == "mini" and args.wire_api != "chat_completions":

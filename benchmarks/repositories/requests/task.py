@@ -112,6 +112,7 @@ class RequestsTask:
         self.oracle = MappingProxyType(oracle)
         self.case = {"id": "requests-json-error-pickling", "language": "python", "category": "repository-bug", "task": TASK}
         self.metadata = {"protocol": 2, "repository": "psf/requests", "issue": 6628, "reference_pr": 6629,
+            "verifier_parts": bench.suite.verifier_parts(self.oracle),
             "base_commit": PINS["base"][0], "base_sha256": PINS["base"][2],
             "acceptance_commit": PINS["reference"][0], "acceptance_snapshot_sha256": PINS["reference"][2],
             "snapshot_files": len(self.files), "expected_checks": 66, "backend_checks": {"stdlib": 29, "simplejson": 37},
