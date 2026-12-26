@@ -14,6 +14,7 @@ from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import request_size
 from sprig_agent.provider import Provider
+from sprig_agent.runtime import runtime_label
 from sprig_agent.session import validate_history
 from sprig_agent.tools import PATCH_FILES_SCHEMA, Tools
 from tests.test_check_failures import result
@@ -233,26 +234,35 @@ class RequestEditTests(unittest.TestCase):
                 self.assertEqual(history, validate_history(history))
 
     def test_last_checked_response_can_repair_or_report_without_an_unusable_read(self):
-        for api, stream in product(("chat_completions", "messages", "responses"), (False, True)):
-            with self.subTest(api=api, stream=stream):
+        for api, stream, initial in product(("chat_completions", "messages", "responses"), (False, True), (False, True)):
+            with self.subTest(api=api, stream=stream, baseline=initial):
                 self.reset_files()
-                captured, approvals = [], []
+                captured, approvals, events = [], [], []
 
                 def repair(payload):
                     if "read_file" in offered(payload):
                         return answer(api, stream, calls=[("read", "read_file", {"path": PATHS[0]})])
                     return answer(api, stream, calls=[("fix", "patch_files", {"files": files(excerpts(payload))})])
 
-                with backend(api, [repair], captured, stream=stream) as url:
+                replies = [repair] if initial else [answer(api, stream, text="Done"), repair]
+                with backend(api, replies, captured, stream=stream) as url:
                     cfg = replace(self.config, wire_api=api, base_url=url, stream=stream, check_after_edit=True,
+                                  check_before_task=initial, max_steps=len(replies), check_files=PATHS,
                                   check_history_format="observations" if stream else "tool_calls")
                     with closing(Tools(cfg, lambda msg: approvals.append(msg.split()[0]) or True)) as tools:
-                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None, on_event=events.append)
                         history, done = agent.run("Repair both values")
-                self.assertEqual(len(captured), 1)
-                self.assertEqual(offered(captured[0]["body"]), {"edit_file", "edit_lines", "patch_files"})
+                self.assertEqual(len(captured), cfg.max_steps)
+                self.assertTrue(all(row["bytes"] <= cfg.max_context_bytes for row in captured))
+                if not initial:
+                    self.assertIn("read_file", offered(captured[0]["body"]))
+                self.assertEqual(offered(captured[-1]["body"]), {"edit_file", "edit_lines", "patch_files"})
                 self.assertTrue(done)
                 self.assertEqual(approvals, ["RUN", "WRITE", "WRITE", "RUN"])
+                focused, = [event for event in events if event.phase == "model" and event.reason == "check_repair"]
+                self.assertEqual(focused.step, cfg.max_steps)
+                self.assertIn("检查失败", runtime_label(focused, chinese=True))
+                self.assertIn("failed check", runtime_label(focused))
                 self.assertEqual(history, validate_history(history))
                 self.assertNotIn("PRIVATE_FIXTURE", json.dumps(history))
 
@@ -279,6 +289,142 @@ class RequestEditTests(unittest.TestCase):
             for path in PATHS:
                 self.assertEqual((self.root / path).read_bytes(), self.original)
 
+    def test_narrowing_requires_a_settled_unchanged_batch_with_every_failure_represented(self):
+        overflow = (*CHECK[:4], "print('x' * 60000)")
+        mutate = (*CHECK[:4], "from pathlib import Path; Path('watched.txt').write_bytes(b'changed')")
+        for phase, sibling in product(("baseline", "edit-check", "acceptance"), (CHECK, overflow, mutate)):
+            if phase == "baseline" and sibling == overflow:
+                continue  # An incomplete baseline stops before any model request.
+            with self.subTest(phase=phase, sibling=sibling[-1][:25]):
+                self.reset_files()
+                (self.root / "watched.txt").write_bytes(b"original")
+                replies = []
+                if phase == "edit-check":
+                    (self.root / "note.txt").write_bytes(b"old")
+                    replies.append(call("edit", "edit_file", {"path": "note.txt", "old": "old", "new": "new"}))
+                elif phase == "acceptance":
+                    replies.append({"role": "assistant", "content": "Done"})
+                replies.append(call("inspect", "read_file", {"path": PATHS[0]}))
+                cfg = replace(self.config, max_steps=len(replies), check_before_task=phase == "baseline",
+                              check_after_edit=True, checks=(CHECK, sibling), check_files=("watched.txt",),
+                              max_context_bytes=32768, command_output_limit=2048)
+                provider = Mock()
+                provider.complete.side_effect = replies
+                with closing(Tools(cfg, lambda _: True)) as tools:
+                    history, done = Agent(cfg, provider, tools, lambda _: None).run("Check both files")
+                self.assertFalse(done)
+                self.assertEqual(provider.complete.call_count, cfg.max_steps)
+                request, schemas = provider.complete.call_args.args[:2]
+                self.assertTrue(excerpts(request))
+                self.assertIn("read_file", offered({"tools": schemas}))
+                self.assertEqual(history, validate_history(history))
+
+    def test_new_acceptance_evidence_takes_priority_over_old_investigation(self):
+        cfg = replace(self.config, max_steps=5, check_after_edit=True, max_context_bytes=65536)
+        provider = Mock()
+        provider.complete.side_effect = [
+            *(call(f"read{i}", "read_file", {"path": path}) for i, path in enumerate((*PATHS, PATHS[0]))),
+            {"role": "assistant", "content": "Done"}, {"role": "assistant", "content": "Cannot fix safely."}]
+        with closing(Tools(cfg, lambda _: True)) as tools:
+            history, done = Agent(cfg, provider, tools, lambda _: None).run("Check both files")
+        self.assertFalse(done)
+        self.assertEqual(provider.complete.call_count, 5)
+        request, schemas = provider.complete.call_args.args[:2]
+        self.assertEqual({row["path"] for row in excerpts(request)}, set(PATHS))
+        self.assertNotIn("read_file", offered({"tools": schemas}))
+        self.assertIn("check excerpts", request[0]["content"])
+        self.assertEqual(history, validate_history(history))
+
+    def test_two_failed_commands_and_a_passing_sibling_require_fresh_independent_rechecks(self):
+        def check(path):
+            return (*CHECK[:4], f"from pathlib import Path\np = Path({path!r})\n"
+                    "if b'value = 42' not in p.read_bytes():\n"
+                    "    print(p.as_posix() + ':2: wrong value')\n    raise SystemExit(1)")
+
+        checks = (check(PATHS[0]), (*CHECK[:4], "pass"), check(PATHS[1]))
+        cfg = replace(self.config, check_before_task=False, check_after_edit=True, max_steps=2,
+                      checks=checks, max_context_bytes=32768)
+        approvals = []
+
+        def respond(request, schemas):
+            if not approvals:
+                return {"role": "assistant", "content": "Done"}
+            self.assertEqual(offered({"tools": schemas}), {"edit_file", "edit_lines", "patch_files"})
+            self.assertEqual({row["path"] for row in excerpts(request)}, set(PATHS))
+            return call("fix", "patch_files", {"files": files(excerpts(request))})
+
+        with closing(Tools(cfg, lambda prompt: approvals.append(prompt.split()[0]) or True)) as tools:
+            history, done = Agent(cfg, Mock(complete=respond), tools, lambda _: None).run("Repair both values")
+        self.assertTrue(done)
+        self.assertEqual(approvals, ["RUN"] * 3 + ["WRITE"] * 2 + ["RUN"] * 3)
+        self.assertEqual(history, validate_history(history))
+
+    def test_early_failed_acceptance_keeps_later_independent_inspection_focus(self):
+        cfg = replace(self.config, max_steps=6, check_after_edit=True, check_source_paths=(),
+                      max_context_bytes=65536)
+        events = []
+        provider = Mock()
+        provider.complete.side_effect = [
+            {"role": "assistant", "content": "Done"},
+            *(call(f"read{i}", "read_file", {"path": path}) for i, path in enumerate((*PATHS, PATHS[0]))),
+            call("read3", "read_file", {"path": PATHS[1]}), {"role": "assistant", "content": "Need more evidence."}]
+        with closing(Tools(cfg, lambda _: True)) as tools:
+            _, done = Agent(cfg, provider, tools, lambda _: None, on_event=events.append).run("Check both files")
+        self.assertFalse(done)
+        self.assertEqual([event.step for event in events if event.reason == "repair_with_feedback"], [5])
+        self.assertNotIn("read_file", offered({"tools": provider.complete.call_args.args[1]}))
+
+    def test_check_focus_expires_on_steering_scope_owner_or_background_change(self):
+        watched = self.root / "watched.txt"
+        cfg = replace(self.config, check_before_task=False, max_steps=2, check_after_edit=True,
+                      check_files=(watched.name,))
+        for scenario in ("steer", "watch", "conversation", "job"):
+            with self.subTest(scenario=scenario):
+                watched.write_bytes(b"original")
+                provider = Mock()
+                provider.complete.side_effect = [{"role": "assistant", "content": "Done"},
+                                                 call("inspect", "read_file", {"path": PATHS[0]})]
+                pending = []
+
+                def on_event(event):
+                    if event.phase == "check" and event.outcome == "failed":
+                        if scenario == "steer":
+                            pending.append("Stop repairing and inspect only")
+                        elif scenario == "watch":
+                            watched.write_bytes(b"changed")
+                        elif scenario == "conversation":
+                            tools._conversation_version += 1
+                        else:
+                            tools.jobs.revision += 1
+
+                with closing(Tools(cfg, lambda _: True)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None, on_event=on_event,
+                                  receive_input=lambda: [pending.pop()] if pending else [])
+                    history, done = agent.run("Repair both values")
+                self.assertFalse(done)
+                request, schemas = provider.complete.call_args.args[:2]
+                self.assertIn("read_file", offered({"tools": schemas}))
+                if scenario == "steer":
+                    self.assertIn("Stop repairing", json.dumps(request))
+                self.assertFalse(any("skipped" in item for item in values(history[-1])))
+
+    def test_local_failure_does_not_narrow_an_explicit_continuation(self):
+        cfg = replace(self.config, check_before_task=False, check_after_edit=True)
+        provider = Mock()
+        provider.complete.return_value = call("inspect", "read_file", {"path": PATHS[0]})
+        with closing(Tools(cfg, lambda _: True)) as tools:
+            agent = Agent(cfg, provider, tools, lambda _: None)
+            history, outcome = agent.verify()
+            self.assertEqual(outcome["verification"], "failed")
+            self.assertIn("checks only", history[-1]["content"])
+            self.assertNotIn("fix the workspace", history[-1]["content"])
+            provider.complete.assert_not_called()
+            _, done = agent.run(None, history)
+        self.assertFalse(done)
+        request, schemas = provider.complete.call_args.args[:2]
+        self.assertTrue(excerpts(request))
+        self.assertIn("read_file", offered({"tools": schemas}))
+
     def test_focus_needs_current_versions_and_source_for_every_failed_check(self):
         cfg = replace(self.config, check_after_edit=True)
         second = (sys.executable, "-I", "-B", "-c", "print('no location'); raise SystemExit(1)")
@@ -290,6 +436,9 @@ class RequestEditTests(unittest.TestCase):
                 config = replace(cfg, **options[scenario])
                 provider = Mock()
                 provider.complete.return_value = {"role": "assistant", "content": "More context needed."}
+                if scenario == "more_time":
+                    provider.complete.side_effect = [call("read", "read_file", {"path": PATHS[0]}),
+                                                     provider.complete.return_value]
                 with closing(Tools(config, lambda msg: msg.startswith("RUN"))) as tools:
                     original = tools.verified_read_sources
 

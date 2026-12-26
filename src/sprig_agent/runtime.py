@@ -119,6 +119,9 @@ def runtime_label(event, *, chinese=False):
         label = "澄清问题：等待回答"
     if event.phase == "model" and event.reason == "repair_with_feedback":
         label = ("可提交修改，留一轮修正" if chinese else "one follow-up for check feedback") + " | " + label
+    if event.phase == "model" and event.reason == "check_repair":
+        label = ("检查失败，最后一轮可提出修改或说明缺少的证据" if chinese else
+                 "failed check, final response for edits or findings") + " | " + label
     if event.phase == "model" and event.reason == "inspection_cycle":
         label = ("调查结果重复，本轮可定向读取或提出修改" if chinese else
                  "repeated results, targeted reads or edits this step") + " | " + label

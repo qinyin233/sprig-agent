@@ -653,6 +653,47 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("one.txt", app.messages[-1]["content"])
             self.assertEqual((self.root / paths[0]).read_bytes(), b"before\n")
 
+    async def test_enter_during_last_failed_check_response_stops_edit_without_a_new_request(self):
+        from dataclasses import replace
+
+        target = self.root / "value.py"
+        target.write_bytes(b"value = 0\n")
+        check = (sys.executable, "-I", "-B", "-c", "print('value.py:1: wrong value'); raise SystemExit(1)")
+        self.config = replace(self.config, max_steps=2, check_after_edit=True, checks=(check,),
+                              check_source_paths=(target.name,))
+        stale = call("stale-edit", "edit_file", {"path": target.name, "old": "value = 0", "new": "value = 1"})
+        provider = ScriptedProvider([response(), stale])
+        release, offered = threading.Event(), []
+        original = provider.complete
+
+        def complete(messages, tools, on_text=None):
+            offered.append({tool["function"]["name"] for tool in tools})
+            if len(offered) == 2:
+                release.wait(15)
+            return original(messages, tools, on_text)
+
+        provider.complete = complete
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            try:
+                await self.send_text(pilot, "Fix the value")
+                await self.until(pilot, lambda: isinstance(app.screen, ApprovalScreen))
+                await self.click(pilot, "#approve")
+                await self.until(pilot, lambda: len(offered) == 2)
+                self.assertIn("检查失败", str(app.query_one("#state", Static).render()))
+                self.assertEqual(offered[-1], {"edit_lines", "edit_file"})
+                await self.send_text(pilot, "先不要改文件")
+                await self.until(pilot, lambda: app.pending_tasks)
+            finally:
+                release.set()
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual(len(offered), 2)
+            self.assertEqual(app.agent.runtime_state.reason, "step_limit")
+            self.assertEqual(app.last_status, 2)
+            self.assertIn("先不要改文件", app.messages[-1]["content"])
+            self.assertNotIn("stale-edit", json.dumps(app.messages))
+            self.assertEqual(target.read_bytes(), b"value = 0\n")
+
     async def test_edit_check_requires_new_approval_and_rejection_stops_before_next_response(self):
         from dataclasses import replace
         self.config = replace(self.config, check_after_edit=True,

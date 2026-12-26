@@ -48,6 +48,17 @@ class ManualVerificationCliTests(unittest.TestCase):
         provider.assert_not_called()
         store.assert_not_called()
 
+    def test_oneshot_failure_reports_local_result_without_promising_model_repair(self):
+        (self.root / "value.txt").write_text("bad", encoding="utf-8")
+        output = io.StringIO()
+        with (patch.dict(os.environ, self.environment, clear=True), patch.object(cli, "Provider") as provider,
+              patch.object(cli, "approve", return_value=True), redirect_stdout(output), redirect_stderr(io.StringIO())):
+            status = cli.main(["--no-config", "--verify", "--workdir", str(self.root), "--check", json.dumps(self.check)])
+        self.assertEqual(status, 2)
+        self.assertIn("No model request was made", output.getvalue())
+        self.assertNotIn("returning evidence to the model", output.getvalue())
+        provider.assert_not_called()
+
     def test_oneshot_empty_checks_non_tty_rejection_and_conflicts_never_contact_model(self):
         with patch.dict(os.environ,self.environment,clear=True), patch.object(cli,'Provider') as provider, \
                 redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
@@ -101,6 +112,8 @@ class ManualVerificationCliTests(unittest.TestCase):
             self.assertEqual(cli.chat(agent,None,None,emitted.append,autostart=False),0)
         self.assertEqual(len(prompts),2)
         self.assertEqual([json.loads(row['content'])['returncode'] for row in saved[-1] if row.get('role')=='tool'],[1,0])
+        self.assertIn("No model request was made", "\n".join(emitted))
+        self.assertNotIn("returning evidence to the model", "\n".join(emitted))
         provider.complete.assert_not_called()
 
     def test_normal_chat_entry_saves_rejection_feedback_without_any_model_query(self):
