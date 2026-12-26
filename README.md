@@ -350,6 +350,8 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 在 TUI 里输入 `/map --task 修复 Service.get 对空响应的处理`，按 Enter 可在本地查看[与任务相关的声明](docs/task-map.md)。不调用模型。用 `/map Service.get` 可直接筛选名称。
 
+希望模型在第一次回复前就看到相关定义时，可以在个人 `config.toml` 的 `[context]` 下设置 `task_map_bytes = 2048`，或启动时加 `--task-map-bytes 2048`。这会向模型提供商发送部分工作区路径、声明名和行号。默认关闭。[首轮地图的范围和对照测试](docs/task-map.md#首轮地图)
+
 `path` 可以指向具体文件，例如 `project_map(path="src/service.py", query="Service.get")` 只映射这个文件。省略 `path` 时映射工作区。[单文件地图](docs/file-scoped-map.md)同样复用隐私检查、解析缓存和输出限制，返回前再次检查该路径的排除规则。完整 JSON 外壳、分隔符和凭据遮盖后的大小也计入输出预算。
 
 准备改接口时，可用 `project_map(query="load", include_calls=true, include_source=true)` 一次查看[声明和调用处的实参](docs/call-sites.md#一起读取声明和调用源码)。每个成功读取的文件带编号源码和自己的 `read_id`。只查位置时省略 `include_source`。同名调用可能指向不同实现，编辑前应核对绑定和省略的范围。写入仍须逐个文件批准。

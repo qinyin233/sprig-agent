@@ -19,6 +19,7 @@ from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
+from .task_context import add_task_context, current_request
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
@@ -49,7 +50,7 @@ from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
-from .message_origin import ORIGIN, application_message, application_origin, user_request
+from .message_origin import ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
@@ -1003,12 +1004,7 @@ class Agent:
         focus = nullcontext()
         if name == "project_map" and isinstance(self.tools, Tools) and self._current_history:
             start = self.summary["end"] if self.summary else 0
-            for i in range(len(self._current_history) - 1, start - 1, -1):
-                message = self._current_history[i]
-                if user_request(message):
-                    if isinstance(message["content"], str):
-                        focus = self.tools.map_task(message["content"])
-                    break
+            focus = self.tools.map_task(current_request(self._current_history, start))
         with action, page, focus:
             result = self.tools.execute(name, arguments)
         if name == "read_file" and isinstance(result, ImageReadResult) and result.get("approved") is True:
@@ -1887,6 +1883,14 @@ class Agent:
                     advice = (f"\nRepeated inspection. {repeated_work} Use the evidence you have or check a "
                               "different missing fact. Respect the task, refusals and approval requirements.")
                     self._append_advice(messages, report, schemas, advice)
+        if (self.config.task_map_bytes and isinstance(self.tools, Tools) and not focused and not resume_reads
+                and not recovering_output and request_ceiling is None):
+            added = add_task_context(self.tools, history, self.summary["end"] if self.summary else 0,
+                                     messages, report, schemas, self.compact_context, check_request)
+            if added:
+                self.work_progress.prepared_task_maps += 1
+                self.work_progress.prepared_task_map_bytes += added
+                self.emit(f"[task map] Included {added} bytes of declaration locations for this request only")
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

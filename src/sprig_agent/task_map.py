@@ -42,7 +42,7 @@ class _Candidate:
 
 
 class TaskMap:
-    def __init__(self, task, check):
+    def __init__(self, task, check, *, related_only=False):
         # No task text or identifier list is emitted or cached across calls.
         excerpt = task if len(task) <= 8192 else task[:4096] + "\n" + task[-4096:]
         tokens = [token for token in _TOKENS.findall(excerpt) if 1 < len(token) <= 256]
@@ -56,7 +56,9 @@ class TaskMap:
         self.check = check
         self.candidates = []
         self.sources = {}
-        self.overflow = False
+        self.related_only = related_only
+        # An opt-in request hint always ranks a subset, even for a tiny project.
+        self.overflow = related_only
 
     def _score(self, name):
         key = name.casefold()
@@ -75,6 +77,8 @@ class TaskMap:
             self.sources[path] = (language, raw)
         symbols = record.get("symbols")
         if not symbols:
+            if self.related_only:
+                return
             exact, parts = self._score(stem)
             self.candidates.append(_Candidate(path, record, 0, None, 2 if mentioned else int(exact), parts))
             return
@@ -88,6 +92,12 @@ class TaskMap:
                              or (owner, name.casefold()) in self.members)
             priority = 3 if qualified_hit else 2 if exact else int(mentioned)
             relevance = 2 * parts + 2 * int(owner in self.names)
+            if self.related_only:
+                shared = _parts(name) & self.words
+                if not (priority or name.casefold() in self.names or owner in self.names
+                        or len(shared) >= 2 and shared & self.code_words):
+                    continue
+                symbol = {"name": symbol["name"], "line": symbol["line"]}
             self.candidates.append(_Candidate(path, symbol, len(symbols), (language, name), priority, relevance))
         if len(self.candidates) > MAX_CANDIDATES * 2:
             self._trim()

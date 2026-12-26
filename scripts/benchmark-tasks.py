@@ -266,6 +266,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "check_before_task": config.check_before_task, "baseline_status": agent.baseline_status,
                   "check_after_edit": config.check_after_edit, "preserve_reasoning": config.preserve_reasoning,
                   "recover_output_limit": config.recover_output_limit,
+                  "task_map_bytes": config.task_map_bytes,
                   "max_context_bytes": config.max_context_bytes, "compact_context": config.compact_context,
                   "synthetic_history": bool(case.get("history_reads")),
                   "outcome": outcome if valid else "verifier_modified", "acceptance_passed": completed and valid,

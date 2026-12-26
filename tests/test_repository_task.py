@@ -52,7 +52,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 "--command-timeout", "60", "--request-deadline", "180", "--max-steps", "12",
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
                 "--check-before-task", "--check-after-edit", "--compact-context",
-                "--preserve-reasoning", "--recover-output-limit", "--independent-post-check"]
+                "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
         with (patch.object(sys, "argv", argv), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True),
               patch.object(driver, "environment_api_key", return_value="fixture-private-marker"),
@@ -65,12 +65,14 @@ class RepositoryTaskTests(unittest.TestCase):
             options = run.call_args.args[1]
             self.assertEqual((options["request_timeout"], options["timeout"], options["request_deadline"]), (120, 60, 180))
             self.assertEqual((options["max_steps"], options["max_tokens"], options["wire_api"]), (12, 2048, "responses"))
+            self.assertEqual(options["task_map_bytes"], 2048)
             for flag in ("stream", "request_usage", "check_before_task", "check_after_edit",
                          "compact_context", "preserve_reasoning", "recover_output_limit"):
                 self.assertIs(options[flag], True)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
+                      ["--client", "mini", "--task-map-bytes", "1024"],
                       ["--command-timeout", "0"], ["--request-usage"]):
             with (self.subTest(flags=flags), patch.object(sys, "argv", argv[:4] + flags),
                   patch.object(driver.task_module, "ClickTask") as adapter, patch("sys.stderr", io.StringIO()),

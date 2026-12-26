@@ -83,6 +83,8 @@ def configuration_schema():
                                                  "description": "With compaction enabled, omit completed edit bodies even in recent messages only to fit an oversized request. Keep full saved history."},
                         "trigger_ratio": number(0, 1), "keep_recent_messages": integer(6, 1000),
                         "keep_read_bytes": integer(0, 262144),
+                        "task_map_bytes": {"oneOf": [{"const": 0}, integer(512, 16384)], "default": 0,
+                                           "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."},
                         "reference_budget_fallback": {**boolean, "default": False,
                                                       "description": "Keep path/size for live references when their complete contents exceed the content or request budget."},
                         "files": {"type": "array", "maxItems": 16, "items": text,

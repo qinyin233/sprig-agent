@@ -379,9 +379,9 @@ class Tools:
             self._patch_superseded = previous
 
     @contextmanager
-    def map_task(self, task):
+    def map_task(self, task, *, related_only=False):
         """A local ranking hint for one broad overview, never a tool argument."""
-        previous, self._map_task = self._map_task, task
+        previous, self._map_task = self._map_task, (task, related_only) if task else None
         try:
             yield
         finally:
@@ -2195,7 +2195,10 @@ class Tools:
         map_budget = max_output - min(2048, max_output // 3) if include_source and max_output > 1024 else max_output
         selection = MapSelection(map_budget, measure, include_calls=include_calls,
                                  include_source=include_source) if query else None
-        overview = TaskMap(self._map_task, self._check_cancelled) if self._map_task and not query else None
+        overview = None
+        if self._map_task and not query:
+            task, related_only = self._map_task
+            overview = TaskMap(task, self._check_cancelled, related_only=related_only)
         symbol_options = {"spans": True} if include_source else {}
         sources = {}
         parts = self._parts(path)
@@ -2207,6 +2210,10 @@ class Tools:
         def scan_file(directory, name, prefix):
             nonlocal budget, size, truncated
             record = {"path": "/".join((*prefix, name))}
+            if (overview is not None and overview.related_only and
+                    (terminal_text(record["path"]) != record["path"] or "\n" in record["path"]
+                     or redact(record["path"], self.config.secrets) != record["path"])):
+                return True
             language = language_for(name)
             if language:
                 raw = self._read(directory, name, min(MAX_FILE, budget))

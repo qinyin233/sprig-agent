@@ -124,6 +124,7 @@ def main():
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--preserve-reasoning", action="store_true")
     parser.add_argument("--compact-context", action="store_true")
+    parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--recover-output-limit", action="store_true")
     parser.add_argument("--independent-post-check", action="store_true",
                         help="propose a separate fixed check after the Sprig run, including incomplete runs")
@@ -141,7 +142,7 @@ def main():
             parser.error("--request-deadline must be finite and greater than 0, at most 3600 seconds")
         if (args.client != "sprig" or not args.run) and (
                 args.request_deadline is not None or args.check_after_edit or args.stream or args.request_usage
-                or args.preserve_reasoning or args.compact_context or args.recover_output_limit
+                or args.preserve_reasoning or args.compact_context or args.task_map_bytes or args.recover_output_limit
                 or args.wire_api != "chat_completions"):
             parser.error("the selected runtime options require --run --client sprig")
         if args.independent_post_check and not args.run:
@@ -179,7 +180,7 @@ def main():
                 options.update(wire_api=args.wire_api, check_after_edit=args.check_after_edit,
                                stream=args.stream, request_usage=args.request_usage,
                                preserve_reasoning=args.preserve_reasoning, compact_context=args.compact_context,
-                               recover_output_limit=args.recover_output_limit)
+                               recover_output_limit=args.recover_output_limit, task_map_bytes=args.task_map_bytes)
                 if args.request_deadline is not None:
                     options["request_deadline"] = args.request_deadline
                 if args.stream:

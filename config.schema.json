@@ -495,6 +495,20 @@
           "minimum": 0,
           "maximum": 262144
         },
+        "task_map_bytes": {
+          "oneOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 512,
+              "maximum": 16384
+            }
+          ],
+          "default": 0,
+          "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."
+        },
         "reference_budget_fallback": {
           "type": "boolean",
           "default": false,
@@ -1839,6 +1853,20 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 262144
+              },
+              "task_map_bytes": {
+                "oneOf": [
+                  {
+                    "const": 0
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 512,
+                    "maximum": 16384
+                  }
+                ],
+                "default": 0,
+                "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."
               },
               "reference_budget_fallback": {
                 "type": "boolean",

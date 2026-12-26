@@ -51,7 +51,30 @@ def measure(config, tools, task):
     return json.loads(contents[0]), sizes[-1], round(elapsed * 1000)
 
 
-def run(repository, directory, protocol):
+def first_request(config, tools, task):
+    from sprig_agent.task_context import _NOTICE
+
+    client = Mock()
+    client.complete.return_value = {"role": "assistant", "content": "Reviewed"}
+    start = time.perf_counter()
+    history, done = Agent(config, client, tools, lambda _: None).run(task)
+    elapsed = time.perf_counter() - start
+    if not done or client.complete.call_count != 1 or any(_NOTICE in (row.get("content") or "") for row in history):
+        raise ValueError("unexpected call count or saved hint")
+    sent, schemas = client.complete.call_args.args
+    size = request_size(config, sent, schemas)
+    if size > config.max_context_bytes:
+        raise ValueError("request exceeded the context cap")
+    if sent[-1].get("content") != task:
+        raise ValueError("task not preserved")
+    if not sent[-2]["content"].startswith(_NOTICE):
+        return {"files": []}, size, round(elapsed * 1000)
+    if not 0 < size - request_size(config, [*sent[:-2], sent[-1]], schemas) <= config.task_map_bytes:
+        raise ValueError("hint exceeded its allocation")
+    return json.loads(sent[-2]["content"].removeprefix(_NOTICE)), size, round(elapsed * 1000)
+
+
+def run(repository, directory, protocol, *, initial=False):
     task, files = snapshot(repository, directory)
     results = []
     with tempfile.TemporaryDirectory(prefix="task-map-") as temp:
@@ -62,21 +85,24 @@ def run(repository, directory, protocol):
                 raise ValueError("invalid fixture path")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        for limit in (256, 512, 1024, 2048, 4096, 8192, 16384):
+        for limit in ((512, 1024, 2048, 4096, 8192, 16384) if initial else (256, 512, 1024, 2048, 4096, 8192, 16384)):
+            options = {"task_map_bytes": limit} if initial else {"max_output": limit}
             config = Config(root, "offline", read_only=True, max_steps=2, max_context_bytes=16384,
-                            max_output=limit, wire_api=protocol)
+                            wire_api=protocol, **options)
+            probe = first_request if initial else measure
             with closing(Tools(config, lambda _: False)) as tools:
-                result, request_bytes, cold = measure(config, tools, task)
-                repeated, _, warm = measure(config, tools, task)
+                result, request_bytes, cold = probe(config, tools, task)
+                repeated, _, warm = probe(config, tools, task)
             if result != repeated or "error" in result:
                 raise ValueError("failed or inconsistent maps")
             symbols = {(item["path"], symbol["name"]) for item in result["files"] for symbol in item.get("symbols", [])}
             # These probes are used only after ranking. The input is the
-            # unmodified benchmark task and an empty project_map argument.
+            # unmodified benchmark task, never the probe names.
             probes = ([("src/click/exceptions.py", "UsageError"), ("src/click/exceptions.py", "NoSuchOption"),
                        ("src/click/core.py", "Group.resolve_command")] if repository == "click" else
                       [("src/requests/exceptions.py", "JSONDecodeError")])
-            results.append({"max_output": limit, "visible": [name for path, name in probes if (path, name) in symbols],
+            field = "task_map_bytes" if initial else "max_output"
+            results.append({field: limit, "visible": [name for path, name in probes if (path, name) in symbols],
                             "request_bytes": request_bytes, "cold_ms": cold, "warm_ms": warm})
         if {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()} != files:
             raise ValueError("fixture changed")
@@ -87,11 +113,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--click", type=Path, required=True, help="prepared private Click fixture directory")
     parser.add_argument("--requests", type=Path, required=True, help="prepared private Requests fixture directory")
+    parser.add_argument("--first-request", action="store_true", help="measure the optional initial hint without a tool request")
     parser.add_argument("--protocol", default="chat_completions", choices=("chat_completions", "messages", "responses"))
     args = parser.parse_args()
     report = {"protocol": args.protocol, "context_bytes": 16384, "live_model": False}
+    if args.first_request:
+        report["first_request"] = True
     for repository in ("click", "requests"):
-        report[repository] = run(repository, getattr(args, repository).resolve(), args.protocol)
+        report[repository] = run(repository, getattr(args, repository).resolve(), args.protocol, initial=args.first_request)
     print(json.dumps(report, indent=2))
 
 

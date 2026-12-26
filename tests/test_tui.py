@@ -471,6 +471,41 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.calls, [])
             self.assertIsNone(app.messages)
 
+    async def test_initial_task_map_follows_enter_steering_without_saving_locations(self):
+        from dataclasses import replace
+        from tests.test_task_context import locations, maps
+        self.config = replace(self.config, task_map_bytes=1024)
+        (self.root / "old.py").write_bytes(b"def initial_choice(): pass\n")
+        (self.root / "new.py").write_bytes(b"def different_target(): pass\n")
+        snapshots = []
+        gate, entered = threading.Event(), threading.Event()
+
+        class Provider:
+            def complete(provider, messages, tools, on_text=None):
+                snapshots.append(copy.deepcopy(messages))
+                if len(snapshots) == 1:
+                    on_text("original response")
+                    entered.set()
+                    gate.wait(30)
+                    return call("late", "edit_file", {"path": "late.py", "old": "", "new": "stale"})
+                return response("Updated")
+
+        app = self.app(Provider(), save_session="mapped")
+        try:
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.send_text(pilot, "Find initial_choice")
+                await self.until(pilot, entered.is_set)
+                await self.send_text(pilot, "Inspect different_target instead")
+                gate.set()
+                await self.until(pilot, lambda: not app.busy and len(snapshots) == 2)
+                self.assertEqual(locations(snapshots[0]), [("old.py", "initial_choice")])
+                self.assertEqual(locations(snapshots[1]), [("new.py", "different_target")])
+                self.assertFalse(maps(app.messages))
+                self.assertEqual(app.store.load("mapped"), app.messages)
+                self.assertFalse((self.root / "late.py").exists())
+        finally:
+            gate.set()
+
     async def test_task_map_via_enter_is_local_bounded_and_respects_tool_policy(self):
         from dataclasses import replace
         self.config = replace(self.config, read_only=True, max_output=256)

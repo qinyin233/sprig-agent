@@ -189,6 +189,7 @@ class Config:
     context_trigger_ratio: float = 0.8
     context_keep_recent_messages: int = 6
     context_keep_read_bytes: int = 8192
+    task_map_bytes: int = field(default=0, kw_only=True)
     tui_theme: str | None = None
     tui_sidebar: bool = True
     tui_editor_height: int = 5
@@ -311,6 +312,8 @@ class Config:
             raise ValueError("context-keep-recent-messages must be between 6 and 1000")
         if type(self.context_keep_read_bytes) is not int or not 0 <= self.context_keep_read_bytes <= 262144:
             raise ValueError("context-keep-read-bytes must be between 0 and 262144")
+        if type(self.task_map_bytes) is not int or (self.task_map_bytes and not 512 <= self.task_map_bytes <= 16384):
+            raise ValueError("task-map-bytes must be 0 or between 512 and 16384")
         if type(self.reference_budget_fallback) is not bool:
             raise ValueError("reference-budget-fallback must be a boolean")
         for name, high in (("session_max_age_days", 36500), ("session_max_count", 256)):
@@ -639,6 +642,8 @@ class Config:
             binding["check_files"] = list(self.check_files)
         if self.check_source_paths:
             binding["check_source_paths"] = list(self.check_source_paths)
+        if self.task_map_bytes:
+            binding["task_map_bytes"] = self.task_map_bytes
         if self.check_before_task:
             binding["check_before_task"] = True
         if self.check_after_edit:

@@ -97,6 +97,24 @@ class SettingsTests(unittest.TestCase):
         with patch.dict(os.environ, {"SPRIG_API_KEY": self.secret, "OPENAI_API_KEY": "lower", "AGNES_API_KEY": "lower-agnes"}):
             self.assertEqual(self.resolve(settings)[0].api_key, self.secret)
 
+    def test_task_map_opt_in_is_trusted_only_with_profile_and_cli_override(self):
+        self.write(TEMPLATE.replace("task_map_bytes = 0", "task_map_bytes = 2048")
+                   + "\n[profiles.quiet.context]\ntask_map_bytes=0\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings)
+            self.assertEqual(public_config(config, details)["context"]["task_map_bytes"], 2048)
+            self.assertEqual(config.binding()["task_map_bytes"], 2048)
+            self.assertEqual(self.resolve(settings, profile="quiet")[0].task_map_bytes, 0)
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "quiet",
+                                           "--task-map-bytes", "1024", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["context"]["task_map_bytes"], 1024)
+            self.assertEqual(json.loads(body)["setting_sources"]["task_map_bytes"], "CLI")
+            project = self.write('[context]\ntask_map_bytes=512', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set context.task_map_bytes"):
+                self.resolve(settings.with_project(project))
+
     def test_command_policy_from_private_config_profile_cli_and_session_binding(self):
         self.write(TEMPLATE + '\n[execution]\nmodel_commands="checks-only"\n'
                    '[profiles.shell.execution]\nmodel_commands="ask"\n')

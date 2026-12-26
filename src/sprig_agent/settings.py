@@ -57,6 +57,7 @@ files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 # response_language = "English"
 
 [context]
+task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
 files = [] # initial live references; small complete files refresh before requests
 
 [skills]
@@ -136,7 +137,7 @@ GROUP_FIELDS = {
                                          "background", "background_timeout", "model_commands", "command_sandbox", "sandbox_read_dirs", "explore"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
-                "keep_read_bytes", "files", "reference_budget_fallback"},
+                "keep_read_bytes", "task_map_bytes", "files", "reference_budget_fallback"},
     "tui": {"theme", "sidebar", "editor_height", "steering_mode", "metrics", "keybindings"},
     "instructions": {"files", "response_language"},
     "skills": {"dirs"},
@@ -152,7 +153,7 @@ TRANSPORT_FIELDS = {"request_timeout", "request_deadline", "retry_attempts", "pr
 CONTEXT_FIELDS = {"max_bytes": "max_context_bytes", "compact": "compact_context",
                   "compact_recent_edits": "compact_recent_edits",
                   "trigger_ratio": "context_trigger_ratio", "keep_recent_messages": "context_keep_recent_messages",
-                  "keep_read_bytes": "context_keep_read_bytes", "files": "reference_files",
+                  "keep_read_bytes": "context_keep_read_bytes", "task_map_bytes": "task_map_bytes", "files": "reference_files",
                   "reference_budget_fallback": "reference_budget_fallback"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -330,6 +331,8 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot inherit environment or add commands")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
+        if "task_map_bytes" in data.get("context", {}):
+            raise ValueError("project configuration cannot set context.task_map_bytes")
         for name in ("recover_output_limit", "recover_context_budget", "max_recovery_summaries", "check_source_paths"):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)

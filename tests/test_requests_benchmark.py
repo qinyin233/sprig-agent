@@ -213,7 +213,8 @@ class RequestsBenchmarkTests(unittest.TestCase):
                 entry.self_test(adapter, self.fixture)
 
     def test_invalid_generation_controls_stop_before_loading_fixtures_or_credentials(self):
-        for option, value in (("--max-tokens", "-1"), ("--request-timeout", "nan"), ("--extra-body", '{"stream":true}')):
+        for option, value in (("--max-tokens", "-1"), ("--request-timeout", "nan"), ("--task-map-bytes", "511"),
+                              ("--extra-body", '{"stream":true}')):
             with self.subTest(option=option), patch.object(sys, "argv", ["requests-task", "--run", "--fixture", str(self.fixture), option, value]), \
                     patch.object(entry.sys, "version_info", (3, 12)), patch.object(entry.task_module, "RequestsTask") as adapter, \
                     patch.object(entry, "environment_api_key") as key, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

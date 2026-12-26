@@ -33,6 +33,8 @@ class WorkSummary:
     first_edit_step: int | None = None
     first_change_step: int | None = None
     edit_outcomes: tuple[tuple[str, int], ...] = ()
+    prepared_task_maps: int = 0
+    prepared_task_map_bytes: int = 0
 
 
 def _edit(name, arguments):
@@ -114,6 +116,7 @@ def _step_guidance(config, step):
 class WorkProgress:
     def __init__(self):
         self.model_responses = self.text_edit_offered_rounds = self.unoffered_calls = 0
+        self.prepared_task_maps = self.prepared_task_map_bytes = 0
         self.inspection_calls = 0
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
@@ -282,7 +285,8 @@ class WorkProgress:
                            command_proposals=self.command_proposals, approved_commands=self.command_approvals,
                            command_exit_codes=self.command_exit_codes, edit_proposals=self.edit_proposals,
                            first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,
-                           edit_outcomes=tuple(outcomes.items()))
+                           edit_outcomes=tuple(outcomes.items()), prepared_task_maps=self.prepared_task_maps,
+                           prepared_task_map_bytes=self.prepared_task_map_bytes)
 
     def snapshot(self):
         return {"source_inspection_calls": self.inspection_calls,
