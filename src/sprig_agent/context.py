@@ -885,7 +885,7 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
                 replace_string(message, "content", content, index, message["tool_call_id"], ["content"])
                 continue
             fields = [name for name in ("content", "output", "files", "entries", "matches", "match_reads", "match_symbols",
-                                        "read_guidance", "search_guidance") if name in result]
+                                        "match_locations", "read_guidance", "search_guidance") if name in result]
             note = "Older successful output elided; reread files if needed. Full result remains in saved history."
             identity = message["tool_call_id"]
             read = calls.get(identity, (len(selected), {}))

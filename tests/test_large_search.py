@@ -1,6 +1,8 @@
-"""Bounded single-file search, long-line navigation and read-only limits."""
+"""Bounded search, long-line navigation and read-only limits."""
 from contextlib import closing
 from dataclasses import replace
+from itertools import product
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -167,6 +169,183 @@ class LargeSearchTests(unittest.TestCase):
                 self.tools.grep("first", self.source.name, output_mode="files")
         self.assertFalse(self.tools.read_versions.snapshot())
         self.assertTrue(self.tools.grep("first", self.source.name, output_mode="files")["files"])
+
+    def test_directory_keeps_short_matches_and_a_jump_past_an_oversized_line(self):
+        prefix = ("first target\r\n" + "🙂ß" * 2000).encode()
+        self.source.write_bytes(prefix + b"target=123\rtarget last")
+        for tool, args in (("grep", {"pattern": "target"}), ("search", {"query": "target"})):
+            with self.subTest(tool=tool):
+                result = self.tools.execute(tool, args)
+                self.assertEqual([row["line"] for row in result["matches"]], [1, 3])
+                self.assertTrue(result["truncated"])
+                hit, = result["match_locations"]
+                self.assertEqual((hit["path"], hit["line"], hit["match_byte_offset"]),
+                                 (self.source.name, 2, len(prefix)))
+                self.assertNotIn("text", hit)
+                self.assertNotIn("read_id", hit)
+                self.assertLessEqual(len(json.dumps(result, ensure_ascii=False).encode()), 512)
+                page = self.tools.read_file(hit["path"], cursor=hit["read_file_cursor"])
+                self.assertIn("target=123", page["content"])
+        self.assertNotIn("match_locations", self.tools.grep("target", limit=1))
+        self.assertNotIn("match_locations", self.tools.grep("target", matches_per_file=1))
+        self.assertEqual([row["line"] for row in self.tools.grep("target", limit=2)["matches"]], [1])
+        self.source.write_bytes(b"target changed")
+        with self.assertRaisesRegex(ToolError, "changed"):
+            self.tools.read_file(hit["path"], cursor=hit["read_file_cursor"])
+
+    def test_directory_locations_distinguish_missing_context_from_missing_text(self):
+        self.source.write_bytes(("前文" * 500 + "\nneedle\nend\n").encode())
+        for args in ({"context": 1}, {"context": 50, "literal": True}):
+            with self.subTest(args=args):
+                result = self.tools.grep("needle", **args)
+                self.assertTrue(result["truncated"])
+                self.assertEqual(result["matches"], [])
+                self.assertEqual(result["match_locations"], [
+                    {"path": self.source.name, "line": 2, "text": "needle", "context_omitted": True}])
+        self.assertNotIn("match_locations", self.tools.grep("needle", context=0))
+        self.assertFalse(self.tools.read_versions.snapshot())
+
+    def test_directory_locations_never_crowd_out_versions_for_visible_lines(self):
+        self.source.write_bytes(b"first target\n" + b"x" * 5000 + b"target=123\ntarget last")
+        with closing(Tools(replace(self.config, read_only=False), self.fail)) as tools:
+            result = tools.grep("target")
+            self.assertEqual([row["line"] for row in result["matches"]], [1, 3])
+            read, = result["match_reads"]
+            self.assertEqual(read["path"], self.source.name)
+            self.assertEqual(tools.read_versions.resolve(read["read_id"], (self.source.name,)), read["sha256"])
+            self.assertNotIn("match_locations", result)
+
+    def test_locations_are_bounded_filtered_and_cancelled_like_normal_hits(self):
+        for i in range(10):
+            (self.root / f"sample{i}.txt").write_bytes(b"_" * 18000 + b"target\n")
+        (self.root / "extra.py").write_bytes(b"_" * 18000 + b"target")
+        (self.root / ".sprigignore").write_bytes(b"sample5.txt\n")
+        with closing(Tools(replace(self.config, max_output=16000), self.fail)) as tools:
+            result = tools.grep("target", glob="*.txt")
+            self.assertEqual(result["files_read"], 9)
+            paths = [hit["path"] for hit in result["match_locations"]]
+            self.assertEqual(len(paths), 8)
+            self.assertTrue(set(paths) <= {f"sample{i}.txt" for i in range(10) if i != 5})
+            self.assertEqual(len(set(paths)), len(paths))
+            with patch.object(tools, "_match_location", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    tools.grep("target", glob="*.txt")
+
+    def test_dense_omissions_attempt_only_one_jump_per_file_and_keep_later_reads(self):
+        self.source.write_bytes((b"target" + b"_" * 2000 + b"\n") * 90 + b"target end")
+        with closing(Tools(replace(self.config, read_only=False, max_output=1024), self.fail)) as tools:
+            with patch.object(tools, "_match_location", return_value={}) as lookup:
+                result = tools.grep("target")
+            self.assertEqual(lookup.call_count, 1)
+            self.assertEqual(result["matches"], [{"path": self.source.name, "line": 91, "text": "target end"}])
+            self.assertEqual(result["match_reads"][0]["path"], self.source.name)
+            self.assertNotIn("match_locations", result)
+
+    def test_late_instruction_scope_leaves_a_jump_when_it_displaces_every_match(self):
+        folder = self.root / "lib"
+        folder.mkdir()
+        (folder / "AGENTS.md").write_bytes(b"Nested guidance")
+        source = folder / "sample.txt"
+        source.write_bytes(b"x" * 4000 + b"target=123")
+        with closing(Tools(replace(self.config, read_only=False, max_output=8000), self.fail)) as tools:
+            def budget():
+                return 500 if ("lib",) in tools.instructions.scopes else 7000
+
+            with tools.limit_page("grep", budget), patch.object(tools, "_read", wraps=tools._read) as read:
+                result = tools.grep("target", glob="*.txt")
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(budget(), 500)
+            self.assertLessEqual(tools._result_wire_size(result), 500)
+            self.assertTrue(result["truncated"])
+            self.assertFalse(result["matches"] or tools.read_versions.snapshot())
+            hit, = result["match_locations"]
+            self.assertEqual((hit["path"], hit["match_byte_offset"]), ("lib/sample.txt", 4000))
+            page = tools.read_file(hit["path"], cursor=hit["read_file_cursor"])
+            self.assertIn("target=123", page["content"])
+
+    def test_late_location_is_rechecked_after_new_exclusion(self):
+        self.source.write_bytes(b"_" * 4000 + b"target")
+        with closing(Tools(replace(self.config, read_only=False, max_output=8000), self.fail)) as tools:
+            locate = tools._match_location
+
+            def hide(*args):
+                located = locate(*args)
+                (self.root / ".sprigignore").write_text("data.txt\n", encoding="utf-8")
+                return located
+
+            with (patch.object(tools, "_wire_budget_for", side_effect=[7000, 500]),
+                  patch.object(tools, "_match_location", side_effect=hide) as jump):
+                result = tools.grep("target")
+            jump.assert_called_once()
+            self.assertNotIn("data.txt", json.dumps(result))
+            self.assertFalse(tools.read_versions.snapshot())
+
+    def test_directory_locators_do_not_replace_source_validation_or_acquire_edit_handles(self):
+        self.source.write_bytes(b"x" * 4096 + b"needle\n")
+        with closing(Tools(replace(self.config, read_only=False), self.fail)) as tools:
+            hit, = tools.grep("needle")["match_locations"]
+            self.assertFalse(tools.read_versions.snapshot())
+            with tools.limit_page("grep", 180):
+                tight = tools.grep("needle")
+            self.assertLessEqual(tools._result_wire_size(tight), 180)
+            self.assertNotIn("match_locations", tight)
+            with patch.object(RegexMatcher, "_search", side_effect=[4096, RegexBudgetExceeded]):
+                expired = tools.grep("needle")
+            self.assertTrue(expired["timed_out"])
+            self.assertNotIn("match_locations", expired)
+            hidden = self.root / ".sprigignore"
+            def hide(*args):
+                hidden.write_text("data.txt\n", encoding="utf-8")
+                return hit
+            with patch.object(tools, "_match_location", side_effect=hide):
+                changed = tools.grep("needle")
+            self.assertNotIn("data.txt", json.dumps(changed))
+            self.assertFalse(tools.read_versions.snapshot())
+
+    def test_no_directory_jump_for_denied_protected_or_unvalidated_sources(self):
+        secret = "private-fixture-value"
+        raw = b"needle" + b"x" * 8192 + b"\n"
+        self.source.write_bytes(raw)
+        with closing(Tools(replace(self.config, disabled_tools=("read_file",)), self.fail)) as tools:
+            self.assertNotIn("match_locations", tools.grep("needle"))
+        with closing(Tools(replace(self.config, api_key=secret), self.fail)) as tools:
+            for tail in (b"\x00", b"\xff", secret.encode(), b"sk-" + b"z" * 30):
+                self.source.write_bytes(raw + tail)
+                self.assertNotIn("match_locations", tools.grep("needle"))
+            self.source.rename(self.root / (secret + ".txt"))
+            (self.root / (secret + ".txt")).write_bytes(raw)
+            self.assertNotIn("match_locations", tools.grep("needle"))
+
+    def test_directory_jump_drives_a_real_followup_read_on_all_protocols(self):
+        source = self.root / "docs" / "data.txt"
+        source.parent.mkdir()
+        source.write_bytes(("一" * 7000 + "target=112358").encode())
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            captured = []
+
+            def read(data):
+                result = next(v for v in values(data) if "matches" in v)
+                hit, = result["match_locations"]
+                self.assertEqual((hit["path"], hit["line"], hit["match_byte_offset"]), ("docs/data.txt", 1, 21000))
+                self.assertNotIn("match_reads", result)
+                return answer(protocol, stream, calls=[("page", "read_file", {
+                    "path": hit["path"], "cursor": hit["read_file_cursor"]})])
+
+            def finish(data):
+                page = next(v for v in values(data) if "byte_offset" in v)
+                self.assertIn("target=112358", page["content"])
+                return answer(protocol, stream, text="Found it")
+
+            replies = [answer(protocol, stream, calls=[("find", "grep", {
+                "pattern": "target=", "path": "docs", "glob": "*.txt"})]), read, finish]
+            with self.subTest(protocol=protocol, stream=stream), backend(protocol, replies, captured, stream=stream) as url:
+                config = replace(self.config, wire_api=protocol, base_url=url, proxy="direct",
+                                 max_steps=3, stream=stream, max_context_bytes=16384)
+                with closing(Tools(config, self.fail)) as tools:
+                    _, done = Agent(config, Provider(config), tools, lambda _: None).run("Find target")
+                self.assertTrue(done)
+                self.assertEqual(len(captured), 3)
+                self.assertTrue(all(item["bytes"] <= config.max_context_bytes for item in captured))
 
     def test_streaming_protocols_reach_late_value_in_one_followup_read(self):
         self.source.write_bytes(b"x" * (MAX_FILE + 10) + b"target=112358")

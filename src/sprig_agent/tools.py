@@ -6,6 +6,7 @@ import difflib
 from functools import lru_cache
 import hashlib
 import io
+from itertools import chain
 import json
 import math
 import os
@@ -1779,6 +1780,11 @@ class Tools:
         wire_budget = None if window_mode else self._wire_budget_for("search", "grep")
         wire_remaining = None if wire_budget is None else wire_budget - self._result_wire_size(envelope)
         budget, stopped, oversized = MAX_READ, False, 0
+        content_hits = 0
+        # Lower bound before adding a nonempty path, escapes and optional context.
+        min_hit_bytes = encoded_size({"path": "", "line": 1, "text": ""}) + 2
+        locations = {}
+        first_source = None
         collect_versions = (output_mode == "content" and not self.config.read_only
                             and self.config.tool_enabled("read_file") and self.config.tool_enabled("edit_lines"))
         digests = {}
@@ -1795,13 +1801,34 @@ class Tools:
             wire_size = None if wire_remaining is None else self._result_wire_size(record)
             if (len(result[field]) >= limit or size > remaining
                     or wire_size is not None and wire_size > wire_remaining):
-                result["truncated"] = stopped = True
+                result["truncated"] = True
+                if output_mode != "content":
+                    stopped = True
                 return False
             result[field].append(record)
             remaining -= size
             if wire_size is not None:
                 wire_remaining -= wire_size
             return True
+
+        def locate_omitted(path, file_parts, raw, text, hit, *, displaced=False):
+            # A requested context window is indivisible. Keep the matched
+            # line separately, or a byte jump if even that line cannot fit.
+            if (len(locations) >= MAX_SEARCH_WINDOW_FILES
+                    or not self.config.tool_enabled("read_file") or not visible_path(self, path)
+                    or any(secret in text for secret in self.config.secrets)):
+                return
+            base = {**result, "matches": [], "truncated": True} if displaced else result
+            if context and len(hit["text"]) <= self.config.max_output:
+                row = {"path": path, "line": hit["line"], "text": hit["text"], "context_omitted": True}
+                if self._search_result_fits({**base, "match_locations": [row]}, wire_budget):
+                    locations[path] = row
+                    return
+            location = self._match_location(file_parts, raw, text, hit["line"], query, ignore_case, matcher)
+            if location:
+                row = {"path": path, **location}
+                if self._search_result_fits({**base, "match_locations": [row]}, wire_budget):
+                    locations[path] = row
 
         def collect_window(path, file_parts, raw, text, matches):
             nonlocal stopped
@@ -1901,7 +1928,7 @@ class Tools:
                 symbol_budget -= len(raw)
 
         def scan_file(directory, name, prefix, *, explicit=None):
-            nonlocal budget, stopped, oversized
+            nonlocal budget, stopped, oversized, content_hits, first_source
             self._check_cancelled()
             if file_glob is not None and not file_glob.matches((*prefix, name)):
                 return
@@ -1932,6 +1959,7 @@ class Tools:
                 if window_mode:
                     collect_window(path, (*prefix, name), raw, text, matched)
                 elif output_mode == "content":
+                    visible = tried_location = False
                     for number, hit in enumerate(matched, 1):
                         self._check_cancelled()
                         if capped_content and number > matches_per_file:
@@ -1940,19 +1968,41 @@ class Tools:
                             limited_paths.add(path)
                             result["truncated"] = True
                             break
+                        # Count omitted lines too. Do not allow a long line to
+                        # hide later short matches, or to bypass the global cap.
+                        if content_hits >= limit:
+                            result["truncated"] = stopped = True
+                            return
+                        content_hits += 1
                         # Avoid serializing a multi-megabyte line or its surrounding context just to discard it.
                         chars = len(hit["text"])
                         if context:
                             chars += sum(map(len, hit["before"])) + sum(map(len, hit["after"]))
                         if chars > remaining or not add_record({"path": path, **hit}):
-                            result["truncated"] = stopped = True
-                            if explicit is not None and not result[field]:
+                            result["truncated"] = True
+                            if explicit is None:
+                                available = remaining if wire_remaining is None else min(remaining, wire_remaining)
+                                if available < min_hit_bytes + 1:
+                                    stopped = True
+                                    return
+                                if available < min_hit_bytes + len(path):
+                                    return  # A shorter path in a later file might still fit.
+                                if not tried_location:
+                                    tried_location = True
+                                    locate_omitted(path, (*prefix, name), raw, text, hit)
+                                continue
+                            stopped = True
+                            if not result[field]:
                                 location = self._match_location(parts, raw, text, hit["line"], query, ignore_case, matcher)
                                 if location and self._search_result_fits({**result, **location}, wire_budget):
                                     result.update(location)
                             return
-                        if number == 1 and len(raw) <= MAX_FILE:
+                        if not visible and len(raw) <= MAX_FILE:
                             collect_match_source(path, raw, text)
+                            if (explicit is None and wire_budget is not None
+                                    and len(result[field]) == 1 and path in digests):
+                                first_source = (path, (*prefix, name), raw, text, hit)
+                            visible = True
                 else:
                     count = 0
                     for _ in matched:
@@ -2047,12 +2097,24 @@ class Tools:
                 except InstructionError:
                     symbol_sources.pop(source, None)
                     del digests[source]
+            previous_budget = wire_budget
             wire_budget = self._wire_budget_for("search", "grep")
+            # New AGENTS.md scopes can displace even the first match.
+            # Use the original snapshot before the final privacy check.
+            if (first_source and first_source[0] in digests and wire_budget is not None
+                    and wire_budget < previous_budget
+                    and self._result_wire_size({**result, "matches": result["matches"][:1], "truncated": True}) > wire_budget):
+                try:
+                    locate_omitted(*first_source, displaced=True)
+                except RegexBudgetExceeded:
+                    result["timed_out"] = True
             hints = match_symbols(symbol_sources, result["matches"], self.index, self.config.secrets, self._check_cancelled)
-        if (window_mode or output_mode == "content") and result[field]:
+        if result.get("timed_out"):
+            locations.clear()
+        if (window_mode or output_mode == "content") and (result[field] or locations):
             self.policy.reload()
             excluded = set()
-            for source in dict.fromkeys(record["path"] for record in result[field]):
+            for source in dict.fromkeys(chain((record["path"] for record in result[field]), locations)):
                 self._check_cancelled()
                 file_parts = PurePosixPath(source).parts
                 if self.policy.excluded(file_parts):
@@ -2062,9 +2124,11 @@ class Tools:
                     result["skipped_files"] += 1
             if excluded:
                 result[field] = [record for record in result[field] if record["path"] not in excluded]
+                for source in excluded:
+                    locations.pop(source, None)
             if capped_content:
                 result["limited_files"] = len(limited_paths - excluded)
-        if (not result[field] and "read_file_cursor" not in result and not regex
+        if (not result[field] and not locations and "read_file_cursor" not in result and not regex
                 and any(char in query for char in "|^$[]().*+?{}\\")):
             guidance = "Literal query; set regex=true for patterns. Not retried."
             candidate = {**result, "search_guidance": guidance}
@@ -2082,7 +2146,13 @@ class Tools:
                 if identity is not None and identity not in prior_ids:
                     self.read_versions.forget(identity)
                 result["truncated"] = True
+        # Full matches and their versions take priority. Locations alone
+        # never create editable reads.
         self._attach_match_reads(result, digests, wire_budget)
+        for row in locations.values():
+            candidate = {**result, "match_locations": [*result.get("match_locations", ()), row]}
+            if self._search_result_fits(candidate, wire_budget):
+                result = candidate
         if hints:
             self._attach_match_symbols(result, hints, wire_budget)
         return result

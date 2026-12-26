@@ -138,6 +138,17 @@ Click 检索词为 `No such command`、`No such option:`、`Did you mean {possib
 
 成功返回的 `read_id` 可直接用于同一文件的 `edit_lines`。文件超过 512 KiB 时，源码窗口会提示 `edit_limit_bytes`，不发放编辑标识。写入仍展示完整差异、需要新批准，并复查文件版本和策略。历史压缩可保留单文件或跨文件搜索的完整源码窗口。明确继续任务时，Sprig 可为内容仍一致且未超过编辑上限的窗口发放新标识。 [源码保留与恢复](read-retention.md)
 
+## 目录搜索的结果放不下时
+
+例如，在本仓库执行 `grep(pattern="explicit proxy", path="docs", glob="configuration.md", context=50)`。命中行本身很短，但前后各 50 行可能超出下次请求的空间。此时 `matches` 只列出能完整展示的记录，`truncated=true` 表示结果不完整。即使 `matches` 为空，也要查看 `match_locations`。
+
+| `match_locations` 中的字段 | 如何继续 |
+| --- | --- |
+| `path`、`line`、`text`、`context_omitted=true` | `text` 是完整命中行。需要周围源码时，用返回的路径和行号缩小读取范围。 |
+| `path`、`line`、`match_byte_offset`、`read_file_cursor` | 单行也放不下。调用 `read_file(path=该路径, cursor=read_file_cursor)` 查看命中附近的原文。 |
+
+目录搜索会继续寻找后面能放下的短行。省略的命中仍占用 `limit` 和 `matches_per_file`。完整命中及其版本标识优先，剩余空间至多用于 8 个文件的定位提示，每个文件最多一条。只有定位提示的文件不会获得编辑标识。禁用 `read_file`、文件受保护、正则搜索超时或预算不足时，可能没有提示。该行为适用于默认的 `content` 模式和兼容入口 `search`，不会扩大目录扫描的文件大小上限。
+
 ## 定位超长单行
 
 例如在一行压缩 JSON 中查找 `request_id`，可调用 `grep(pattern="request_id", path="data.json", output_mode="read")`。若首个完整窗口放不下，Sprig 会在预算允许时返回命中行号、从文件头算起的零起点字节位置 `match_byte_offset` 和 `read_file_cursor`。指定文件的默认 `content` 模式也能在首条记录放不下时返回定位信息。
