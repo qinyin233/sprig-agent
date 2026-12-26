@@ -308,6 +308,9 @@ class Jobs:
                 if time.monotonic() - row.started >= row.seconds:
                     state = "timed_out"
                     break
+                # Only an empty read *after* observing exit can end capture.
+                # A fast child can write its last bytes during poll().
+                code = row.process.poll()
                 received = False
                 for channel in tuple(channels):
                     for _ in range(16):
@@ -333,7 +336,6 @@ class Jobs:
                         break
                 if state == "output_limited":
                     break
-                code = row.process.poll()
                 if code is not None:
                     if exited_at is None:
                         exited_at = time.monotonic()

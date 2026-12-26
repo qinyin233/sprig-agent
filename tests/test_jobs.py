@@ -97,6 +97,22 @@ class JobTests(unittest.TestCase):
         self.assertIn("error", tools.execute("run", {"argv": argv("print('x')"), "timeout": 1}))
         self.assertIn("error", tools.execute("run", {"argv": argv("print('x')"), "background": "true"}))
 
+    def test_exit_during_poll_keeps_both_final_pipe_writes(self):
+        tools = self.tools()
+        pending = {"stdout": b"LAST_OUT\n", "stderr": b"LAST_ERR\n"}
+        with patch("sprig_agent.jobs.Process") as launch:
+            process = launch.return_value
+            # Both pipes are empty until the leader writes and exits during
+            # the first poll. A descendant keeps the pipes open after that.
+            process.poll.return_value = 0
+            process.read.side_effect = lambda channel: pending.pop(channel, None) if process.poll.called else None
+            identity = tools.run(argv("pass"), background=True)["job_id"]
+            end = self.done(tools, identity)
+            self.assertEqual(end["returncode"], 0)
+            self.assertEqual(end["state"], "exited")
+            self.assertCountEqual(tools.job("output", identity)["content"].splitlines(), ["LAST_OUT", "LAST_ERR"])
+            process.close.assert_called_once_with()
+
     def test_cwd_privacy_credentials_and_postapproval_cancellation_block_start(self):
         tools = self.tools(api_key="job-private-fixture-secret", excluded_paths=("private/",))
         (self.root / "private").mkdir()
