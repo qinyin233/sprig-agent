@@ -89,6 +89,20 @@ CLI 和 TUI 共用 `[syntax; parser observations, not acceptance]` 输出。诊�
 
 参见[真实改动的逐版复核](live-evaluation-click-bindings-20261226.md)。可运行 `uv run --locked python -m unittest tests.test_python_bindings -v` 验证诊断、取消、单独批准和协议预算。
 
+### 新方法写进了文档字符串
+
+在一次 [Requests 实测](live-evaluation-paired-20261226.md)中，模型把新方法写在了构造函数文档字符串的结束引号前。文件能解析，测试仍只通过 12/66。按写入回执复原当时的两份文件，用新版本离线回放，第一次编辑出现以下提示，方法移到字符串外后提示消失。
+
+```text
+[Python API review] "src/requests/exceptions.py" L41 function header inside a docstring (not defined)
+```
+
+遇到 `inside_docstring` 时，先读提示行上下的代码，找到成对的三引号，再检查新定义和它的同级声明是否对齐。若是有意展示的示例，可以保留。语法保护允许这类合法的 Python 文本，Sprig 只在写入后提示。它不会移动代码，后续修改仍须单独批准。该回放验证了定位能力，未重新调用模型测量通过率。
+
+检查只比较同名的已有顶层函数、类和直接方法的文档字符串。新出现的单行 `def`、`async def` 或 `class` 头须与外层声明对齐，下一行还要进一步缩进。跳过新文件、普通字符串、常见代码围栏、交互示例、含制表符或行数不明确的文档字符串。单个字符串最多检查 65,536 个字符，最多检查 512 个声明。无标记示例仍可能触发提示，多行定义和其他缩进形式可能漏报。
+
+运行 `uv run --locked python -m unittest tests.test_python_docstrings -v` 可离线检查定位、反馈范围、取消和三种协议的后续编辑审批。
+
 ### 本地修复最近一次编辑
 
 在 TUI 或 CLI 连续对话中，等当前任务停止后操作。即使模型已用完本轮步数，也可以使用这些命令。

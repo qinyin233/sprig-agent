@@ -2,6 +2,7 @@
 import ast
 from dataclasses import dataclass
 from inspect import Parameter, Signature
+from itertools import chain
 
 from .python_imports import References, changed_references
 
@@ -9,6 +10,7 @@ from .python_imports import References, changed_references
 MAX_DECLARATIONS = 512
 MAX_PARAMETERS = 64
 MAX_CHANGES = 3
+MAX_DOCSTRING_CHARS = 65536
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,79 @@ def declarations(tree, check_cancelled):
     return result
 
 
+def _doc_headers(node, check_cancelled):
+    """An apparent sibling definition still inside the opening string is inert."""
+    text = ast.get_docstring(node, clean=False)
+    if text is None or len(text) > MAX_DOCSTRING_CHARS:
+        return None
+    literal = node.body[0].value
+    if (literal.col_offset <= node.col_offset or text.count("\n") != literal.end_lineno - literal.lineno
+            or any(marker in text for marker in ("\t", "```", "~~~", "::", ">>>"))):
+        return None  # Ambiguous indentation, escaped line boundaries or examples.
+    if "def " not in text and "class " not in text:
+        return {}
+    headers = {}
+    lines = text.split("\n")
+    for index in range(1, len(lines) - 1):
+        if index % 128 == 0:
+            check_cancelled()
+        line = lines[index]
+        header = line.lstrip(" ")
+        if len(line) - len(header) != node.col_offset:
+            continue
+        header = header.rstrip()
+        if not header.endswith(":"):
+            continue
+        if header.startswith("async def "):
+            header = header.removeprefix("async ")
+        keyword, _, tail = header[:-1].partition(" ")
+        if keyword not in ("def", "class"):
+            continue
+        name, paren, rest = tail.partition("(")
+        name = name.strip()
+        if not name.isidentifier() or (keyword == "def" and not paren) or (paren and ")" not in rest):
+            continue
+        body = lines[index + 1]
+        if body.strip() and len(body) - len(body.lstrip(" ")) > node.col_offset:
+            if len(headers) >= MAX_DECLARATIONS:
+                return None
+            headers["class" if keyword == "class" else "function", name] = literal.lineno + index
+    return headers
+
+
+def _documented_scopes(tree, check_cancelled):
+    """Match existing classes, direct methods and functions independently of line shifts."""
+    scopes = {}
+    for offset, item in enumerate(tree.body):
+        if offset % 64 == 0:
+            check_cancelled()
+        owner = item.name if isinstance(item, ast.ClassDef) else ""
+        nodes = chain((item,), item.body) if owner else (item,)
+        for index, node in enumerate(nodes):
+            if index and index % 64 == 0:
+                check_cancelled()
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            key = (owner if index else "", type(node), node.name)
+            if len(scopes) >= MAX_DECLARATIONS:
+                return {}
+            scopes[key] = _doc_headers(node, check_cancelled) if key not in scopes else None
+    return scopes
+
+
+def _new_headers(before, after):
+    changes = []
+    for key, headers in after.items():
+        previous = before.get(key)
+        if previous is None or not headers:
+            continue
+        for (kind, name), line in headers.items():
+            if (kind, name) not in previous:
+                changes.append({"kind": kind, "line": line, "change": "inside_docstring",
+                                "risks": ["not_a_definition"]})
+    return changes
+
+
 def _probes(signature):
     """Representative formerly valid calls, with inert values and no source text."""
     params = signature.parameters.values()
@@ -188,6 +263,7 @@ class EditReview:
         self.check = check_cancelled
         self.before = {} if creating else None
         self.references = References({}, {}) if creating else None
+        self.docs = {}
         self.report = None
 
     def observe(self, tree):
@@ -196,15 +272,17 @@ class EditReview:
             if self.before is None:
                 self.before = current
                 self.references = References.collect(tree, self.check)
+                self.docs = _documented_scopes(tree, self.check)
             else:
                 references = References.collect(tree, self.check)
                 removed, unresolved = changed_references(self.references, references, self.check)
-                self.report = compare(self.before, current, self.check, removed, unresolved)
+                embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
+                self.report = compare(self.before, current, self.check, removed, unresolved, embedded)
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
 
-def compare(before, after, check_cancelled, removed=(), unresolved=()):
+def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=()):
     if before is None or after is None:
         return None
     changes = []
@@ -236,13 +314,16 @@ def compare(before, after, check_cancelled, removed=(), unresolved=()):
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns or unresolved):
+    if not (changes or removed or returns or unresolved or embedded):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
-    # Keep one example of each regression even during a broad cleanup.
-    changes = [*removed[:1], *returns[:1], *unresolved[:1], *changes, *unresolved[1:], *removed[1:], *returns[1:]]
+    # Prefer a mix of regression types even during a broad cleanup.
+    changes = [*embedded[:1], *removed[:1], *returns[:1], *unresolved[:1], *changes,
+               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:]]
     advice = []
+    if embedded:
+        advice.append("Check indentation and closing quotes. A header inside a docstring defines nothing.")
     if removed:
         advice.append("Check remaining references to deleted imports.")
     if returns:
@@ -259,6 +340,9 @@ def summary(review):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["change"] == "inside_docstring":
+            labels.append(f"L{item['line']} {item['kind']} header inside a docstring (not defined)")
+            continue
         if item["change"] == "unresolved":
             labels.append(f"L{item['line']}:{item['column']} unresolved {item['kind']} (possible NameError)")
             continue
