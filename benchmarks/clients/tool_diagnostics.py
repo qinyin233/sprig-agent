@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 
@@ -11,6 +11,45 @@ class ToolDiagnostics:
 
     def __init__(self):
         self._recent = {}
+        self._request = 0
+        self._handles = {}
+
+    @staticmethod
+    def _digest(text):
+        return hashlib.sha256(text.encode("utf-8")).digest()
+
+    def begin_request(self, versions):
+        """Observe the live registry, not the prompt or any file contents."""
+        self._request += 1
+        for identity, (parts, _) in versions:
+            key = self._digest(identity)
+            self._handles.pop(key, None)
+            self._handles[key] = self._request, self._digest("/".join(parts))
+            if len(self._handles) > self.limit:
+                self._handles.pop(next(iter(self._handles)))
+
+    def _handle_history(self, name, arguments, result):
+        if not self._request or not isinstance(arguments, dict):
+            return None
+        if name == "patch_files":
+            files, index = arguments.get("files"), result.get("stopped_file")
+            if not isinstance(files, list) or type(index) is not int or not 1 <= index <= len(files) <= 16:
+                return None
+            arguments = files[index - 1]
+        elif name != "edit_lines":
+            return None
+        if not isinstance(arguments, dict):
+            return None
+        path, identity = arguments.get("path"), arguments.get("read_id")
+        if (not isinstance(path, str) or not 0 < len(path) <= 4096 or not isinstance(identity, str)
+                or len(identity) > 64 or not re.fullmatch(r"r[0-9a-f]{12}-[1-9][0-9]*", identity)):
+            return None
+        entry = self._handles.get(self._digest(identity))
+        if entry is None:
+            return "unobserved"
+        when, target = entry
+        prefix = "current_request" if when == self._request else "earlier_request"
+        return prefix + ("_same_path" if target == self._digest("/".join(PurePosixPath(path).parts)) else "_other_path")
 
     def record(self, name, arguments, result):
         summary = {"error": "error" in result}
@@ -76,6 +115,10 @@ class ToolDiagnostics:
                 summary["edit_failure_reason"] = failure["reason"]
             if isinstance(failure.get("source"), str) and failure["source"] in {"sha256", "read_id"}:
                 summary["revision_source"] = failure["source"]
+            if (summary.get("edit_failure_reason") == "unknown_read_id" and summary.get("revision_source") == "read_id"
+                    and summary["error"]):
+                if category := self._handle_history(name, arguments, result):
+                    summary["read_id_history"] = category
             if summary.get("edit_failure_reason") == "patch_format":
                 issue = failure.get("issue")
                 if isinstance(issue, str) and issue in {"empty_hunk", "missing_anchor", "missing_change", "bare_cr"}:
@@ -110,4 +153,5 @@ class ToolDiagnostics:
     def metadata(self):
         return {"source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "recent_inspection_limit": self.limit,
+                "read_id_history_limit": self.limit,
                 "scope": "numeric and fixed-status tool results; repeats require identical arguments/output apart from read_id within the retained window; no inspection skipped"}

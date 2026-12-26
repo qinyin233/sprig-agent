@@ -32,16 +32,16 @@ def _object(text, limit):
     return value if isinstance(value, dict) else {}
 
 
-def _visible_reads(function, message, retained):
-    """Yield each visible version and the metadata for validating its source window."""
+_READ_TOOLS = frozenset({"read_file", "grep", "search", "project_map"})
+
+
+def _visible_reads(function, result, retained):
+    """Pair a visible version and window with the exact decoded row that owns them."""
     name = function.get("name")
-    if name not in {"read_file", "grep", "search", "project_map"}:
-        return
     arguments = _object(function.get("arguments"), 16384)
     path = arguments.get("path", "." if name != "read_file" else None)
     if not isinstance(path, str):
         return
-    result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
     if (any(key in result for key in ("error", "approved", "outcome", "returncode"))
             or any(result.get(flag) for flag in ("context_elided", "timed_out", "skipped", "interrupted", "output_limited"))):
         return
@@ -75,7 +75,7 @@ def _visible_reads(function, message, retained):
             window = (row, {"path": source}, "windows")
         else:
             window = (row, arguments, None if name == "read_file" else "read")
-        yield (source, digest, identity), window
+        yield (source, digest, identity), window, row
 
 
 def _visible_edit_results(function, message):
@@ -171,8 +171,8 @@ def latest_revision_failure(messages):
         return index, path, result
 
 
-def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False):
-    """Yield versions with optional read windows from closed groups after the last user request."""
+def _recent_tool_results(messages, check_cancelled):
+    """Walk only closed groups after the last user request, newest observation first."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     for index in range(len(tail) - 1, -1, -1):
         check_cancelled()
@@ -187,11 +187,36 @@ def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_
                 result.get("role") != "tool" or result.get("tool_call_id") != call["id"]
                 for call, result in zip(calls, results)):
             continue
-        for call, result in reversed(list(zip(calls, results))):
-            yield from _visible_reads(call["function"], result, call["id"] in retained)
-            if include_edit_results:
-                for version in _visible_edit_results(call["function"], result):
-                    yield version, None
+        first = len(messages) - len(tail) + index + 1
+        for offset in reversed(range(len(calls))):
+            yield first + offset, calls[offset]["function"], results[offset]
+
+
+def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False):
+    """Yield versions with optional read windows from closed groups after the last user request."""
+    for _, function, message in _recent_tool_results(messages, check_cancelled):
+        if function.get("name") in _READ_TOOLS:
+            result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
+            for version, window, _ in _visible_reads(function, result, message["tool_call_id"] in retained):
+                yield version, window
+        elif include_edit_results:
+            for version in _visible_edit_results(function, message):
+                yield version, None
+
+
+def rechecked_source_results(messages, current, check_cancelled):
+    """Copy renewed handles into matching source metadata, never text or past proposals."""
+    updates = {}
+    for index, function, message in _recent_tool_results(messages, check_cancelled):
+        if function.get("name") not in _READ_TOOLS:
+            continue
+        result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
+        for (path, digest, previous), _, row in _visible_reads(function, result, False):
+            identity = current.get((path, digest))
+            if identity and identity != previous and not row.get("context_retained"):
+                row["read_id"] = identity
+                updates[index] = result
+    return updates
 
 
 def recent_visible_reads(messages, check_cancelled, *, retained=(), include_edit_results=False):

@@ -20,6 +20,36 @@ suite = benchmark.suite
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_expired_handle_is_distinguishable_without_disclosing_the_edit_arguments(self):
+        from tests.test_tui import call
+        observed, approvals = [], []
+
+        class EarlierID:
+            def __init__(self, config):
+                self.step = 0
+
+            def complete(self, messages, tools, on_text=None):
+                self.step += 1
+                if self.step == 1:
+                    return call("source", "read_file", {"path": "interval.py"})
+                if self.step == 2:
+                    observed.append(json.loads(messages[-1]["content"])["read_id"])
+                    return call("probe", "run", {"argv": [sys.executable, "-I", "-B", "-c", "pass"]})
+                return call("edit", "edit_lines", {
+                    "path": "interval.py", "read_id": observed[0],
+                    "edits": [{"start_line": 1, "end_line": 1, "lines": ["private proposal"]}],
+                })
+
+        report = benchmark.run_case(suite.cases()["py-interval"], {"model": "fixture", "max_steps": 3},
+                                    provider_factory=EarlierID, confirm=lambda p: approvals.append(p.split()[0]) or True)
+        self.assertFalse(report["acceptance_passed"])
+        self.assertEqual(approvals, ["RUN"])
+        info = report["tools"][-1]["diagnostics"]
+        self.assertEqual(info["edit_failure_reason"], "unknown_read_id")
+        self.assertEqual(info["read_id_history"], "earlier_request_same_path")
+        for value in ("interval.py", observed[0], "private proposal"):
+            self.assertNotIn(value, json.dumps(report))
+
     def test_verifier_digests_distinguish_changed_checks_and_changed_runner(self):
         files = {"upstream/test_a.py": b"fixed-test-code", "oracle.py": b"fixed-oracle-code",
                  "runner/sprig_agent/tools.py": b"bytes-for-runner"}

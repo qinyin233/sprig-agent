@@ -23,7 +23,7 @@ from .task_context import add_task_context, current_request
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
-                        latest_revision_failure, recent_visible_reads)
+                        latest_revision_failure, recent_visible_reads, rechecked_source_results)
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
                          reference_paths, user_reference_paths)
 from .runtime import RuntimeEvent, tool_outcome
@@ -63,8 +63,8 @@ from .image_reads import ImageReadResult
 from .image_inputs import images
 
 _REVALIDATED_NOTICE = (
-    "\nRevalidated source. Use these new read_id values for previously observed lines only. "
-    "Read any other lines before editing. Writes require fresh approval.\n")
+    "\nRevalidated source. Use read_id, never previous_read_id, for observed lines only. "
+    "Read other lines before editing. Writes require fresh approval.\n")
 
 _OUTPUT_LIMIT = (
     "Application notice: the previous model response exceeded its output-token limit and was discarded. "
@@ -1305,6 +1305,7 @@ class Agent:
                 report["within_budget"] = True
                 if refresh:
                     self._keep_resumed_reads(current[:count])
+                self._align_source_ids(messages, report, current[:count])
                 return schemas
         if refresh:
             self._keep_resumed_reads(())
@@ -1786,7 +1787,44 @@ class Agent:
             count = 0
         if refresh:
             self._keep_resumed_reads(candidates[:count])
+        self._align_source_ids(messages, report, candidates[:count])
         return tuple(row["path"] for row in candidates[:count])
+
+    def _align_source_ids(self, messages, report, offered):
+        """Keep the revision beside visible code consistent with the fitted recheck notice."""
+        if not offered or not self._resumed_reads:
+            return
+        live = dict(self.tools.read_versions.snapshot())
+        selected = {(row["path"], row["read_id"]) for row in offered}
+        current = {(path, digest): identity
+                   for (path, digest), (identity, parts) in self._resumed_reads.items()
+                   if (path, identity) in selected and live.get(identity) == (parts, digest)}
+        if not current:
+            return
+        updates = rechecked_source_results(messages, current, self._check_cancelled)
+        for index, result in updates.items():
+            self._check_cancelled()
+            # Ordinary source results are a single JSON string in all three
+            # protocols. Charge only that field; never re-encode the transcript.
+            before = messages[index]["content"]
+            try:
+                content = json.dumps(result, ensure_ascii=False)
+                if len(content) > len(before):  # e.g. read sequence 9 -> 10
+                    content = json.dumps(result, **JSON_OPTIONS)
+                if (len(content.encode("utf-8")) > self.config.max_output
+                        or redact(before, self.config.secrets) != before
+                        or redact(content, self.config.secrets) != content):
+                    continue
+                delta = encoded_size(content) - encoded_size(before)
+            except (ValueError, RecursionError):
+                continue
+            # The independent notice is still available when a wider ID
+            # cannot fit without taking space from another observation.
+            if delta > 0:
+                continue
+            messages[index] = {**messages[index], "content": content}
+            report["before_bytes"] += delta
+            report["after_bytes"] += delta
 
     def _keep_resumed_reads(self, rows):
         offered = {row["read_id"] for row in rows}

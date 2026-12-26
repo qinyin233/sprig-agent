@@ -1,5 +1,7 @@
 # 第二个固定仓库任务：Requests 异常序列化
 
+[2026-12-26 同模型对照](live-evaluation-paired-20261226.md)按 v2 的 66 项检查、每端 8 轮上限运行，另列出版本信息修复前后的两次 Sprig 运行。不同验收版本和不同轮次上限的结果分开记录。
+
 此任务来自 [Requests #6628](https://github.com/psf/requests/issues/6628) 和[上游修复 #6629](https://github.com/psf/requests/pull/6629)：JSON 解码异常经过 pickle 或进程池传输时，调用者应收到原异常，并能继续提交有效任务。它扩展了已有的 [Click 仓库任务](repository-task-benchmark.md)。2026-10-26 初始批次只有离线校准和固定回复回归；后续 [2026-10-28 真实运行](live-evaluation-requests-20261028.md)记录 Sprig 的一次 58/58 成功及未完成的 mini 参考，不构成整体能力排名。
 
 ## 固定输入与检查

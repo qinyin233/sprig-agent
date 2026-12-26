@@ -233,6 +233,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                 argument_errors.append({"step": event.step, "tool": event.tool, "reason": event.reason})
 
         agent = Agent(config, provider, tools, emit or (lambda _: None), emit_delta=emit_delta,
+                      on_request_ready=lambda: diagnostics.begin_request(tools.read_versions.snapshot()),
                       on_event=record_rejection)
         started = time.perf_counter()
         outcome, completed = "stopped", False

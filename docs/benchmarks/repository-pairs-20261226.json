@@ -1,0 +1,283 @@
+{
+  "scope": "Two individual repository comparisons with one independent check per client. No success rate or population ranking.",
+  "wire_api": "chat_completions",
+  "provider": "USTC",
+  "tasks": {
+    "click": {
+      "source_tree": "8f696dd2d2eb0752ffc45d7d8aa19ef925d98c76",
+      "archive_sha256": "b37e126b1543df073ee846f22e537d1e47da7cb7d13b045198ef892cb9aaa2e2",
+      "case": "click-command-suggestions",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "verifier_sha256": "6c39b9cc38ba89d2462c65cc7b73c786f5c60bdf542552af04bb2e5a4232985e",
+      "python": "3.12.12",
+      "model": "deepseek-flash-2",
+      "stream": false,
+      "max_steps": 8,
+      "max_context_bytes": 131072,
+      "command_timeout_seconds": 60.0,
+      "request_timeout_seconds": 120.0,
+      "check_before_task": true,
+      "baseline_status": "failed",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "protocol": 1,
+      "same_endpoint": true,
+      "identical_repository_task_metadata": true,
+      "sprig_environment_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "mini_environment_lock_sha256": "e2955e64b92770d329b59d7e18120fff8b0ade634f1ce21fc20ed23972d0c67f",
+      "sprig": {
+        "report_sha256": "ffe1c916bd8d6c622f9dd53d3ad2fedcbfd3644a61216e28250057a7ccc7a6d6",
+        "recorded_at_utc": "2026-12-26T14:43:36.976879+00:00",
+        "driver_sha256": "7a224d22d6ecf713d8bc818c9c44e90db818498336b67485008021a51459a07c",
+        "outcome": "acceptance_passed",
+        "acceptance_passed": true,
+        "verifier_intact": true,
+        "independent_post_check": {
+          "status": "passed",
+          "collected": 642,
+          "checks_passed": 642,
+          "skipped": 0,
+          "public_exception_contract": true
+        },
+        "approvals": {
+          "requests": 12,
+          "accepted": 12,
+          "rejected": 0,
+          "wait_ms": 112643.083
+        },
+        "active_ms": 321604.572,
+        "requests": {
+          "attempts": 7,
+          "outcomes": {
+            "success": 7,
+            "error": 0,
+            "cancelled": 0
+          },
+          "request_bytes": 392610,
+          "response_bytes": 45510,
+          "elapsed_ms": 258971.609
+        },
+        "input_tokens": 105294,
+        "output_tokens": 9802,
+        "tools": [
+          "run",
+          "grep",
+          "grep",
+          "read_file",
+          "grep",
+          "read_file",
+          "read_file",
+          "read_file",
+          "grep",
+          "grep",
+          "grep",
+          "read_file",
+          "read_file",
+          "patch_files",
+          "run",
+          "edit_file",
+          "run",
+          "edit_file",
+          "edit_file",
+          "edit_file",
+          "run",
+          "run"
+        ],
+        "first_change_step": 4,
+        "prepared_task_map_bytes": 1911
+      },
+      "mini": {
+        "report_sha256": "cf3ddeea6e7f966f07e07ba8509784cc78dd0727b0e770dfbc52db5a3b6dde40",
+        "recorded_at_utc": "2026-12-26T15:17:18.526428+00:00",
+        "driver_sha256": "be5e33321b3ce8eed3ba5e6f997e7cfd15a9a91c0919db6e97501ce0c087a69b",
+        "outcome": "limits_exceeded",
+        "acceptance_passed": false,
+        "verifier_intact": true,
+        "independent_post_check": {
+          "status": "failed",
+          "collected": 642,
+          "checks_passed": 635,
+          "skipped": 0,
+          "public_exception_contract": false
+        },
+        "approvals": {
+          "requests": 16,
+          "accepted": 15,
+          "rejected": 1,
+          "wait_ms": 220440.867
+        },
+        "active_ms": 124432.146,
+        "requests": {
+          "attempts": 8,
+          "outcomes": {
+            "success": 8,
+            "error": 0,
+            "cancelled": 0
+          },
+          "request_bytes": 327419,
+          "response_bytes": 17152,
+          "elapsed_ms": 69889.757
+        },
+        "input_tokens": 85760,
+        "output_tokens": 2734,
+        "tools": [
+          "baseline",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash"
+        ],
+        "output_limited_commands": 2,
+        "client_version": "2.4.6",
+        "sdk_sources_sha256": "0e69b25a0d648c733fbeea0084a442721d010e1457dd378d9acce66044cf16f6"
+      }
+    },
+    "requests": {
+      "source_tree": "55c3d4a37c64a6a054a1462f3bbd36623258f466",
+      "archive_sha256": "6054447b480cbfb7130725cef4bacf3a77623ce0da2e6d596e0dd8dfe39740a6",
+      "case": "requests-json-error-pickling",
+      "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+      "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "verifier_sha256": "54125161c52a1076845f6e4876681e119a58e19fb834b9a80ce6926cae14f8ae",
+      "python": "3.12.12",
+      "model": "deepseek-flash-2",
+      "stream": false,
+      "max_steps": 8,
+      "max_context_bytes": 131072,
+      "command_timeout_seconds": 60,
+      "request_timeout_seconds": 120.0,
+      "check_before_task": true,
+      "baseline_status": "failed",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "protocol": 2,
+      "same_endpoint": true,
+      "identical_repository_task_metadata": true,
+      "sprig_environment_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+      "mini_environment_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+      "sprig": {
+        "report_sha256": "f47786b1146d776aca528981c36722b495ac64a9bc6bb5781dee925a67a049c4",
+        "recorded_at_utc": "2026-12-26T15:25:50.124461+00:00",
+        "driver_sha256": "7a224d22d6ecf713d8bc818c9c44e90db818498336b67485008021a51459a07c",
+        "outcome": "not_completed",
+        "acceptance_passed": false,
+        "verifier_intact": true,
+        "independent_post_check": {
+          "status": "failed",
+          "collected": 66,
+          "checks_passed": 12,
+          "skipped": 0,
+          "backends": {
+            "stdlib": 6,
+            "simplejson": 6
+          }
+        },
+        "approvals": {
+          "requests": 6,
+          "accepted": 6,
+          "rejected": 0,
+          "wait_ms": 60504.742
+        },
+        "active_ms": 116128.328,
+        "requests": {
+          "attempts": 8,
+          "outcomes": {
+            "success": 8,
+            "error": 0,
+            "cancelled": 0
+          },
+          "request_bytes": 210669,
+          "response_bytes": 20017,
+          "elapsed_ms": 93595.181
+        },
+        "input_tokens": 56975,
+        "output_tokens": 3605,
+        "tools": [
+          "run",
+          "read_file",
+          "read_file",
+          "glob",
+          "glob",
+          "list_files",
+          "run",
+          "glob",
+          "run",
+          "run",
+          "run",
+          "run",
+          "edit_lines"
+        ],
+        "first_change_step": null,
+        "prepared_task_map_bytes": 1914
+      },
+      "mini": {
+        "report_sha256": "85c8626c5337bd97f57736f1d730ae363d0604652e5cabedb29a9ee07bc837e2",
+        "recorded_at_utc": "2026-12-26T15:22:29.237535+00:00",
+        "driver_sha256": "be5e33321b3ce8eed3ba5e6f997e7cfd15a9a91c0919db6e97501ce0c087a69b",
+        "outcome": "limits_exceeded",
+        "acceptance_passed": false,
+        "verifier_intact": true,
+        "independent_post_check": {
+          "status": "failed",
+          "collected": 66,
+          "checks_passed": 12,
+          "skipped": 0,
+          "backends": {
+            "stdlib": 6,
+            "simplejson": 6
+          }
+        },
+        "approvals": {
+          "requests": 11,
+          "accepted": 10,
+          "rejected": 1,
+          "wait_ms": 188658.238
+        },
+        "active_ms": 81976.57,
+        "requests": {
+          "attempts": 8,
+          "outcomes": {
+            "success": 8,
+            "error": 0,
+            "cancelled": 0
+          },
+          "request_bytes": 193540,
+          "response_bytes": 12531,
+          "elapsed_ms": 43037.805
+        },
+        "input_tokens": 53455,
+        "output_tokens": 1756,
+        "tools": [
+          "baseline",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash",
+          "bash"
+        ],
+        "output_limited_commands": 0,
+        "client_version": "2.4.6",
+        "sdk_sources_sha256": "0e69b25a0d648c733fbeea0084a442721d010e1457dd378d9acce66044cf16f6"
+      }
+    }
+  }
+}

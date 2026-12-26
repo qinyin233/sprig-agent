@@ -1,6 +1,6 @@
 # 产品能力与达标差距
 
-2026-12-26 更新。Sprig 在一次 [Click 任务](live-evaluation-click-task-map-20261226.md)中通过全部 642 项验收。新的[任务地图](task-map.md)、[工具调用纠错](tool-argument-recovery.md)、[语法保护](edit-syntax.md)和[修复阶段的源码保留](focused-reads.md)各有独立测试。详细的适用范围和仍缺少的对照见[性能验证进度](performance.md)。
+2026-12-26 更新。Sprig 两次通过 Click 的 642 项外部验收。在与 mini-SWE-agent 的[同模型对照](live-evaluation-paired-20261226.md)中，两个客户端都没能在 8 轮内完成 Requests v2。Sprig 后续一次单独复测仍缺 8 项。新的[任务地图](task-map.md)、[工具调用纠错](tool-argument-recovery.md)、[语法保护](edit-syntax.md)和[修复阶段的源码保留](focused-reads.md)各有独立测试。适用范围与对照限制见[性能验证进度](performance.md)。
 
 在 [Requests 同预算实测](live-evaluation-requests-20261028.md) 中，模型收到应用固定验收的 argv 后提出读取工作区外的脚本。固定检查的请求投影现只提供阶段、可确定的编号和诊断。默认工具历史、观察格式、摘要及模型历史回查均使用该投影，用户仍可在批准和本地复查时核对实际命令。[任务前基线检查](baseline-workflow.md)
 

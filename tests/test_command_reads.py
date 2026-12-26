@@ -187,6 +187,9 @@ class CommandReadTests(unittest.TestCase):
                 rows = replacements(captured[2]["body"])
                 self.assertEqual({row["path"]: row["previous_read_id"] for row in rows}, old)
                 self.assertTrue(set(old.values()).isdisjoint(row["read_id"] for row in rows))
+                projected = next(v for v in values(captured[2]["body"]) if v.get("calls_are_syntactic"))
+                self.assertEqual({row["path"]: row["read_id"] for row in projected["files"]},
+                                 {row["path"]: row["read_id"] for row in rows})
                 self.assertNotIn("previous_read_id", json.dumps(history))
                 self.assertNotIn("Revalidated source", history[0]["content"])
                 self.assertIsNone(agent._command_reads)
@@ -213,6 +216,10 @@ class CommandReadTests(unittest.TestCase):
         history, body = self.run_commands([("run", probe()), ("run", change)])
         self.assertEqual(tool_result(history, "1")["returncode"], 1)
         self.assertEqual([row["path"] for row in replacements(body)], ["library.py"])
+        original = {row["path"]: row for row in tool_result(history, "map")["files"]}
+        visible = {row["path"]: row for row in tool_result(body["messages"], "map")["files"]}
+        self.assertEqual(visible["client.py"], original["client.py"])
+        self.assertEqual(visible["library.py"], {**original["library.py"], "read_id": replacements(body)[0]["read_id"]})
         self.assertNotIn("patch_files", offered(body))
         self.assertEqual((self.root / "client.py").read_bytes(), b"# changed")
 

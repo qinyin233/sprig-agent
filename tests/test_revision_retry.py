@@ -42,8 +42,14 @@ class RevisionRetryTests(unittest.TestCase):
                 self.path.write_bytes(b"old\r\n")
                 captured, approvals = [], []
 
+                def observed_id(body):
+                    return next(row["read_id"] for row in values(body) if "sha256" in row and "content" in row)
+
                 def expired(payload):
-                    old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
+                    # Deliberately reuse the ID seen *before* the command, even
+                    # though the current source now shows the rechecked one.
+                    old = observed_id(captured[1]["body"])
+                    self.assertNotEqual(observed_id(payload), old)
                     arguments = {"path": self.path.name, "patches": ["@@\n-old\n+new\n"]} if malformed else EDIT
                     return answer(protocol, stream, calls=[("expired", "edit_lines", {**arguments, "read_id": old})])
 
@@ -53,10 +59,11 @@ class RevisionRetryTests(unittest.TestCase):
                     if malformed:
                         self.assertIn("patch (", failure["error"])
                         self.assertIn("edits (", failure["error"])
-                    old = next(row["read_id"] for row in values(payload) if "sha256" in row and "content" in row)
+                    old = observed_id(captured[1]["body"])
                     fresh = failure["revalidated_read"]
                     self.assertEqual(fresh["path"], self.path.name)
                     self.assertNotEqual(fresh["read_id"], old)
+                    self.assertEqual(observed_id(payload), fresh["read_id"])
                     self.assertIsNone(tools.read_versions.resolve(old, (self.path.name,)))
                     self.assertEqual(len(approvals), 1)
                     self.assertEqual(self.path.read_bytes(), b"old\r\n")

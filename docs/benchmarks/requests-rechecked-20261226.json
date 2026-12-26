@@ -1,0 +1,118 @@
+{
+  "scope": "One separate Requests v2 follow-up after rechecked source ID projection. No repeat of the comparison arm. Not evidence of a causal effect.",
+  "source_tree": "b0f0aadd4a4d218f8329f32517500ee9f7559abe",
+  "archive_sha256": "d8d9243a89049647429e6f68ee371224b9e64a411a1e17c32bd6fafa85eeac64",
+  "report_sha256": "0803dd7253c0be0cfd51ad55329d6f3ed5ace14309974269c04b1865c0f41785",
+  "comparison_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+  "verifier_parts": {
+    "checks_sha256": "e49515555cd1b0583dd2f0bcda4c7c00516f9dca47c0af2092b1fccab1ae0402",
+    "checks_files": 4,
+    "runner_sha256": "a623b06ee36173f7e7e3448a03fcbb6c4ae5e5a1df8f42376c14877e0137fec0",
+    "runner_files": 121
+  },
+  "recorded_at_utc": "2026-12-26T15:45:10.501551+00:00",
+  "model": "deepseek-flash-2",
+  "case": "requests-json-error-pickling",
+  "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+  "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+  "verifier_sha256": "d60e981039491f6e5d9723b972633c8492e5470c1882d2fcea4fd8dd52ada6dd",
+  "verifier_intact": true,
+  "driver_sha256": "348854034b3c2134acd24d5b8b5f3250e525366a423c10fbc90ad7f34e153ff5",
+  "python": "3.12.12",
+  "max_steps": 8,
+  "generation_options": {
+    "max_tokens": 4096
+  },
+  "max_context_bytes": 131072,
+  "wire_api": "chat_completions",
+  "stream": false,
+  "request_timeout_seconds": 120.0,
+  "command_timeout_seconds": 60,
+  "compact_context": true,
+  "check_before_task": true,
+  "check_after_edit": true,
+  "task_map_bytes": 2048,
+  "syntax_guard": true,
+  "recover_output_limit": true,
+  "preserve_reasoning": true,
+  "baseline_status": "failed",
+  "outcome": "not_completed",
+  "acceptance_passed": false,
+  "independent_post_check": {
+    "status": "failed",
+    "collected": 66,
+    "checks_passed": 58,
+    "skipped": 0,
+    "backends": {
+      "stdlib": 29,
+      "simplejson": 29
+    }
+  },
+  "work": {
+    "model_responses": 8,
+    "text_edit_offered_rounds": 8,
+    "unoffered_calls": 0,
+    "inspection_rounds": 3,
+    "inspection_calls": 7,
+    "repeated_inspection_rounds": 0,
+    "repeat_focus_step": null,
+    "command_proposals": 3,
+    "approved_commands": 3,
+    "command_exit_codes": 3,
+    "edit_proposals": 2,
+    "first_edit_step": 3,
+    "first_change_step": 3,
+    "edit_outcomes": {
+      "changed": 2
+    },
+    "prepared_task_maps": 1,
+    "prepared_task_map_bytes": 1914
+  },
+  "active_ms": 151629.652,
+  "approvals": {
+    "requests": 8,
+    "accepted": 8,
+    "rejected": 0,
+    "wait_ms": 87175.363
+  },
+  "requests": {
+    "attempts": 8,
+    "outcomes": {
+      "success": 8,
+      "error": 0,
+      "cancelled": 0
+    },
+    "request_bytes": 348942,
+    "response_bytes": 26160,
+    "elapsed_ms": 135595.89
+  },
+  "input_tokens": 92893,
+  "output_tokens": 5074,
+  "tools": [
+    "run",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "read_file",
+    "edit_lines",
+    "run",
+    "read_file",
+    "glob",
+    "edit_lines",
+    "run",
+    "run",
+    "run",
+    "run"
+  ],
+  "observed_scores_including_baseline": [
+    12,
+    12,
+    58
+  ],
+  "candidate_after_edit_sha256": [
+    "a7bcfb0fce6622239df06781f70582a08e2c976e0f39b6f589e149787410ffa1",
+    "fb60f7e91a44a1ef36a95ecee1140c373362fcf29aebf0b5205121c9089f9b6a"
+  ]
+}

@@ -4,10 +4,12 @@
 
 ## 2026-12-26 的验证结果
 
+[同模型、同轮次上限对照](live-evaluation-paired-20261226.md)使用 USTC `deepseek-flash-2` 和外部固定验收。Click 的独立复验为 Sprig 642/642、mini-SWE-agent 635/642。Requests v2 的两端均为 12/66。同一任务每端各一次，两个客户端的流程、工具、耗时与批准记录均有差异。版本标识修复后的单独复测为 58/66，保留原对照。每个任务每端一次还无法可靠估计成功率。
+
 | 要回答的问题 | 实测结果 | 适用范围 |
 | --- | --- | --- |
 | 模型能修好 Click 的异常行为吗？ | [首次通过](live-evaluation-click-task-map-20261226.md)和[启用语法保护后的复测](live-evaluation-click-guarded-20261226.md)都从 635/642 到 642/642，独立验收零跳过，公开异常接口通过 | USTC `deepseek-flash-2`，分别使用 8 和 7 次请求。当天[较早一次](live-evaluation-click-bindings-20261226.md)为 640/642 |
-| 是否只有一个仓库的记录？ | [此前的 Requests 任务](live-evaluation-requests-20261028.md)从 12/58 到 58/58 | 同名模型，不同任务和代码版本，保留各自的验收条件 |
+| Requests 是否有更严格的验收？ | [早期 v1](live-evaluation-requests-20261028.md)有一次 58/58。[增加异常区间检查后的 v2](live-evaluation-requests-20261222.md)曾在 16 轮上限内达到 66/66 | 该运行实际用了 15 次请求，不能计入本次 8 轮对照 |
 | 小预算下能找到相关声明吗？ | 调用[代码地图](task-map.md)时，Click 的 `UsageError` 从 3/21 到 21/21，Requests 的 `JSONDecodeError` 从 0/21 到 21/21 | 固定工具请求，首次扫描耗时增加。首轮自动附加需单独启用 |
 | 修复阶段能保留更多已读源码吗？ | 在 [48 组配对回放](focused-reads.md)中，30 组保留更多目标行，18 组相同 | 三个协议和不同字节上限。未改变工具集合，部分请求实际发送更多字节 |
 | 大仓库重复生成地图需要再解析多少次？ | [121 个模块的对照](task-map.md#连续查询大仓库)中，重复附加的 Python 解析从 235 次降到 0 次，中位耗时从 1853.5 毫秒降到 216 毫秒 | 每次仍重读文件。小仓库原本就能装入缓存，重复耗时没有一致改善 |
@@ -55,7 +57,7 @@ Sprig 现向模型显示本次运行的轮次和剩余请求数，提示用有�
 ## 已确认差距与实施顺序
 
 1. **文件后部读取和上下文体积：本批落实。** 原先只返回文件开头；新增按行读取和后续行号。OpenCode 的 [read 工具](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/src/tool/read.ts)和 Pi 的 [read 工具](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/read.ts)均提供 offset / limit。
-2. **代码地图重复解析、跨语言声明与关键词筛选：已落实基础索引。** Python 使用 AST，JavaScript、TypeScript/TSX、Rust、Go、C/C++、Java 使用锁定的本地 Tree-sitter 语法包；按语言与内容摘要缓存到有界内存，每次仍读取和校验文件。新增按路径或声明名查询，在输出预算内优先保留精确匹配。Aider 的 [RepoMap](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py)有缓存和多语言语法解析；Sprig 当前还没有依引用重要性选择地图内容的排序、完整语义索引或调用图。
+2. **代码地图与跨语言索引**。Python 使用 AST，JavaScript、TypeScript/TSX、Rust、Go、C/C++、Java 使用锁定的本地 Tree-sitter 语法包。按语言与内容摘要缓存到有界内存，每次仍读取和校验文件。支持按路径或声明名查询，在输出预算内优先保留精确匹配。结合 Aider 的 [RepoMap](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/repomap.py#L465-L558) 的实现，Sprig 已加入[任务相关性和跨文件调用排序](task-map.md)。该排序只看语法上的调用名称，无法完整解析动态绑定。
 3. **请求、诊断任务与 mini SDK 参考入口已接入；已有简单任务实测。** 两边已通过同一分页诊断，仍缺完整复杂任务、多次运行及速度对照；Sprig 已记录请求/响应体字节、请求耗时、流式首段文本和服务报告的 token 用量，缺失或矛盾字段保持未知。[mini SDK 入口](mini-task-runner.md)保留上游行动循环并增加逐次批准、相同外部验收和数值报告。现已对齐实际 JSON 请求字节上限，关闭 SDK 自动重试并测量实际 HTTP 调用和原始响应用量；新增项使用本地 HTTP 夹具验证，本批跳过 CI，尚无新增项的远程 POSIX 结果。合成历史、其他语言任务和其他客户端适配仍需补齐，只使用进程环境凭证和一次性工作区，不读取历史密钥或降低产品权限。
 4. **复杂任务工具与上下文：已有真实仓库的文件工具基线。** `edit_file` 新增同文件最多 32 个互不重叠片段，一次验证、审阅、写入和撤销记录。[Click 编辑基线](repository-edit-benchmark.md)以已接受的四文件修复对比实际新旧工具，结果逐字节相同且通过固定的 642 项上游检查；8 次调用和写入缩为 4 次。输入参数来自已知补丁，不是模型生成，所以尚未构成复杂任务的模型成绩或完整竞品对照。继续检查多文件编辑、测试反馈、检索范围、长历史和输出预算。
 5. **检索范围、直接上下文和正则：已落实基础检索。** [Pi grep](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/grep.ts)提供文件 glob、大小写、上下文和匹配条数，OpenCode 的 [grep](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/src/tool/grep.ts)提供文件筛选。Sprig 可指定单文件、按 basename / 路径 glob 筛选、忽略大小写、前后最多 10 行和最多 1,000 个命中行；新增显式 RE2 正则模式与协作式编译/匹配预算，继续执行完整文件隐私检查，严格计算正常结果的 JSON 输出预算，并在遍历和逐行匹配中检查取消。[Click 字面检索对照](scoped-search-benchmark.md)与[正则定义窗口测量](regex-search.md)分别记录已知窗口的检索行为，不能代表自然任务相关性、模型成功率或竞品成绩。

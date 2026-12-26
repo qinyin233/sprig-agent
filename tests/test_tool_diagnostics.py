@@ -11,6 +11,31 @@ spec.loader.exec_module(module)
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_read_id_history_is_bounded_and_does_not_serialize_identifiers_or_paths(self):
+        tracker = module.ToolDiagnostics()
+        tracker.limit = 2
+        first, second, third = ("r123456789abc-" + str(n) for n in range(1, 4))
+        args = {"path": "./src/private.txt", "read_id": first}
+        failed = {"error": "not available", "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
+        self.assertNotIn("read_id_history", tracker.record("edit_lines", args, failed))
+        tracker.begin_request(((first, (("src", "private.txt"), "private-digest")),))
+        self.assertEqual(tracker.record("edit_lines", args, failed)["read_id_history"], "current_request_same_path")
+        tracker.begin_request(((second, (("src", "other.txt"), "private-digest")),))
+        invalid = {**args, "read_id": second}
+        patch = {"files": [invalid, args]}
+        for index, reason in ((1, "current_request_other_path"), (2, "earlier_request_same_path")):
+            row = tracker.record("patch_files", patch, {**failed, "stopped_file": index})
+            self.assertEqual(row["read_id_history"], reason)
+        for index in (0, True, 3, None):
+            row = tracker.record("patch_files", patch, {**failed, "stopped_file": index})
+            self.assertNotIn("read_id_history", row)
+        tracker.begin_request(((third, (("src", "private.txt"), "private-digest")),))
+        info = tracker.record("edit_lines", args, failed)
+        self.assertEqual(info["read_id_history"], "unobserved")
+        combined = repr([info, tracker.metadata(), vars(tracker)])
+        for value in (first, second, third, "private", "other.txt"):
+            self.assertNotIn(value, combined)
+
     def test_patch_manifest_issues_are_allowlisted_and_scoped(self):
         issues = ("files_field", "files_array", "empty_files", "single_file", "too_many_files",
                   "file_entry", "file_path", "read_id", "patch_text", "duplicate_path")
