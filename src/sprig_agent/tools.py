@@ -2491,6 +2491,9 @@ class Tools:
             self._check_cancelled()
             if action == "changes":
                 result = self.history.summary()
+            elif action == "resolve":
+                from .conflicts import resolve
+                result = resolve(self, target)
             elif action == "repair":
                 result = self._repair_latest()
             elif action == "discard-history":
@@ -2661,7 +2664,7 @@ class Tools:
         return self._edit_file(path, old, new, edits=edits, sha256=sha256, line_edits=line_edits, line_patch=line_patch)
 
     def _edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING,
-                   line_edits=_MISSING, line_patch=_MISSING, repair=None, read_id=None):
+                   line_edits=_MISSING, line_patch=_MISSING, repair=None, read_id=None, resolution=None):
         self._require_tool("edit_file")
         if self.config.read_only:
             return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
@@ -2715,6 +2718,8 @@ class Tools:
         with self._parent(path) as (fd, name):
             before_raw, before_stat = self._snapshot(fd, name)
             before = self._decode(before_raw or b"")
+            if resolution is not None:
+                resolution(before_raw, before_stat)
             if self._edit_batch is not None:
                 self._edit_batch.check_source(self, parts, before_raw, before_stat)
             if repair:
@@ -2798,6 +2803,8 @@ class Tools:
                 indices = ", ".join(map(str, adjustment["edits"]))
                 label += f"\nPreview adds {ending} after {noun} {indices} to keep the following text on a separate line."
             operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
+            if resolution is not None:
+                operation = "RESOLVE (text only, no staging)"
             if not self.request_approval(f"{operation} {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
             # Unless the user opted into preflight, parse only after approval.
@@ -2815,6 +2822,8 @@ class Tools:
             self._unchanged(fd, name, before_raw, before_stat)
             if self._edit_batch is not None:
                 self._edit_batch.check_pending(self)
+            if resolution is not None:
+                resolution(before_raw, before_stat)
             self._check_cancelled()
             if self.config is not config or self._conversation_version != version:
                 raise ToolError("edit owner or policy changed during approval; request a fresh diff")

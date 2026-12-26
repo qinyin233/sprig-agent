@@ -28,6 +28,7 @@
 - 同一地图按名称查询语法调用位置及所属声明；见[调用线索与边界](docs/call-sites.md)
 - 用户固定验收命令支持[比较失败用例](docs/edit-checks.md#比较两次检查的失败用例)和[定位当前源码](docs/manual-verification.md#从检查失败定位当前源码)。在 chat 或 TUI 里用 `/repro` 找到消息号，再用 `/repro source 12` 本地预览。
 - `/git [路径]` 查看本地状态，`/diff [--staged] 文件路径` 查看逐文件差异。遇到合并冲突，用 `/diff --base 文件路径`、`--ours` 或 `--theirs` 对照工作文件。模型也可请求这些有界观察，每条命令需要批准。 [Git 状态、冲突与隐私边界](docs/git-status.md)
+- 用 [`/resolve 文件路径`](docs/conflict-resolution.md) 在终端逐块选择保留内容。V 预览，Ctrl+Enter 查看完整差异，批准后才写入。支持撤销，不自动暂存。
 - 可选本地会话保存与恢复
 - [请求统计保存与离线查看](docs/request-usage.md)：保存会话同时记录有界数值，恢复后区分本进程、会话与继承快照；中断请求保持未知，`--session-usage NAME` 不调用模型
 - TUI/chat [历史轮次分支](docs/conversation-branches.md)：明确确认后保留整轮对话，原会话和草稿保留，工作区文件不回滚

@@ -155,7 +155,7 @@ class SyntaxParser:
 
 def first_parse_error(report):
     """A small, source-free observation about the proposed bytes."""
-    if not report or report["after"]["status"] != "parse_error":
+    if not report or report.get("after", {}).get("status") != "parse_error":
         return None
     issue = {"language": report["language"], "before": report["before"]["status"]}
     if locations := report["after"].get("locations"):

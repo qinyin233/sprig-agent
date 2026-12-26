@@ -18,6 +18,7 @@ COMMANDS = {
     "new": "新建对话", "cancel": "取消任务", "exit": "退出",
     "git": "查看 Git 状态", "diff": "查看 Git diff", "compact": "预览压缩，edits 允许超限时省略近期已完成的编辑正文",
     "changes": "修改记录；review 审阅差异，show ID 按快照分页", "undo": "撤销文件编辑", "redo": "重做文件编辑",
+    "resolve": "审阅文件中的冲突标记，逐块选择后查看完整差异，不暂存",
     "undo-batch": "逐文件批准撤销当前批次；冲突、拒绝或取消立即停止", "redo-batch": "逐文件批准重做当前批次",
     "undo-to": "按完整历史 ID 撤销至该记录之前", "redo-to": "按完整历史 ID 重做到该记录",
     "summary": "预览摘要；create 会逐次确认一次额外模型请求", "history": "本地分页查看原文，search 按关键词查找当前对话",

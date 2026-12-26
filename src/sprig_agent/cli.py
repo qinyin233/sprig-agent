@@ -310,6 +310,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
                 emit("/repair proposes missing imports or a final return from the latest Python edit. Check the diff, then use /verify.")
+                emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
+                emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
@@ -508,7 +510,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 except ValueError as error:
                     emit(redact(str(error), agent.config.secrets))
             elif (task in {"/changes", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
-                  or task.split(None, 1)[0] in {"/undo-to", "/redo-to"}):
+                  or task.split(None, 1)[0] in {"/undo-to", "/redo-to", "/resolve"}):
                 command, *target = task.split(None, 1)
                 result = agent.tools.change_action(command[1:], **({"target": target[0]} if target else {}))
                 if result.get("changed") or result.get("outcome") == "uncertain" or getattr(result, "uncertain", False):
@@ -517,7 +519,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     status = 2
                 if history_ready:
                     agent.record_workspace_change(messages, result)
-                emit(json.dumps(result, ensure_ascii=False, indent=2))
+                emit(json.dumps(result, ensure_ascii=False, indent=None if command == "/resolve" else 2))
             elif task == "/logs" or task.startswith("/logs ") or task.startswith("/log "):
                 parts = task.split()
                 if parts == ["/logs"]:

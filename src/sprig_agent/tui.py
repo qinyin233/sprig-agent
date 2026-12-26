@@ -34,6 +34,7 @@ from .conversation_revision import RevisionSource, revision_command
 from .revision_ui import RevisionScreen
 from .change_review import command as review_command
 from .change_review_ui import ChangeReviewScreen
+from .conflict_ui import ConflictScreen
 from .requirement_board import RequirementBoard
 from .message_origin import application_origin, user_request
 from .provider import Provider, ProviderError
@@ -419,6 +420,7 @@ class SprigApp(App[int]):
         self._revision_editor = None
         self._revision_ready = False
         self._change_review_screen = None
+        self._conflict_screen = None
         self._requirement_board = None
         if self.session_name:
             self.store = SessionStore(self.session_dir, config)
@@ -1072,7 +1074,7 @@ class SprigApp(App[int]):
     def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None, retry=False):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
-            "conversation-revise", "model-catalog-refresh", "change-review", "requirement-board",
+            "conversation-revise", "model-catalog-refresh", "change-review", "conflict-review", "requirement-board",
             "model-probe", "check-repro", "history-search"}
         try:
             if local:
@@ -1166,6 +1168,17 @@ class SprigApp(App[int]):
                     result = self.get_store().prune(self.confirm, cancel_event=self.cancel_event, **arguments)
                     if result.get("declined") or result.get("skipped"):
                         status, message = 2, "会话清理未全部执行，详见本地结果"
+                elif name == "conflict-review":
+                    from .conflicts import request
+                    target = arguments["target"]
+                    query = request(target)
+                    if query.choices:
+                        raise ValueError("审阅不能写入文件。")
+                    result = self.tools.change_action("resolve", target=target)
+                    if "error" not in result:
+                        self.ui_call(self.show_conflicts, query.path, result, arguments.get("screen"))
+                        message = "冲突审阅，选择后再确认差异" if result["total"] else "文件没有冲突标记"
+                        result = {"conflicts": result["total"], "network_contacted": False}
                 elif name == "change-review":
                     requirement = arguments.get("requirement")
                     catalog = (self.tools.review_changes() if requirement is None else
@@ -1184,7 +1197,7 @@ class SprigApp(App[int]):
                     if "error" in catalog or page and "error" in page:
                         result["error"] = catalog.get("error") or page["error"]
                     message = "历史文件差异审阅；主草稿保留，未重新验收"
-                elif name in {"changes", "repair", "undo", "redo", "undo-batch", "redo-batch", "undo-to", "redo-to",
+                elif name in {"changes", "repair", "resolve", "undo", "redo", "undo-batch", "redo-batch", "undo-to", "redo-to",
                               "discard-history", "requirement-revert"}:
                     if name == "requirement-revert":
                         result = self.agent.revert_requirement(self.messages, **arguments)
@@ -1197,6 +1210,8 @@ class SprigApp(App[int]):
                         status, message = 2, "本地文件已变更；先前验收失效，请检查并重新验收"
                         if name == "repair" and result.get("changed"):
                             message = "已写入修复。用 /verify 重新验收，或用 /undo 单独撤销修复。"
+                        if name == "resolve" and result.get("changed"):
+                            message = f"已处理 {result['resolved']} 处，剩余 {result['remaining']} 处。未暂存。可用 /undo 撤销、/verify 复验。"
                     self.agent.record_workspace_change(self.messages, result)
                 elif name == "attach":
                     self.messages, result = self.agent.attach_files(arguments["paths"], self.messages)
@@ -1385,12 +1400,13 @@ class SprigApp(App[int]):
             return False
         verification = self.local_action == "verify"
         reviewing = self.local_action == "change-review"
+        viewing_conflicts = self.local_action == "conflict-review"
         targeted = self.local_action in {"requirement-verify", "reproduction"}
         board_action = self.local_action if self.local_action in {
             "requirement-board", "requirement-verify", "requirement-revert"} else None
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
-            "model-catalog-refresh", "change-review", "model-probe", "check-repro", "check-setup", "history-search"}
+            "model-catalog-refresh", "change-review", "conflict-review", "resolve", "model-probe", "check-repro", "check-setup", "history-search"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -1422,6 +1438,8 @@ class SprigApp(App[int]):
             self._requirement_board.operation_finished(board_action, status == 0, message)
         if reviewing and self._change_review_screen is not None:
             self._change_review_screen.operation_finished(status == 0)
+        if viewing_conflicts and self._conflict_screen is not None:
+            self._conflict_screen.operation_finished()
         if self.pending_tasks:
             queued = len(self._input_inbox.batch(delivery="queue"))
             message += f"；{queued} 条排队未执行，/queue run 启动" if queued else f"；{len(self.pending_tasks)} 条引导待处理，点击继续"
@@ -1447,6 +1465,8 @@ class SprigApp(App[int]):
     def action_submit(self):
         if isinstance(self.screen, QuestionScreen):
             self.screen.send_guidance()
+        elif isinstance(self.screen, ConflictScreen):
+            self.screen.action_review()
         elif isinstance(self.screen, ApprovalScreen) and self.screen.allow_steering:
             self.screen.query_one("#approval-task", TaskInput).action_send()
         elif not isinstance(self.screen, ModalScreen):
@@ -1487,6 +1507,8 @@ class SprigApp(App[int]):
                 if kind != "command" and value != value.strip():
                     self.notify("路径含首尾空白，请用“选择文件”直接添加；输入未修改", severity="warning")
                     return
+                if command == "/resolve" and kind != "command" and value.startswith("--"):
+                    value = "-- " + value
                 editor.load_text((value if kind == "command" else command + " " + value) + (" " if kind == "command" else ""))
                 editor.move_cursor(editor.document.end)
                 editor.focus()
@@ -1530,6 +1552,25 @@ class SprigApp(App[int]):
         def closed(_):
             if self._change_review_screen is screen:
                 self._change_review_screen = None
+        self.push_screen(screen, closed)
+
+    def show_conflicts(self, path, page, screen=None):
+        if self._closed or self._unmounted:
+            return
+        if screen is not None:
+            if screen is self._conflict_screen and screen.is_mounted:
+                screen.show_page(page)
+            return
+        if not page["total"]:
+            return
+        screen = ConflictScreen(self, path, page)
+        self._conflict_screen = screen
+
+        def closed(target):
+            if self._conflict_screen is screen:
+                self._conflict_screen = None
+                if target and not self._closed and not self._unmounted:
+                    self.start(local=("resolve", {"target": target}))
         self.push_screen(screen, closed)
 
     def refresh_models(self):
@@ -1683,7 +1724,7 @@ class SprigApp(App[int]):
             self.screen.focus_next()
             return
         command, separator, query = text.partition(" ")
-        if separator and command in {"/add", "/ref"}:
+        if separator and command in {"/add", "/ref", "/resolve"}:
             self.open_picker(query=query, editor=event.editor, command=command)
         elif not separator:
             self.open_picker(commands=True, query=text, editor=event.editor)
@@ -2175,6 +2216,7 @@ class SprigApp(App[int]):
                         "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
                         "/repair 从最近一次 Python 编辑恢复误删的导入或末尾返回行。逐次批准，用 /verify 复验。\n"
+                        "/resolve 文件路径 逐块审阅文本冲突。数字键选择，Ctrl+Enter 查看差异，批准后写入，不暂存。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"
                         "/save [名称] /restore [名称] /delete [名称]\n"
@@ -2188,7 +2230,7 @@ class SprigApp(App[int]):
                         "/merge-worktree 关联工作树路径（预览分叉后的合并）\n"
                         "/prompts [OFFSET] 列出任务模板；/模板名 参数直接发送展开任务，执行中作为引导；模板不执行本地操作。\n"
                         "执行中可输入普通消息调整引导。// 开头发送以 / 开头的普通消息。\n"
-                        "Tab 补全命令、/add 和 /ref；@关键词 + Tab 选择本轮文件，@关键词#12-30 + Tab 选择行段。\n"
+                        "Tab 补全命令、/add、/ref 和 /resolve；@关键词 + Tab 选择本轮文件，@关键词#12-30 + Tab 选择行段。\n"
                         "选择不会发送任务；Enter 发送时读取文件，修改/删除标记撤销选择；/ref 用于后续轮次实时引用。\n"
                         "长粘贴只折叠显示；F4 或“展开粘贴”查看编辑，完整正文仍计入请求预算。\n"
                         "/model 打开配置模型选择；/model 提供商/别名 或 @startup 明确切换，需确认且不发送请求。恢复仍校验绑定。\n"
@@ -2469,7 +2511,7 @@ class SprigApp(App[int]):
             (self.action_cancel if command == "/cancel" else self.action_quit)()
             return
         actions = {"/continue": "continue", "/retry": "retry", "/new": "new", "/map": "map", "/git": "git", "/diff": "diff",
-                   "/repair": "repair",
+                   "/repair": "repair", "/resolve": "resolve",
                    "/context": "context-budget", "/usage": "usage", "/compact": "compact",
                    "/changes": "changes", "/undo": "undo", "/redo": "redo", "/undo-batch": "undo-batch", "/redo-batch": "redo-batch", "/discard-history": "discard-history",
                    "/undo-to": "undo-to", "/redo-to": "redo-to",
@@ -2485,6 +2527,15 @@ class SprigApp(App[int]):
             return
         if command == "/compact" and argument == "edits":
             actions[command] = "compact-edits"
+        elif command == "/resolve":
+            from .conflicts import request
+            try:
+                query = request(argument)
+            except ValueError as error:
+                self.append("\n" + self.safe(error) + "\n")
+                return
+            self.start(local=("resolve" if query.choices else "conflict-review", {"target": argument}))
+            return
         elif argument and command not in {"/map", "/git", "/diff", "/save", "/restore", "/delete", "/add", "/prune", "/worktree", "/remove-worktree", "/integrate-worktree", "/merge-worktree", "/ref", "/unref", "/refs", "/undo-to", "/redo-to"}:
             self.append("\n该命令不接受参数；输入 /help。\n")
             return
