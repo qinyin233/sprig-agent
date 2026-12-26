@@ -1,0 +1,184 @@
+{
+  "scope": "Offline Rust programs with real Cargo compilation, scripted loopback model replies and identical known edits. No remote model calls.",
+  "parent_commit": "d2e25a2f095ec0ec61e6b36ef1c900afd9791224",
+  "src_sprig_agent_trees": {
+    "parent": "87e08ab3f25b49a85b5a20e1ea08a28a87ded967",
+    "checked": "1c4065d9077f87324db55f2e769d72e6c09c3aa3"
+  },
+  "cargo": "1.93.1",
+  "rustc": "1.93.1",
+  "windows_target": "x86_64-pc-windows-gnu",
+  "platforms": {
+    "win32": "3.13.0",
+    "linux": "3.13.14"
+  },
+  "base_command": [
+    "cargo",
+    "test",
+    "--offline",
+    "--color",
+    "never",
+    "--test",
+    "behavior"
+  ],
+  "test_args": [
+    "--",
+    "--test-threads=1"
+  ],
+  "max_context_bytes": 24576,
+  "max_steps": 2,
+  "check_source_paths": [
+    "src/"
+  ],
+  "approvals": [
+    "RUN",
+    "WRITE",
+    "RUN",
+    "WRITE",
+    "RUN"
+  ],
+  "exit_codes": [101, 101, 0],
+  "protocol_order": [
+    "chat_completions",
+    "messages",
+    "responses"
+  ],
+  "per_protocol_order": [
+    "JSON with default reporter",
+    "SSE with --quiet"
+  ],
+  "cases": [
+    {
+      "case": "small",
+      "failed_before": 2,
+      "failed_after_first_edit": 2,
+      "passed_per_check": [1, 1, 3],
+      "new_failure_position_1based": 2,
+      "new_failure_line": 22,
+      "variants": {
+        "parent": {
+          "runs": 12,
+          "second_request_focus_lines": [12, 22],
+          "linked_failure_positions_1based": [],
+          "new_failure_source_included": 12,
+          "new_failure_source_first": 0,
+          "request_bytes_per_run": {
+            "win32": [
+              [12204, 10575],
+              [11849, 9858],
+              [11963, 10583],
+              [11608, 9866],
+              [12272, 10602],
+              [11917, 9885]
+            ],
+            "linux": [
+              [12129, 10428],
+              [11861, 9885],
+              [11887, 10435],
+              [11619, 9892],
+              [12196, 10454],
+              [11928, 9911]
+            ]
+          }
+        },
+        "checked": {
+          "runs": 12,
+          "second_request_focus_lines": [22, 12],
+          "linked_failure_positions_1based": [2, 1],
+          "new_failure_source_included": 12,
+          "new_failure_source_first": 12,
+          "request_bytes_per_run": {
+            "win32": [
+              [12338, 10876],
+              [11983, 10158],
+              [12095, 10882],
+              [11741, 10166],
+              [12405, 10902],
+              [12049, 10183]
+            ],
+            "linux": [
+              [12262, 10728],
+              [11994, 10185],
+              [12020, 10735],
+              [11752, 10192],
+              [12329, 10754],
+              [12061, 10211]
+            ]
+          }
+        }
+      },
+      "sha256": {
+        "src/lib.rs": "8138f9132d0bfbb35162e146a863c1d1d6e52a8689a7feaace6d99de14390c10",
+        "tests/behavior.rs": "aac38361f6ea577047dfb4e37400bab027f49cb03d3a268035f8f8d3b732b777",
+        "after_first_edit": "4b0d9134f92f00e2a86ab85705e04f97507ca388941ec303c5b96d2afbb94244",
+        "after_second_edit": "284ee83d4ab746306daca2101320d0216a61caeb4c7256bf36093e7895a7d372"
+      }
+    },
+    {
+      "case": "overflow",
+      "failed_before": 5,
+      "failed_after_first_edit": 5,
+      "passed_per_check": [1, 1, 6],
+      "new_failure_position_1based": 5,
+      "new_failure_line": 22,
+      "variants": {
+        "parent": {
+          "runs": 12,
+          "second_request_focus_lines": [12, 32, 42, 52],
+          "linked_failure_positions_1based": [],
+          "new_failure_source_included": 0,
+          "new_failure_source_first": 0,
+          "request_bytes_per_run": {
+            "win32": [
+              [13423, 12226],
+              [13052, 11480],
+              [13182, 12237],
+              [12811, 11488],
+              [13491, 12255],
+              [13120, 11506]
+            ],
+            "linux": [
+              [13336, 12058],
+              [13052, 11483],
+              [13094, 12065],
+              [12810, 11490],
+              [13403, 12084],
+              [13119, 11509]
+            ]
+          }
+        },
+        "checked": {
+          "runs": 12,
+          "second_request_focus_lines": [22, 12, 32, 42],
+          "linked_failure_positions_1based": [5, 1, 2, 3],
+          "new_failure_source_included": 12,
+          "new_failure_source_first": 12,
+          "request_bytes_per_run": {
+            "win32": [
+              [13666, 12649],
+              [13296, 11901],
+              [13425, 12657],
+              [13054, 11907],
+              [13734, 12675],
+              [13363, 11926]
+            ],
+            "linux": [
+              [13579, 12478],
+              [13295, 11903],
+              [13337, 12485],
+              [13053, 11910],
+              [13646, 12504],
+              [13362, 11929]
+            ]
+          }
+        }
+      },
+      "sha256": {
+        "src/lib.rs": "877fe92813adc03ab86e2ed4beb86519ee77afd50106ee8b9db660a38a9a971e",
+        "tests/behavior.rs": "87d1306d7475125911f7e1a025239e200b3e9a6fd1254959663017edf1555901",
+        "after_first_edit": "c47bc5ac37fe2eb4f8cc6111581f2dac7626fba4c7f4897a52808f01dcd46c17",
+        "after_second_edit": "106882b306b8199f441170faaace84755e2dcdf0c421cbafaa87a8955abfe2ef"
+      }
+    }
+  ]
+}

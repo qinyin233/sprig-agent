@@ -43,7 +43,7 @@ TUI 与 `--chat` 的 `/status` 显示本次编辑后检查状态；详细结果�
 
 自动比较仅限本次任务内相同 argv 和相同工作目录的相邻固定检查，包括基线、编辑后检查、模型按编号请求的 `run_check` 和最终验收。普通 `run` 不参与。重新开始任务时清空比较记录。手动 [`/repro`](manual-verification.md#失败复现卡) 可指定一次历史失败作为对照。
 
-Sprig 识别标准 pytest 简短摘要、unittest 的失败与错误列表、Node.js 内置测试运行器的 TAP 和 spec 报告，以及含布尔值 `passed` 和字符串数组 `failed` 的 JSON 报告。报告最多 65536 个字符、128 个不同失败标识，每个标识最多 512 个字符。拒绝、超时、截断、无法识别或标识被遮盖时，中断自动比较。单次输出预算不足会省略对比，请求预算不足时优先保留原始检查结果。对比不会复制旧用例名称或参数，也不会启动额外命令。
+Sprig 识别 pytest 简短摘要、unittest 失败与错误列表、Node.js 的 TAP 和 spec 报告、Rust 的 libtest 报告，以及含布尔值 `passed` 和字符串数组 `failed` 的 JSON 报告。报告最多 65536 个字符、128 个不同失败标识，每个标识最多 512 个字符。拒绝、超时、截断、无法识别或标识被遮盖时，中断自动比较。单次输出预算不足会省略对比，请求预算不足时优先保留原始检查结果。对比不会复制旧用例名称或参数，也不会启动额外命令。
 
 ### Node.js 内置测试
 
@@ -59,3 +59,20 @@ check_after_edit = true
 也可使用 `--test-reporter=spec`。两种格式分别标记为 `node_tap` 和 `node_spec`，只在相同格式内比较。标识由测试文件路径和用例标题组成，行号、耗时和错误文本变化不影响比较。重命名或移动文件会改变标识。序号从 1 开始，按 TAP 中的失败测试或 spec 末尾的失败明细排列，跳过 `describe` 套件的汇总行。
 
 如果同一文件的失败标题重复、通过与失败的用例同名、统计与失败明细不符，或有用例被取消，Sprig 会省略对比。比如 `t.test` 嵌套失败可能把父测试计入总数，明细却只列子测试。此时仍可查看原始检查结果。用例不再列为失败的原因也可能是跳过或删除，最终验收仍要独立执行。
+
+### Rust 的 Cargo 检查
+
+例如，项目已有 `Cargo.lock`，希望在任务开始和修改后运行测试，可在可信用户配置中设置以下选项。
+
+```toml
+[agent]
+checks = [["cargo", "test", "--locked", "--color", "never"]]
+check_before_task = true
+check_after_edit = true
+```
+
+每次运行都要单独批准。也可以给固定命令加上 `--quiet` 或 `--no-fail-fast`。使用同一条命令时，Sprig 按目标和完整用例名比较失败名单。例如 `--lib` 和 `--test api` 各有一个 `parse::empty`，即使用例同名，也算两项。目标标识来自 Cargo 打印的重跑提示，Sprig 不执行提示中的命令。直接运行单个 libtest 测试程序时也可比较该程序的报告。
+
+[Cargo 的退出码 101](https://doc.rust-lang.org/cargo/commands/cargo-test.html#exit-status) 可能来自编译错误。Sprig 只在用例进度、失败名单、目标汇总和退出码一致时生成 `format="rust"` 的对比。编译失败时，原有的编译器行号定位仍可用。缺少目标汇总、用例重名造成歧义、报告不完整或只有空测试目标时，不提供对比。默认遇到失败就停止的 Cargo 可能没有运行后面的目标，未再列出的用例仍需复验。
+
+失败序号按各目标末尾的名单排列，从 1 开始。并行执行时，[libtest 的默认输出](https://github.com/rust-lang/rust/blob/1.93.1/library/test/src/formatters/pretty.rs#L123-L155)和[精简输出](https://github.com/rust-lang/rust/blob/1.93.1/library/test/src/formatters/terse.rs#L149-L172)可能先打印另一项的详情。Sprig 使用对应的用例标题和线程名定位 panic，也识别应当 panic 却正常返回的位置。匹配不到唯一位置时省略该用例的链接。详见[从 Rust 测试定位新增回归](manual-verification.md#从-rust-测试定位新增回归)。

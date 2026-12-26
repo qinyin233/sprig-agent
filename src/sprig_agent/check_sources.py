@@ -13,6 +13,7 @@ from urllib.parse import unquote
 from .check_failures import complete_output, failure_details
 from .check_repro import absolute_check_paths, mask_check_paths
 from .config import redact, terminal_text
+from .rust_checks import RustFailure, has_test_run
 from .search import enclosing_symbol
 from .syntax import IndexUnavailable, language_for
 from .tools import MAX_FILE, ToolError, skip_directory
@@ -92,11 +93,15 @@ def _v8_frame(line):
             or re.fullmatch(r"at (?:async )?(.+):([1-9]\d{0,5}):\d+", line))
 
 
-def _node_locations(cases, delta):
-    # Keep the innermost V8 frame first, then the test declaration as a
-    # fallback. Share a frame between cases without losing their ordinals.
+def _case_locations(cases, delta):
+    # Share a location between cases without losing their report ordinals.
     grouped = {}
     for index, case in _prioritized(cases, delta):
+        if isinstance(case, RustFailure):
+            if case.location:
+                grouped.setdefault(case.location, set()).add(index)
+            continue
+        # For Node, prefer the innermost V8 frame to the test declaration.
         for line in case.stack:
             match = _v8_frame(line) if len(line) <= 2048 else None
             if match and not match[1].startswith("node:"):
@@ -347,7 +352,11 @@ def diagnostic_locations(config, result, hidden=None):
     text = mask_check_paths(redact(text, config.secrets), hidden, plain_text=True)
     report, cases = failure_details({**result, "output": text})
     delta = result.get("failure_delta")
-    return (_node_locations(cases, delta), {}) if cases else _candidates(text, report, delta)
+    if cases:
+        return _case_locations(cases, delta), {}
+    if result["returncode"] == 101 and has_test_run(text):
+        return None  # Inconsistent test reports can contain arbitrary captured output.
+    return _candidates(text, report, delta)
 
 
 def _batch_candidates(tools, checks, hidden, prepared):

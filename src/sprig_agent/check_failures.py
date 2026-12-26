@@ -4,6 +4,7 @@ import json
 import re
 
 from .node_checks import node_report
+from .rust_checks import rust_report
 
 
 def _unique(pairs):
@@ -98,12 +99,17 @@ def complete_output(result):
 
 
 def failure_details(result):
-    """Return comparable identifiers and, separately, current Node test locations."""
+    """Return comparable identifiers and, separately, current test locations."""
     text, code = complete_output(result), result.get("returncode")
-    if not text or code not in (0, 1):
+    if not text or code not in (0, 1, 101):
         return None, ()
     cases = ()
-    if text.startswith("{"):
+    if code in (0, 101) and "test result: " in text and (rust := rust_report(text.splitlines(), code)) is not None:
+        cases = rust
+        report = "rust", [case.identifier for case in cases]
+    elif code == 101:  # Cargo also returns 101 for build and toolchain failures.
+        return None, ()
+    elif text.startswith("{"):
         report = _json_report(text, code)
     else:
         lines = text.splitlines()
