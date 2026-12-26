@@ -24,6 +24,44 @@ def match_score(value, query, separator="."):
     return int(query in folded)
 
 
+def _one_typo(left, right):
+    """One insertion, deletion, substitution or adjacent transposition in linear time."""
+    if len(left) > len(right):
+        left, right = right, left
+    if len(right) - len(left) > 1:
+        return False
+    for i, (a, b) in enumerate(zip(left, right)):
+        if a == b:
+            continue
+        if len(left) < len(right):
+            return left[i:] == right[i + 1:]
+        if left[i + 1:] == right[i + 1:]:
+            return True
+        return left[i:i + 2] == right[i:i + 2][::-1] and left[i + 2:] == right[i + 2:]
+    return len(right) > len(left)
+
+
+def nearby_symbols(records, symbol, check_cancelled):
+    """Only suggest. A guessed name must never select a source range or grant a read ID."""
+    query = symbol.partition("(")[0].strip().replace("::", ".").rsplit(".", 1)[-1].strip()
+    query = query.removeprefix("async ").removeprefix("def ").removeprefix("class ").strip().casefold()
+    if not query:
+        return
+    exact = False
+    for item in records:
+        check_cancelled()
+        if match_score(item["name"].replace("::", "."), query) == 3:
+            exact = True
+            yield item
+    if exact or not 5 <= len(query) <= 96 or not query.isidentifier():
+        return
+    for item in records:
+        check_cancelled()
+        leaf = item["name"].replace("::", ".").rsplit(".", 1)[-1].casefold()
+        if _one_typo(query, leaf):
+            yield item
+
+
 def source_windows(symbol, calls, text, check_cancelled):
     """Prefer the declaration, then whole visible call spans from this revision."""
     declaration, metadata, limited = [], {}, False

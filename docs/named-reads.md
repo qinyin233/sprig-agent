@@ -47,7 +47,7 @@ Python 索引包含函数内部定义的函数、类和分支里的声明，沿�
 ## 边界与继续读取
 
 - 单个待解析文件最多 512 KiB，仍先检查整个文件。更大的文件使用普通行范围或 UTF-8 字节分页，原有 8 MiB 扫描上限保持不变。
-- `symbol` 是精确索引名，最多 1024 UTF-8 字节。找不到精确名称时，`symbol_suggestions` 可返回同文件中末段名称相同的声明及其起止行，例如请求 `MultiCommand.resolve_command` 时给出 `Group.resolve_command`。候选最多八项，并受完整 JSON 输出上限及隐私规则约束。返回的列表因上限缩短时会标记 `symbol_suggestions_truncated`。根据返回的精确名称或行范围再次读取，取得实际源码和版本标识。
+- `symbol` 是精确索引名，最多 1024 UTF-8 字节。找不到精确名称时，`symbol_suggestions` 会优先查找同文件中末段名称相同的声明。例如请求 `MultiCommand.resolve_command()` 时可能给出 `Group.resolve_command`。如果也找不到同名声明，长度为 5 到 96 个字符的标识符还可以匹配一次插入、删除、替换或相邻字符交换。候选最多八项，受完整 JSON 输出上限及隐私规则约束。列表因上限缩短时标记 `symbol_suggestions_truncated`。仅返回候选名和起止行，需根据精确名称或行范围再次读取，才能取得源码和版本标识。
 - 语法错误、索引不可用或达到资源上限时，可改用搜索和普通行读取。
 - 只指定名字时，同名声明会返回总匹配数及最多八个候选位置。可显式补充 `symbol_line`，也可以用普通 `offset/limit` 读取。位置列表受输出和请求预算约束，缩短时会标记。
 - 命名模式的 `offset` 保持默认 1，不设置 `limit/cursor`，可设置 `line_numbers=false` 取得原文。后续使用普通 `offset/limit` 继续读取；无需再次指定 `symbol`。

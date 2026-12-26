@@ -30,7 +30,7 @@ from .index import SymbolIndex, language_for
 from .instructions import InstructionError, ProjectInstructions
 from .planning import TaskPlan, validate_plan
 from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, command_settled, valid_read_id
-from .map_selection import MapSelection, encoded_size, match_score, source_windows
+from .map_selection import MapSelection, encoded_size, match_score, nearby_symbols, source_windows
 from .task_map import TaskMap
 from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
@@ -926,8 +926,6 @@ class Tools:
     def glob(self, pattern, path=".", *, hidden=False, limit=100):
         self._require_tool("glob")
         matcher = FileGlob(pattern)
-        if PureWindowsPath(pattern).drive:
-            raise ToolError("glob pattern must be relative to the selected directory")
         if type(hidden) is not bool or type(limit) is not int or not 1 <= limit <= 1000:
             raise ToolError("glob hidden must be boolean and limit an integer from 1 to 1000")
         parts = self._parts(path)
@@ -1456,16 +1454,11 @@ class Tools:
         matches = [item for item in records if item["name"] == symbol]
         if not matches:
             result = {"error": "symbol not found; use an exact indexed name or ordinary line reads", "symbol_match_count": 0}
-            query = symbol.replace("::", ".").rsplit(".", 1)[-1].strip().casefold()
-            if not query:
-                return result
             secrets = self.config.secrets
             hints = {**result, "symbol_suggestions": [], "symbol_suggestions_truncated": False}
-            for item in records:
-                self._check_cancelled()
+            for item in nearby_symbols(records, symbol, self._check_cancelled):
                 name = item["name"]
-                if (match_score(name.replace("::", "."), query) != 3 or "\n" in name
-                        or terminal_text(name) != name or redact(name, secrets) != name):
+                if "\n" in name or terminal_text(name) != name or redact(name, secrets) != name:
                     continue
                 suggestion = {key: item[key] for key in ("name", "start_line", "end_line")}
                 candidates = hints["symbol_suggestions"]
@@ -1543,7 +1536,11 @@ class Tools:
             size += len(encoded)
         self._check_cancelled()
         if offset > total and not (offset == 1 and not total):
-            raise ToolError(f"offset {offset} is beyond the end of the file ({total} lines)")
+            error = f"offset {offset} is beyond the end of the file ({total} lines)"
+            if not total:
+                raise ToolError(error + ". File is empty")
+            count = min(total, limit, 20)
+            raise ToolError(error + f". To inspect the end, retry with offset={total - count + 1}, limit={count}")
         end = offset - 1 + len(selected)
         truncated = partial or end < total
         result = {"path": path, "content": "".join(selected), "offset": offset, "end_line": end,

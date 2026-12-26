@@ -364,16 +364,18 @@ class AgentTests(ConfigCase):
 
     def test_rejected_actions_and_tool_errors_are_returned_to_model(self):
         agent, _, _ = self.runner([
-            assistant(calls=[call("reject", "edit_file", "{}"), call("bad", "missing_tool", "{}")]),
+            assistant(calls=[call("reject", "edit_file", "{}")]),
+            assistant(calls=[call("bad", "missing_tool", "{}")]),
             assistant("No change made"),
-        ], [{"approved": False}, {"error": "unknown tool"}])
+        ], [{"approved": False}])
         messages, complete = agent.run("Try an edit")
         self.assertTrue(complete)
         results = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
         self.assertEqual(results, [{"approved": False}, {"error": "unknown tool"}])
         self.assertIn("[rejected] No action taken", self.emitted)
         self.assertIn("[tool error] unknown tool", self.emitted)
-        self.assertEqual(self.requests[1][-2:], messages[3:5])
+        self.assertEqual(self.requests[1][-1], messages[3])
+        self.assertEqual(self.requests[2][-1], messages[5])
 
     def test_invalid_json_arguments_do_not_execute_and_become_error_result(self):
         agent, _, tools = self.runner([assistant(calls=[call(arguments="{broken")]), assistant("Stopped")])

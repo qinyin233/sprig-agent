@@ -3,7 +3,7 @@
 from collections import Counter, deque
 import fnmatch
 import io
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 import time
 
 from .config import redact
@@ -332,13 +332,22 @@ class FileGlob:
     """Match a basename, or workspace-relative components with whole-part **."""
 
     def __init__(self, pattern):
-        if (not isinstance(pattern, str) or not pattern or len(pattern.encode("utf-8")) > 256
-                or pattern.startswith(("/", "!")) or "\\" in pattern
-                or any(ord(char) < 32 or ord(char) == 127 for char in pattern)):
-            raise ValueError("glob must be a relative pattern of at most 256 UTF-8 bytes")
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("glob needs one nonempty string, e.g. '*.py' or 'src/**/*.py'")
+        if len(pattern) > 256 or any(ord(char) < 32 or ord(char) == 127 or 0xd800 <= ord(char) <= 0xdfff
+                                     for char in pattern) or len(pattern.encode("utf-8")) > 256:
+            raise ValueError("glob allows up to 256 UTF-8 bytes without control characters")
+        if pattern.startswith("/") or PureWindowsPath(pattern).drive:
+            raise ValueError("glob must be relative, e.g. 'src/**/*.py'. Omit drive and leading slash")
+        if "\\" in pattern:
+            raise ValueError("glob uses forward slashes on all platforms, e.g. 'src/**/*.py'")
+        if pattern.startswith("!"):
+            raise ValueError("glob does not support negation. Specify one positive pattern, e.g. '*.py'")
         self.parts = pattern.split("/")
-        if len(self.parts) > 32 or any(part in {"", ".", ".."} for part in self.parts):
-            raise ValueError("glob must have at most 32 nonempty components without . or ..")
+        if len(self.parts) > 32:
+            raise ValueError("glob allows at most 32 components. Use ** for recursive matching")
+        if any(part in {"", ".", ".."} for part in self.parts):
+            raise ValueError("glob must not include empty components, . or .. in the path. Omit './' and trailing slashes")
 
     def matches(self, parts):
         if len(self.parts) == 1:

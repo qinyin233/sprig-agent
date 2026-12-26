@@ -18,6 +18,7 @@ from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
+from .tool_feedback import blocked_action_batch, unknown_tool
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
@@ -755,15 +756,29 @@ class Agent:
         self._command_reads = None
         skipped = {"approved": False, "skipped": True, "error": reason}
         edit_batch = not unavailable and len(requests) > 1 and all(name in ("edit_file", "edit_lines") for name, _, _ in requests)
+        failed_edit = None
         if edit_batch:
             skipped = {"error": reason, "skipped": True, "changed": False, "batch_writes_completed": 0}
-        for call, (name, arguments, error) in zip(calls, requests):
+            if not any(error for _, _, error in requests):
+                # Match edit preflight even for repeated paths that cannot be
+                # dry-run together. Attribute the refusal to the blocked call.
+                offered = {row["function"]["name"] for row in self._offered_schemas}
+                failed_edit = next((i for i, (name, _, _) in enumerate(requests) if name not in offered), None)
+        for i, (call, (name, arguments, error)) in enumerate(zip(calls, requests)):
             if unavailable:
                 error = None  # The entire response was refused before argument error handling.
             if error and edit_batch:
                 error = edit_batch_error(error)
+            receipt = error or skipped
+            if i == failed_edit:
+                detail = reason
+                if not self.config.tool_enabled(name):
+                    detail = "tool is disabled by configuration"
+                elif self.config.read_only:
+                    detail = "read-only mode blocks file writes"
+                receipt = {"error": detail, "changed": False, "batch_preflight": "failed", "batch_writes_completed": 0}
             with self._tool_activity(name) as activity:
-                result = redact(error or skipped, self.config.secrets)
+                result = redact(receipt, self.config.secrets)
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})
             self.work_progress.observe(self._step, name, result, arguments=arguments, unavailable_repair=unavailable)
@@ -961,6 +976,8 @@ class Agent:
             raise KeyboardInterrupt
 
     def _execute_model_tool(self, name, arguments, *, page_wire_budget=None):
+        if name not in TOOL_NAMES:
+            return unknown_tool(name, self._offered_schemas)
         if self.config.model_command_blocked(name):
             return {"error": MODEL_COMMAND_ERROR}
         if name == "explore":
@@ -2536,10 +2553,18 @@ class Agent:
                     self.work_progress.reset_inspections()
                     continue
                 return messages, False
+            blocked_reason = blocked_action_batch(requests, self._offered_schemas)
+            if blocked_reason:
+                self._skip_batch(messages, calls, blocked_reason, requests)
+                continue
             edited, batch_steered = False, False
             batch_completed = only_passed_checks = True
             read_costs = read_cost_cache(requests) if isinstance(self.tools, Tools) else None
             rejected = argument_receipts(calls, requests)
+            for call, (name, _, error) in zip(calls, requests):
+                if not error and name not in TOOL_NAMES:
+                    receipt = unknown_tool(name, self._offered_schemas)
+                    rejected[call["id"]] = json.dumps(redact(receipt, self.config.secrets), ensure_ascii=False)
             page_errors = {}
             if self.summary is not None and self.config.tool_enabled("read_history"):
                 page_errors["read_history"] = HISTORY_PAGE_BUDGET_ERROR
@@ -2559,9 +2584,8 @@ class Agent:
                     if self._steer(messages, calls[index:]):
                         batch_steered = True
                         break
-                    function = call["function"]
-                    self.emit(f"[tool] {function['name']}")
                     name, arguments, error = requests[index]
+                    self.emit(f"[tool] {name if name in TOOL_NAMES else 'unknown'}")
                     if name not in INSPECTIONS and name not in {"run", "run_check", "update_plan"}:
                         self._command_reads = None
                     patch_guidance = []
