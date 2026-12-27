@@ -26,6 +26,7 @@ from .check_repro import (OBSERVATION_KEY, absolute_check_paths, check_command, 
                           model_check_message)
 from .multi_patch import patch_set
 from .requirement_edits import EDIT_SCOPE
+from .change_receipts import EDIT_IDS
 
 MAX_READ_METADATA_CHARS = 32768
 MAX_WINDOW_RESULT_CHARS = 65536
@@ -34,7 +35,7 @@ CHECK_REPAIR_RESERVE = 1024
 LOG_READ_RESERVE = 4096
 _OMITTED_READ = "Past read omitted; reread source. Full history saved."
 RUN_NOTICE = "sprig_run_notice"
-_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE}
+_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE, EDIT_IDS}
 
 
 def provider_messages(config, messages, *, check_cancelled=None):

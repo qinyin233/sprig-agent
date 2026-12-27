@@ -16,10 +16,10 @@ class BatchRestoreResult(dict):
         self.uncertain = uncertain
 
 
-def restore(tools, operation, target=None):
+def restore(tools, operation, target=None, *, turn=None, recheck=None):
     from .tools import ToolError
     action, _, scope = operation.partition("-")
-    to_record = scope == "to"
+    to_record = scope in {"to", "turn"}
     identity_field = "target_id" if to_record else "batch_id"
     completed, total, approved, identity = 0, 0, False, None
     removed, remaining, uncertain, error, cancelled = {}, [], False, None, False
@@ -30,6 +30,8 @@ def restore(tools, operation, target=None):
                   "complete": error is None, "changed": completed > 0, "approved": approved}
         if identity is not None:
             values[identity_field] = identity
+        if turn is not None:
+            values["message"] = turn
         if error is not None:
             values["error"] = terminal_text(str(error))[:512]
         if uncertain:
@@ -53,6 +55,8 @@ def restore(tools, operation, target=None):
             raise ChangeError("read-only mode blocks batch undo/redo")
         if tools._edit_batch is not None or getattr(tools, "_restoring_batch", False):
             raise ChangeError("another edit or batch recovery is in progress")
+        if scope == "turn" and (turn is None or recheck is None):
+            raise ChangeError("turn recovery requires a current conversation boundary")
         if to_record:
             remaining = tools.history.plan_to(action, target)
             identity = target
@@ -71,6 +75,8 @@ def restore(tools, operation, target=None):
             def guard():
                 tools._require_tool("edit_file")
                 tools._check_cancelled()
+                if recheck is not None:
+                    recheck()
                 if tools.config is not config or tools.config.read_only:
                     raise ChangeError("configuration changed during batch recovery")
                 if tools.history.store is not None:
@@ -103,6 +109,9 @@ def restore(tools, operation, target=None):
 
             guard()
             heading = f"HISTORY RANGE {operation} {identity}" if to_record else f"BATCH {identity}"
+            if turn is not None:
+                heading = (f"USER TURN {turn} {operation} (recorded files only, conversation retained, "
+                           "other effects such as commands outside the backups will remain)")
             prefix = f"{heading}: {completed + 1}/{total}; each file needs fresh approval; partial recovery is possible.\n"
             if to_record and completed == 0:
                 prefix += "Ordered restore paths: " + json.dumps([record["path"] for record in remaining], ensure_ascii=False) + "\n"

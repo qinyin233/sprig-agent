@@ -312,6 +312,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/repro [OFFSET] lists fixed-check failures. Use show, source, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
+                emit("/rewind [MESSAGE] reviews a turn's file backups. /rewind undo|redo [MESSAGE] requests one approval per recorded edit. Conversation and other effects remain.")
                 emit("/repair proposes a missing import, base initializer or final return from the latest Python edit. Check the diff, then use /verify.")
                 emit("/changes repair-import looks for one missing Python sibling import in the latest edit batch. Check the diff before approval.")
                 emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
@@ -541,18 +542,26 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 except ValueError as error:
                     emit(redact(str(error), agent.config.secrets))
             elif (task in {"/changes", "/changes repair-import", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
-                  or task.split(None, 1)[0] in {"/undo-to", "/redo-to", "/resolve"}):
+                  or task.split(None, 1)[0] in {"/undo-to", "/redo-to", "/resolve", "/rewind"}):
                 command, *target = task.split(None, 1)
                 if task == "/changes repair-import":
                     command, target = "/repair", ["import"]
-                result = agent.tools.change_action(command[1:], **({"target": target[0]} if target else {}))
+                if command == "/rewind":
+                    from .turn_changes import arguments, run as rewind
+                    options = arguments(target[0] if target else "")
+                    if options["action"] in ("undo", "redo") and (not history_ready or queued_or_pending()):
+                        emit("Resolve queued or /pending inputs and invalid history before restoring turn edits.")
+                        continue
+                    result = rewind(agent, messages, **options)
+                else:
+                    result = agent.tools.change_action(command[1:], **({"target": target[0]} if target else {}))
                 if result.get("changed") or result.get("outcome") == "uncertain" or getattr(result, "uncertain", False):
                     status = 2
                 elif ("error" in result or result.get("approved") is False) and status == 0:
                     status = 2
                 if history_ready:
                     agent.record_workspace_change(messages, result)
-                emit(json.dumps(result, ensure_ascii=False, indent=None if command == "/resolve" else 2))
+                emit(json.dumps(result, ensure_ascii=False, indent=None if command in ("/resolve", "/rewind") else 2))
             elif task == "/logs" or task.startswith("/logs ") or task.startswith("/log "):
                 parts = task.split()
                 if parts == ["/logs"]:

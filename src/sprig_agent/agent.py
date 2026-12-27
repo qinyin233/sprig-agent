@@ -64,6 +64,7 @@ from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_f
 from .check_failures import comparison_report, failure_delta
 from .check_sources import batch_suggestions, diagnostic_locations, fit_excerpts
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
+from .change_receipts import EDIT_IDS, EDIT_TOOLS
 from .image_reads import ImageReadResult
 from .image_inputs import images
 
@@ -2881,7 +2882,9 @@ class Agent:
                     diagnostic = self._capture_check_output() if name == "run_check" else nullcontext(None)
                     action = (self._tool_activity(name) if investigations is None
                               else nullcontext(investigations[index].activity))
-                    with action as activity, capture as reviews, diagnostic as captured:
+                    edits = (self.tools.history.capture_edits() if journal_clear and name in EDIT_TOOLS
+                             else nullcontext(()))
+                    with action as activity, capture as reviews, diagnostic as captured, edits as recorded:
                         if investigations is not None:
                             result = investigations[index].result
                         elif blocked is not None:
@@ -2936,7 +2939,10 @@ class Agent:
                         content = hide_check_paths(json.dumps(visible, ensure_ascii=False), check[0])
                     else:
                         content = json.dumps(visible, ensure_ascii=False)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+                    receipt = {"role": "tool", "tool_call_id": call["id"], "content": content}
+                    if recorded:
+                        receipt[EDIT_IDS] = recorded
+                    messages.append(receipt)
                     if (name == "read_file" and len(calls) == 1 and name in page_errors
                             and visible.get("range_complete") is False and visible.get("read_id")
                             and visible.get("line_truncated") is False and visible.get("truncated")

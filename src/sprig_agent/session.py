@@ -27,6 +27,7 @@ from .requirements import REQUIREMENT_KEY, change as requirement_change
 from .requirement_checks import CHECK_KEY, marker as check_marker
 from .check_repro import OBSERVATION_KEY, validate_observation
 from .requirement_edits import EDIT_SCOPE, scoped_tasks, validate_scope
+from .change_receipts import EDIT_IDS, EDIT_TOOLS, edit_ids
 from .usage_ledger import UsageLedger, usage_state
 
 _PRESERVE_INPUTS = object()
@@ -103,6 +104,7 @@ def validate_history(messages):
     if not isinstance(messages, list) or not messages or len(messages) > MAX_HISTORY_MESSAGES:
         raise SessionError("invalid session history")
     clean, pending, seen = [], [], set()
+    edit_calls, linked = set(), set()
     has_scope = False
     for index, message in enumerate(messages):
         if not isinstance(message, dict):
@@ -115,6 +117,8 @@ def validate_history(messages):
             raise SessionError(str(error)) from None
         if not isinstance(role, str):
             raise SessionError("invalid session role")
+        if EDIT_IDS in message and role != "tool":
+            raise SessionError("local edit receipt requires a tool result")
         if OBSERVATION_KEY in message and (role != "tool" or not clean or "sprig_check" not in clean[-1]):
             raise SessionError("check observation metadata requires an application fixed check result")
         receipt = None
@@ -142,6 +146,15 @@ def validate_history(messages):
                 raise SessionError("invalid tool result order")
             pending.pop(0)
             result = {"role": "tool", "tool_call_id": call_id, "content": content}
+            if EDIT_IDS in message:
+                try:
+                    ids = edit_ids(message)
+                except ValueError as error:
+                    raise SessionError(str(error)) from None
+                if call_id not in edit_calls or not linked.isdisjoint(ids):
+                    raise SessionError("misplaced or duplicate local edit receipt")
+                linked.update(ids)
+                result[EDIT_IDS] = ids
             if OBSERVATION_KEY in message:
                 try:
                     result[OBSERVATION_KEY] = validate_observation(message[OBSERVATION_KEY])
@@ -159,6 +172,8 @@ def validate_history(messages):
             except (ProviderError, ValueError) as exc:
                 raise SessionError(str(exc)) from None
             pending = [call["id"] for call in normalized.get("tool_calls", [])]
+            edit_calls = {call["id"] for call in normalized.get("tool_calls", [])
+                          if phase is None and call["function"]["name"] in EDIT_TOOLS}
             if any(call_id in seen for call_id in pending):
                 raise SessionError("duplicate historical tool call ID")
             seen.update(pending)
@@ -381,6 +396,11 @@ class SessionStore:
         if selected_usage is not None:
             payload['request_usage'] = selected_usage
         for row in payload["messages"] if isinstance(payload.get("messages"), list) else ():
+            if isinstance(row, dict) and EDIT_IDS in row:
+                try:
+                    edit_ids(row)
+                except ValueError:
+                    raise SessionError("invalid or redaction-conflicting edit receipt; no data was overwritten") from None
             if isinstance(row, dict) and EDIT_SCOPE in row:
                 try:
                     _validated_edit_scope(row)
@@ -521,6 +541,8 @@ class SessionStore:
                     _validated_check_marker(row)
                 if EDIT_SCOPE in row:
                     _validated_edit_scope(row)
+                if EDIT_IDS in row:
+                    edit_ids(row)
             except ValueError:
                 raise SessionError("invalid saved message metadata or image; no history sent") from None
         try:

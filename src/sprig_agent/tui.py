@@ -536,6 +536,7 @@ class SprigApp(App[int]):
                             yield Button("压缩旧工具记录", id="compact")
                             yield Button("查看修改记录", id="changes")
                             yield Button("审阅文件修改", id="review-changes")
+                            yield Button("按轮次恢复文件", id="rewind")
                             yield Button("撤销最近文件编辑", id="undo", disabled=self.config.read_only)
                             yield Button("重做文件编辑", id="redo", disabled=self.config.read_only)
                             yield Button("清除修改备份", id="discard-history")
@@ -826,7 +827,7 @@ class SprigApp(App[int]):
 
     def set_busy(self, busy):
         self.busy = busy
-        for identity in ("files", "continue", "new", "diff", "git", "map", "context-budget", "usage", "compact", "changes", "review-changes", "undo", "redo", "discard-history", "save", "restore", "sessions", "fork", "revise", "delete", "session-name", "requirement-board"):
+        for identity in ("files", "continue", "new", "diff", "git", "map", "context-budget", "usage", "compact", "changes", "review-changes", "rewind", "undo", "redo", "discard-history", "save", "restore", "sessions", "fork", "revise", "delete", "session-name", "requirement-board"):
             self.query_one("#" + identity).disabled = busy or (self.config.read_only and identity in {"diff", "git", "undo", "redo"})
         self.query_one("#cancel", Button).disabled = not busy
         self.query_one("#model", Button).disabled = busy or self.model_selection is None
@@ -1123,7 +1124,7 @@ class SprigApp(App[int]):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
             "conversation-revise", "model-catalog-refresh", "change-review", "conflict-review", "requirement-board",
-            "model-probe", "check-repro", "history-search", "investigation-history"}
+            "model-probe", "check-repro", "history-search", "investigation-history", "turn-list"}
         try:
             if local:
                 name, arguments = local
@@ -1227,27 +1228,43 @@ class SprigApp(App[int]):
                         self.ui_call(self.show_conflicts, query.path, result, arguments.get("screen"))
                         message = "冲突审阅，选择后再确认差异" if result["total"] else "文件没有冲突标记"
                         result = {"conflicts": result["total"], "network_contacted": False}
+                elif name == "turn-list":
+                    from .turn_changes import run as rewind
+                    result = rewind(self.agent, self.messages)
+                    if "error" not in result:
+                        self.ui_call(self.show_turns, result["turns"])
+                        result = {"retained_turns": len(result["turns"]), "network_contacted": False}
                 elif name == "change-review":
                     requirement = arguments.get("requirement")
-                    catalog = (self.tools.review_changes() if requirement is None else
-                               self.agent.requirement_changes(self.messages, requirement))
+                    turn = arguments.get("turn")
+                    if turn is not None:
+                        from .turn_changes import run as rewind
+                        catalog = rewind(self.agent, self.messages, action="show", message=turn)
+                    else:
+                        catalog = (self.tools.review_changes() if requirement is None else
+                                   self.agent.requirement_changes(self.messages, requirement))
                     target = arguments.get("identity")
                     if target is None and catalog.get("records"):
                         target = catalog["records"][-1]["id"]
-                    if requirement is not None and target and not any(row["id"] == target for row in catalog.get("records", ())):
+                    if turn is not None and target and not any(row["id"] == target for row in catalog.get("records", ())):
+                        page = {"error": "这条备份已不在所选轮次的可见记录中。"}
+                    elif requirement is not None and target and not any(row["id"] == target for row in catalog.get("records", ())):
                         page = {"error": "这条备份已不在所选需求的可见记录中。"}
                     else:
                         page = (self.tools.review_changes(target, arguments.get("offset", 0), arguments.get("snapshot"))
                                 if target is not None and "error" not in catalog else None)
-                    self.ui_call(self.show_change_review, {"catalog": catalog, "page": page},
+                    self.ui_call(self.show_change_review, {"catalog": catalog, "page": page, "turn": turn},
                                  arguments.get("screen"), requirement)
                     result = {"review_opened": True, "network_contacted": False}
                     if "error" in catalog or page and "error" in page:
                         result["error"] = catalog.get("error") or page["error"]
                     message = "历史文件差异审阅；主草稿保留，未重新验收"
                 elif name in {"changes", "repair", "resolve", "undo", "redo", "undo-batch", "redo-batch", "undo-to", "redo-to",
-                              "discard-history", "requirement-revert"}:
-                    if name == "requirement-revert":
+                              "discard-history", "requirement-revert", "turn-restore"}:
+                    if name == "turn-restore":
+                        from .turn_changes import run as rewind
+                        result = rewind(self.agent, self.messages, **arguments)
+                    elif name == "requirement-revert":
                         result = self.agent.revert_requirement(self.messages, **arguments)
                     else:
                         result = self.tools.change_action(name, **arguments)
@@ -1351,7 +1368,7 @@ class SprigApp(App[int]):
                 self.emit(("[固定检查观察；下次明确请求模型时发送]\n" if name in {"verify", "requirement-verify", "reproduction"} else
                            "[显式摘要；不执行任务]\n" if name == "summary" else "[本地操作结果，不自动上传]\n")
                           + (lsp_display(result, self.config.max_output, indent=2) if name == "lsp" else
-                             json.dumps(result, ensure_ascii=False, indent=2)))
+                             json.dumps(result, ensure_ascii=False, indent=None if name == "turn-restore" else 2)))
                 if "error" in result or result.get("approved") is False or result.get("returncode", 0) != 0:
                     status, message = 2, "本地操作未完成"
             else:
@@ -1462,7 +1479,7 @@ class SprigApp(App[int]):
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
             "model-catalog-refresh", "change-review", "conflict-review", "resolve", "model-probe", "check-repro", "check-setup", "history-search",
-            "investigation-history"}
+            "investigation-history", "turn-list", "turn-restore"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -1596,6 +1613,36 @@ class SprigApp(App[int]):
         self.start(local=("change-review", {"identity": identity, "offset": offset, "snapshot": snapshot,
                                             "requirement": requirement}))
 
+    def show_turns(self, rows):
+        if self._closed or self._unmounted:
+            return
+        if not rows:
+            self.append("\n当前对话没有关联到保留备份的轮次。旧备份可用 /changes review 查看。\n")
+            return
+        choices = []
+        for row in rows:
+            number = row["message"]
+            actions = []
+            if row["undo"]:
+                actions.append(f"可撤销 {row['undo']}")
+            if row["redo"]:
+                actions.append(f"可重做 {row['redo']}")
+            state = " · ".join(actions) or ("仅审阅" if row["contiguous"] else "备份不连续")
+            preview = self.safe(self.messages[number - 1]["content"]).replace("\n", " ").replace("\r", " ")[:120]
+            choices.append((str(number), f"消息 {number} · {state} · {preview}"))
+
+        def selected(item):
+            if item and not self.busy:
+                self.start(local=("change-review", {"turn": int(item[1])}))
+        self.push_screen(PickerScreen(commands=True, choices=choices,
+                                      title="按轮次查看文件备份 · Enter 审阅 · 不回退对话"), selected)
+
+    def restore_turn(self, options):
+        if self.busy or self.has_pending_requirements():
+            self.notify("请等待空闲并处理待发送要求后恢复文件。", severity="warning")
+            return
+        self.start(local=("turn-restore", options))
+
     def show_change_review(self, payload, screen=None, requirement=None):
         if self._closed or self._unmounted:
             return
@@ -1605,9 +1652,11 @@ class SprigApp(App[int]):
             return
         screen = ChangeReviewScreen(self, payload, requirement)
         self._change_review_screen = screen
-        def closed(_):
+        def closed(selection):
             if self._change_review_screen is screen:
                 self._change_review_screen = None
+                if selection and screen.turn is not None and not self._closed and not self._unmounted:
+                    self.restore_turn(selection)
         self.push_screen(screen, closed)
 
     def show_conflicts(self, path, page, screen=None):
@@ -2302,6 +2351,7 @@ class SprigApp(App[int]):
                         "/changes repair-import 检查最后一批 Python 编辑，审阅同目录模块的缺失导入。\n"
                         "/resolve 文件路径 逐块审阅文本冲突。数字键选择，Ctrl+Enter 查看差异，批准后写入，不暂存。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
+                        "/rewind [消息号] 按轮次审阅文件，/rewind undo|redo [消息号] 逐项批准。保留对话。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"
                         "/save [名称] /restore [名称] /delete [名称]\n"
                         "/pending 查看；/pending manage 管理；show ID [字符偏移] 查看原文；edit ID JSON字符串、drop ID、move ID 位置逐次确认。\n"
@@ -2528,6 +2578,23 @@ class SprigApp(App[int]):
             except ValueError as error:
                 self.notify(self.safe(error), severity="warning")
             return
+        if command == "/rewind":
+            from .turn_changes import arguments as turn_arguments
+            if self.busy:
+                self.notify("请等待当前任务结束后查看或恢复文件。", severity="warning")
+                return
+            try:
+                options = turn_arguments(argument)
+            except ValueError as error:
+                self.append("\n" + self.safe(error) + "\n")
+                return
+            if options["action"] == "list":
+                self.start(local=("turn-list", {}))
+            elif options["action"] == "show":
+                self.start(local=("change-review", {"turn": options["message"]}))
+            else:
+                self.restore_turn(options)
+            return
         if command in {"/fork", "/timeline"}:
             if command == "/timeline" and argument:
                 try:
@@ -2752,6 +2819,8 @@ class SprigApp(App[int]):
                 self.start(local=("sessions", {}))
             elif identity in {"changes", "repair", "undo", "redo", "undo-batch", "redo-batch", "discard-history"}:
                 self.start(local=(identity, {}))
+            elif identity == "rewind":
+                self.start(local=("turn-list", {}))
             elif identity == "review-changes":
                 self.choose_change_review()
             elif identity == "requirement-board":

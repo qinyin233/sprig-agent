@@ -1,4 +1,4 @@
-"""Read-only file-change viewer; selected record pages never submit a model task."""
+"""Local file diffs. Turn actions close the viewer before requesting file approvals."""
 from textual import on
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -17,13 +17,15 @@ class ChangeReviewScreen(ModalScreen):
     #review-records { height: 4; }
     #review-text { height: 1fr; min-height: 4; }
     #review-buttons { height: 3; }
-    #review-buttons Button { width: 1fr; }
+    #review-buttons Button { width: 1fr; min-width: 7; }
     '''
 
     def __init__(self, host, payload, requirement=None):
         super().__init__()
         self.host, self.initial = host, payload
         self.requirement = requirement
+        self.turn = payload.get('turn')
+        self.counts = (0, 0)
         self.rows, self.view, self.selected = [], None, None
         self.back, self.navigation = [], None
         self._payload_applied = False
@@ -39,6 +41,9 @@ class ChangeReviewScreen(ModalScreen):
                 yield Button('上一页', id='review-previous')
                 yield Button('下一页', id='review-next')
                 yield Button('重新读取', id='review-refresh')
+                if self.turn is not None:
+                    yield Button('撤销本轮', id='review-undo', disabled=True)
+                    yield Button('重做本轮', id='review-redo', disabled=True)
                 yield Button('关闭', id='review-close')
 
     def on_mount(self):
@@ -48,6 +53,17 @@ class ChangeReviewScreen(ModalScreen):
         self._payload_applied = True
         catalog, page = payload['catalog'], payload['page']
         self.rows = catalog.get('records', [])
+        if self.turn is not None:
+            self.counts = (catalog.get('undo', 0), catalog.get('redo', 0))
+            counts = f"撤销 {self.counts[0]} 项 · 重做 {self.counts[1]} 项"
+            if not any(self.counts):
+                counts = '仅审阅，记录不全或不在撤销位置'
+            if (not self.rows or catalog.get('hidden_records')
+                    or any(row['current'] != 'matches_recorded_state' for row in self.rows)):
+                self.counts = (0, 0)
+                counts = '仅审阅，文件或可见性有变化'
+            self.query_one('#review-notice', Static).update(
+                f"消息 {self.turn} · {counts} · 只恢复有备份的文件，逐项确认。对话保留。")
         options = self.query_one('#review-records', OptionList)
         options.clear_options()
         options.add_options([(('[?] ' if row['applied'] is None else '[已应用] ' if row['applied'] else '[已撤销] ')
@@ -85,6 +101,11 @@ class ChangeReviewScreen(ModalScreen):
         self.query_one('#review-next', Button).disabled = busy or self.view is None or self.view['next_offset'] is None
         self.query_one('#review-refresh', Button).disabled = busy
         self.query_one('#review-records', OptionList).disabled = busy
+        if self.turn is not None:
+            blocked = (busy or self.view is None or self.host.config.read_only
+                       or not self.host.config.tool_enabled('edit_file') or self.host.has_pending_requirements())
+            for action, count in zip(('undo', 'redo'), self.counts):
+                self.query_one('#review-' + action, Button).disabled = blocked or not count
 
     def load(self, identity=None, offset=0, snapshot=None, navigation='select'):
         if self.host.busy:
@@ -94,7 +115,7 @@ class ChangeReviewScreen(ModalScreen):
         self.query_one('#review-text', TextArea).load_text('')
         self.query_one('#review-status', Static).update('正在重新检查来源、隐私及当前文件…')
         self.host.start(local=('change-review', {'identity': identity, 'offset': offset, 'snapshot': snapshot,
-                                                  'screen': self, 'requirement': self.requirement}))
+                                                  'screen': self, 'requirement': self.requirement, 'turn': self.turn}))
         self.buttons()
 
     def operation_finished(self, success):
@@ -118,6 +139,10 @@ class ChangeReviewScreen(ModalScreen):
         if event.button.id == 'review-next': self.action_next_page()
         elif event.button.id == 'review-previous': self.action_previous_page()
         elif event.button.id == 'review-refresh': self.load(self.selected, navigation='refresh')
+        elif self.turn is not None and event.button.id in ('review-undo', 'review-redo'):
+            if not event.button.disabled and not self.host.busy and self.view:
+                self.dismiss({'action': event.button.id[7:], 'message': self.turn,
+                              'reviewed': (tuple(row['id'] for row in self.rows), *self.counts)})
         else: self.action_close_review()
 
     def action_next_page(self):

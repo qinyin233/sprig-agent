@@ -1,20 +1,19 @@
 """Bounded exact edit backups; optional private journal, never automatic replay."""
 import base64
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
 import os
 from pathlib import PurePosixPath
-import re
 import uuid
 
+from .change_receipts import MAX_RECORDS, RECORD_ID
 from .session import SessionStore
 from .requirement_edits import validate_scope
 
 MAX_BACKUPS = 4 * 1024 * 1024
 MAX_JOURNAL = 8 * 1024 * 1024
-MAX_RECORDS = 16
-RECORD_ID = re.compile(r"[a-f0-9]{32}")
 
 
 class ChangeError(Exception):
@@ -45,6 +44,7 @@ class ChangeHistory:
         self.store = None
         self.state = self.empty()
         self.edit_scope = None
+        self._capture = None
         if directory is not None:
             self.store = SessionStore(directory, config)
             self.name = "changes-" + hashlib.sha256(self.workdir.encode("utf-8")).hexdigest()[:32]
@@ -65,6 +65,17 @@ class ChangeHistory:
             except BaseException:
                 self.store.close()
                 raise
+
+    @contextmanager
+    def capture_edits(self):
+        """Observe one local tool call, including records later evicted by the byte cap."""
+        if self._capture is not None:
+            raise ChangeError("another tool is recording edits")
+        self._capture = []
+        try:
+            yield self._capture
+        finally:
+            self._capture = None
 
     def empty(self):
         return {"version": 1, "workdir": self.workdir, "records": [], "cursor": 0, "anchors": {}, "pending": None}
@@ -230,6 +241,8 @@ class ChangeHistory:
             state["pending"] = {"action": "edit", "path": records[0]["path"]}
             self.state = state
             raise
+        if self._capture is not None:
+            self._capture.extend(record["id"] for record in records)
         return identity
 
     def plan_batch(self, action):
@@ -299,6 +312,8 @@ class ChangeHistory:
         except BaseException:
             self.state["pending"] = pending
             raise ChangeError("workspace change may have completed, but its journal checkpoint failed; inspect current files. Further changes are blocked") from None
+        if self._capture is not None and pending["action"] == "edit":
+            self._capture.append(state["records"][-1]["id"])
 
     def discard(self):
         self._save(self.empty())
