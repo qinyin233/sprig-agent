@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sprig_agent.agent import Agent
@@ -187,6 +187,67 @@ class NavigationFeedbackTests(unittest.TestCase):
         schema = next(item["function"] for item in TOOL_SCHEMAS if item["function"]["name"] == "grep")
         self.assertEqual(schema["parameters"]["properties"]["context"]["maximum"], 50)
         approve.assert_not_called()
+
+    def test_excess_model_context_returns_one_bounded_content_search_across_transports(self):
+        from tests.test_glob_protocols import answer, values
+        from tests.test_native_protocols import backend
+
+        path = "inside.txt"
+        lines = [str(i) if i != 60 else "target" for i in range(121)]
+        (self.root / path).write_bytes(("\n".join(lines) + "\n").encode())
+        (self.root / "elsewhere.txt").write_bytes(b"target OUT_OF_SCOPE\n")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    captured = []
+                    arguments = {"pattern": "target", "path": path, "context": 200}
+                    responses = [answer(protocol, stream, calls=[("large", "grep", arguments)]),
+                                 answer(protocol, stream, text="Reviewed the bounded window")]
+                    with backend(protocol, responses, captured, stream=stream) as url:
+                        config = Config(self.root, "fixture", base_url=url, wire_api=protocol, stream=stream,
+                                        read_only=True, proxy="direct", max_steps=2, max_context_bytes=16384)
+                        with closing(Tools(config, lambda _: self.fail("unexpected approval"))) as tools:
+                            with patch.object(tools, "_read", wraps=tools._read) as read:
+                                history, done = Agent(config, Provider(config), tools, lambda _: None).run("Find target")
+                                self.assertEqual(sum(item.args[1] == path for item in read.call_args_list), 1)
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    self.assertLessEqual(captured[-1]["bytes"], config.max_context_bytes)
+                    self.assertEqual(json.loads(history[-3]["tool_calls"][0]["function"]["arguments"]), arguments)
+                    result = json.loads(history[-2]["content"])
+                    self.assertIn(result, list(values(captured[-1]["body"])))
+                    self.assertTrue(result["truncated"])
+                    self.assertEqual(result["context_limited_to"], 50)
+                    self.assertEqual(result["matches"], [{"path": path, "line": 61, "text": "target",
+                                                         "before": lines[10:60], "after": lines[61:111]}])
+                    self.assertNotIn("OUT_OF_SCOPE", repr(captured))
+                    self.assertNotIn("match_reads", result)
+
+    def test_excess_context_does_not_fix_another_error_or_change_cursor_modes(self):
+        (self.root / "inside.txt").write_bytes(b"small target\n")
+        config = Config(self.root, "fixture", read_only=True, max_output=512)
+        with closing(Tools(config, lambda _: self.fail("unexpected approval"))) as tools:
+            agent = Agent(config, None, tools, lambda _: None)
+            args = {"query": "target", "path": "inside.txt", "context": 100}
+            with patch.object(tools, "_read", wraps=tools._read) as read:
+                for extra in ({"output_mode": "read"}, {"output_mode": "windows"}, {"output_mode": "symbols"},
+                              {"output_mode": "count"}, {"output_mode": "files"}, {"cursor": "forged"},
+                              {"context": -1}, {"context": True}, {"context": 51.0}, {"context": "51"},
+                              {"path": "../outside"}, {"ignore_case": "yes"}, {"limit": 1001}):
+                    with self.subTest(extra=extra):
+                        result = agent._execute_model_tool("search", {**args, **extra})
+                        self.assertIn("error", result)
+                        self.assertNotIn("matches", result)
+                self.assertIn("error", tools.execute("search", args))
+                read.assert_not_called()
+                row = agent._execute_model_tool("search", args, page_wire_budget=384)
+                self.assertEqual(row["context_limited_to"], 50)
+                self.assertEqual(len(row["matches"]), 1)
+                self.assertLessEqual(tools._result_wire_size(row), 384)
+                self.assertLessEqual(tools._search_result_size(row), 512)
+                self.assertEqual(read.call_count, 1)
+                self.assertIn("error", tools.execute("search", args))
+                self.assertEqual(read.call_count, 1)
 
     def test_actual_http_can_recover_wrong_qualification_and_grep_mode(self):
         path = "core.py"

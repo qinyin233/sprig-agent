@@ -1732,6 +1732,13 @@ class Tools:
             raise ToolError("ignore_case must be a boolean")
         if not isinstance(regex, bool):
             raise ToolError("regex must be a boolean")
+        # A model can ask for too much surrounding context. Only ordinary
+        # content searches may return an explicitly smaller subset in one
+        # scan. Preserve direct API validation and cursor/window semantics.
+        limited_context = (self.instructions.model_action_active and output_mode == "content"
+                           and type(context) is int and context > MAX_SEARCH_CONTEXT)
+        if limited_context:
+            context = MAX_SEARCH_CONTEXT
         if isinstance(context, bool) or not isinstance(context, int) or not 0 <= context <= MAX_SEARCH_CONTEXT:
             raise ToolError(f"context must be an integer between 0 and {MAX_SEARCH_CONTEXT}. "
                             "Use read_file offset/limit or symbol for more surrounding code.")
@@ -1775,6 +1782,9 @@ class Tools:
         if output_mode != "content":
             result["output_mode"] = output_mode
         shared = None
+        if limited_context:
+            result["context_limited_to"] = context
+            result["truncated"] = True
         if output_mode == "content" and context and self.config.deduplicate_reads:
             shared = SharedSearchContext()
             result["shared_context"] = context
