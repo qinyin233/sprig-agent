@@ -10,7 +10,7 @@ import uuid
 from .metrics import (FAILURE_CODES, FINISH_REASONS, MAX_RECORDS, MAX_TOKENS, TOKEN_FIELDS,
                       TRANSPORT_FAILURE_CODES, Measurements)
 from .transport import TRANSPORT_PHASES
-from .usage_limits import check_limits
+from .usage_limits import MAX_PARALLEL_REQUESTS, check_limits
 
 LIMIT = 2**53 - 1
 COUNT_KEYS = {'attempts', 'not_attempted', 'outcomes', 'failures', 'request_bytes', 'response_bytes',
@@ -117,19 +117,28 @@ def usage_state(value):
     if value is None:
         return None
     shape(value, STATE_KEYS)
-    if type(value['version']) is not int or value['version'] != 1 or type(value['coverage_gap']) is not bool:
+    if type(value['version']) is not int or value['version'] not in (1, 2) or type(value['coverage_gap']) is not bool:
         raise ValueError('unsupported usage state')
     identity(value['id'], 32)
     integer(value['revision']); integer(value['sequence']); integer(value['uncertain'])
     counts(value['counts'])
     settled = value['counts']['attempts'] + value['counts']['not_attempted']
     pending = value['pending']
-    if pending is not None:
-        shape(pending, {'sequence', 'streamed', 'request_bytes'})
-        if type(pending['streamed']) is not bool or integer(pending['sequence']) != value['sequence']:
+    # Only a checkpoint with several reserved, unsettled requests uses v2.
+    # A normal or recovered ledger stays in the original v1 representation.
+    if value['version'] == 2:
+        if not isinstance(pending, list) or not 2 <= len(pending) <= MAX_PARALLEL_REQUESTS:
+            raise ValueError('invalid pending group')
+        starts = pending
+    else:
+        starts = [] if pending is None else [pending]
+    last_settled = settled + value['uncertain']
+    for offset, start in enumerate(starts, 1):
+        shape(start, {'sequence', 'streamed', 'request_bytes'})
+        if type(start['streamed']) is not bool or integer(start['sequence']) != last_settled + offset:
             raise ValueError('invalid pending usage')
-        integer(pending['request_bytes'])
-    if settled + value['uncertain'] + int(pending is not None) != value['sequence']:
+        integer(start['request_bytes'])
+    if last_settled + len(starts) != value['sequence']:
         raise ValueError('inconsistent usage sequence')
     if value['revision'] < value['sequence']:
         raise ValueError('invalid usage revision')
@@ -140,7 +149,7 @@ def usage_state(value):
     for row in recent:
         shape(row, {'sequence', 'record'})
         sequence = integer(row['sequence'])
-        if not previous < sequence <= value['sequence'] or pending is not None and sequence == value['sequence']:
+        if not previous < sequence <= last_settled:
             raise ValueError('invalid recent usage order')
         previous = sequence
         record(row['record'])
@@ -184,7 +193,8 @@ class UsageLedger:
         self.value = usage_state(self.value)
         if self.value['pending'] is not None:
             # A durable begin does not prove that HTTP was sent or completed.
-            self.value['uncertain'] += 1
+            self.value['uncertain'] += len(self.value['pending']) if self.value['version'] == 2 else 1
+            self.value['version'] = 1
             self.value['pending'] = None
             self.value['revision'] += 1
             usage_state(self.value)
@@ -197,40 +207,72 @@ class UsageLedger:
         self.value = usage_state(candidate)
 
     def begin(self, value, *, limits=None):
-        shape(value, {'streamed', 'request_bytes'})
-        if type(value['streamed']) is not bool:
-            raise ValueError('invalid usage start flag')
-        integer(value['request_bytes'])
+        self._begin([value], limits)
+
+    def begin_group(self, values, *, limits=None):
+        """Reserve every body before allowing any of the workers to send."""
+        if not isinstance(values, list) or not 2 <= len(values) <= MAX_PARALLEL_REQUESTS:
+            raise ValueError('invalid usage group size')
+        self._begin(values, limits)
+
+    def _begin(self, values, limits):
+        for value in values:
+            shape(value, {'streamed', 'request_bytes'})
+            if type(value['streamed']) is not bool:
+                raise ValueError('invalid usage start flag')
+            integer(value['request_bytes'])
         with self._lock:
             if self.blocked or self.value['pending'] is not None:
                 raise UsagePersistenceError('Usage receipt is uncertain; restore the saved session before another request.')
             if limits:
-                check_limits(self.value, limits, value['request_bytes'])
+                check_limits(self.value, limits, sum(value['request_bytes'] for value in values), requests=len(values))
             candidate = self.snapshot()
-            candidate['revision'] += 1
-            candidate['sequence'] += 1
-            candidate['pending'] = {'sequence': candidate['sequence'], **value}
+            starts = [{'sequence': candidate['sequence'] + offset, **value} for offset, value in enumerate(values, 1)]
+            candidate['revision'] += len(starts)
+            candidate['sequence'] += len(starts)
+            candidate['version'] = 2 if len(starts) > 1 else 1
+            candidate['pending'] = starts if len(starts) > 1 else starts[0]
             self._commit(candidate)
 
     def finish(self, value):
-        record(value)
+        self._finish([value], group=False)
+
+    def finish_group(self, values):
+        """Settle all reservations at once, in proposal order, after joining the workers."""
+        if not isinstance(values, list) or not 2 <= len(values) <= MAX_PARALLEL_REQUESTS:
+            raise ValueError('invalid usage group size')
+        self._finish(values, group=True)
+
+    def _finish(self, values, *, group):
+        for value in values:
+            record(value)
         with self._lock:
             candidate = self.snapshot()
             pending = candidate['pending']
+            if group != isinstance(pending, list):
+                raise ValueError('usage finish differs from its start')
             if pending is None:
-                if value['attempted']:
+                if values[0]['attempted']:
                     raise ValueError('settled usage has no start')
                 candidate['sequence'] += 1
-            elif not value['attempted'] or (pending['streamed'], pending['request_bytes']) != (value['streamed'], value['request_bytes']):
-                raise ValueError('usage finish differs from its start')
+            else:
+                for start, value in zip(pending if group else [pending], values, strict=True):
+                    if (start['streamed'] != value['streamed']
+                            or (value['attempted'] and start['request_bytes'] != value['request_bytes'])
+                            or (not value['attempted'] and (not group or value['outcome'] == 'success'))):
+                        raise ValueError('usage finish differs from its start')
             measurements = Measurements()
             for key, item in candidate['counts'].items():
                 setattr(measurements, key, copy.deepcopy(item))
-            measurements.add(value)
+            first = candidate['sequence'] - len(values) + 1
+            for sequence, value in enumerate(values, first):
+                measurements.add(value)
+                candidate['recent'].append({'sequence': sequence, 'record': copy.deepcopy(value)})
             candidate['counts'] = measurement_counts(measurements)
+            candidate['version'] = 1
             candidate['pending'] = None
-            candidate['revision'] += 1
-            candidate['recent'] = [*candidate['recent'], {'sequence': candidate['sequence'], 'record': copy.deepcopy(value)}][-MAX_RECORDS:]
+            candidate['revision'] += len(values)
+            candidate['recent'] = candidate['recent'][-MAX_RECORDS:]
             self._commit(candidate)
 
     def fork(self):
@@ -268,6 +310,7 @@ class UsageLedger:
         return {**measurement_report(state['counts'], incomplete=bool(state['coverage_gap'] or state['uncertain'] or state['pending'])), 'ledger_id': state['id'],
                 'coverage_gap': state['coverage_gap'], 'uncertain_requests': state['uncertain'],
                 'pending_request': state['pending'] is not None, 'persistence_blocked': self.blocked,
+                **({'pending_requests': len(state['pending'])} if state['version'] == 2 else {}),
                 'recent': copy.deepcopy(state['recent']), 'recent_limit': MAX_RECORDS,
                 'recent_dropped': state['counts']['attempts'] + state['counts']['not_attempted'] - len(state['recent']),
                 'inherited_snapshot': None if inherited is None else {

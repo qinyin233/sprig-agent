@@ -286,7 +286,7 @@ MCP 第一阶段补充 [Streamable HTTP 实际后端](mcp.md)：2026-07-28 与�
 | Git 与工作区 | 状态/diff 查看、文件工具修改备份；CLI/TUI/聊天显式列出、创建固定提交的 detached worktree、快进交付、分叉合并预览与无冲突交付、干净移除与恢复分支，新会话按目录绑定；管理过程禁用 hooks/过滤器/Git 网络 | 活动会话切换、交互式冲突解决、命令改动快照、PR 集成；工作树共享 Git 元数据 |
 | 命令与进程 | argv、逐次批准、环境白名单、工具硬禁用、配置路径排除、有界脱敏输出、取消、POSIX 进程组/Windows Job Object。受管后台任务、等待、分页与完成通知。支持管道及 EOF，Windows/Linux 支持 PTY 输入、尺寸调整和实时文本画面。可在后台结束后保留私有日志，活动任务阻止最终验收。Linux 可启用 bubblewrap 工作区隔离和网络封锁。[后台任务](background-jobs.md) · [Linux 命令隔离](command-sandbox.md) | 完整终端样式与直接按键模式、macOS PTY 清理、后台持续落盘、跨进程恢复、Windows/macOS 原生命令隔离 |
 | 扩展与外部信息 | 分层 AGENTS.md、附加规则、回复语言；明确配置的渐进技能文本；MCP HTTP/stdio、受管进程和逐次 RPC 批准；公开 HTTP(S) 文本读取/HTML 提取与内存分页；显式批准的模型图片读取、当前调用有界像素缓存 | MCP OAuth/订阅/Apps、技能安装器/自动脚本与 hooks、网页搜索/浏览器交互、PDF/音频 |
-| 子任务 | 可选的[前台只读调查](exploration.md)，单独批准任务、目录和额外请求上限；复用当前模型和协议，子任务上下文隔离，结论及用量回到主会话。恢复后可凭历史结论在原目录续查 | 并行调度、后台子任务、独立模型和完整子任务上下文持久化 |
+| 子任务 | 可选的[前台并行只读调查](exploration.md#并行调查不同问题)，每批最多 4 项，单独批准任务、目录和额外请求上限；复用当前模型和协议，子任务上下文隔离，结论及用量回到主会话。恢复后可凭历史结论在原目录续查 | 后台子任务、独立模型和完整子任务上下文持久化 |
 | 平台和分发 | uv/锁文件、Python 包与 CLI、Windows/POSIX 实现；原生双平台 CI 可按需运行 | 当前提交未跑过的平台不能借历史 CI 声明通过；安装包升级/签名/完整矩阵另需验证 |
 | 真实编码表现 | 有[五组同模型比较](live-evaluation-paired-20261227.md)、[Commander.js 对照及 Click 追加试验](live-evaluation-commander-20261227.md)和[此前 Click 满分记录](live-evaluation-click-eight-20261222.md) | 路由展示未修好，Click 结果不稳定，Requests v2 满分的候选在 v3 未通过。仍缺统一版本的多仓库重复配对、长期任务和资源开销对照 |
 

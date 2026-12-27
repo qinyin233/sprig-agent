@@ -1,6 +1,7 @@
 """Session limits derived from the private usage ledger, including its inherited snapshot."""
 
 MAX_LIMIT = 2**53 - 1
+MAX_PARALLEL_REQUESTS = 4
 LIMIT_FIELDS = ("max_session_requests", "max_session_request_bytes", "stop_after_session_tokens")
 
 
@@ -31,15 +32,16 @@ def limit_report(state, limits):
     if state["inherited"]:
         parts.append(state["inherited"])
     pending = state["pending"]
+    starts = pending if isinstance(pending, list) else [pending] if pending else []
     uncertain = sum(part["uncertain"] for part in parts)
     unknown_history = any(part["coverage_gap"] for part in parts)
     totals = {}
     if not unknown_history:
         totals["max_session_requests"] = (sum(part["counts"]["attempts"] for part in parts)
-                                          + uncertain + int(pending is not None))
+                                          + uncertain + len(starts))
         if not uncertain:
             totals["max_session_request_bytes"] = (sum(part["counts"]["request_bytes"] for part in parts)
-                                                   + (pending["request_bytes"] if pending else 0))
+                                                   + sum(start["request_bytes"] for start in starts))
             tokens = [_reported_tokens(part["counts"]) for part in parts]
             if not pending and None not in tokens:
                 totals["stop_after_session_tokens"] = sum(tokens)
@@ -50,12 +52,14 @@ def limit_report(state, limits):
     return report
 
 
-def check_limits(state, limits, request_bytes):
+def check_limits(state, limits, request_bytes, *, requests=1):
+    if requests > 1 and "stop_after_session_tokens" in limits:
+        raise SessionLimitExceeded("A reported token threshold requires serial requests.")
     for key, row in limit_report(state, limits).items():
         remaining = row["remaining"]
         if remaining is None:
             reason = "usage is incomplete"
-        elif remaining < (request_bytes if key == "max_session_request_bytes" else 1):
+        elif remaining < (request_bytes if key == "max_session_request_bytes" else requests):
             reason = f'{row["used"]} used of {row["limit"]}'
             if key == "max_session_request_bytes":
                 reason += f", next request needs {request_bytes} bytes"

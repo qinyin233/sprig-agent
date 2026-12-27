@@ -3,7 +3,7 @@
 from .config import RESERVED_BODY_FIELDS, TOOL_NAMES, SHORTCUT_ACTIONS
 from .local_commands import COMMANDS
 from .prompt_templates import NAME_PATTERN
-from .usage_limits import MAX_LIMIT
+from .usage_limits import MAX_LIMIT, MAX_PARALLEL_REQUESTS
 
 
 def configuration_schema():
@@ -76,6 +76,8 @@ def configuration_schema():
                           "sandbox_read_dirs": {"type": "array", "maxItems": 8, "items": {**text, "maxLength": 4096}},
                           "inherit_env": boolean, "timeout": number(0, 120, True), "max_output": integer(256, 1000000),
                           "background": boolean, "background_timeout": number(0, 3600, True), "explore": boolean,
+                          "explore_parallelism": {**integer(1, MAX_PARALLEL_REQUESTS), "default": 1,
+                                                  "description": "Max separately approved explore calls in one foreground batch. Requires explore."},
                           "output_limit": {**integer(0, 8388608), "not": {"minimum": 1, "maximum": 255}, "default": 1048576,
                                            "description": "Raw command output kill limit; defaults to 1 MiB. 0 restores stopping at max_output. Higher values use bounded redacted head/tail display."},
                           "env_allowlist": {"type": "array", "maxItems": 128, "items": environment},

@@ -9,7 +9,7 @@ import re
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 from .credentials import RuntimeCredentials
-from .usage_limits import LIMIT_FIELDS, MAX_LIMIT
+from .usage_limits import LIMIT_FIELDS, MAX_LIMIT, MAX_PARALLEL_REQUESTS
 
 TOOL_NAMES = ("list_files", "glob", "read_file", "search", "grep", "project_map", "edit_file", "run", "run_check", "update_plan", "edit_lines", "patch_files", "file_action", "read_history", "read_log", "question", "skill", "mcp", "web_fetch", "job", "lsp", "git_status", "git_diff", "explore")
 SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "new_conversation", "external_editor",
@@ -221,6 +221,7 @@ class Config:
     background_enabled: bool = False
     background_timeout: float = 300
     explore_enabled: bool = False
+    explore_parallelism: int = 1
     recover_output_limit: bool = False
     recover_context_budget: bool = False
     max_recovery_summaries: int = field(default=1, kw_only=True)
@@ -250,6 +251,8 @@ class Config:
             raise ValueError("execution.background must be a boolean")
         if type(self.explore_enabled) is not bool:
             raise ValueError("execution.explore must be a boolean")
+        if type(self.explore_parallelism) is not int or not 1 <= self.explore_parallelism <= MAX_PARALLEL_REQUESTS:
+            raise ValueError(f"execution.explore_parallelism must be an integer from 1 to {MAX_PARALLEL_REQUESTS}")
         if type(self.syntax_guard) is not bool:
             raise ValueError("agent.syntax_guard must be a boolean")
         if type(self.recover_output_limit) is not bool:
@@ -648,6 +651,8 @@ class Config:
             binding["model_commands"] = self.model_commands
         if self.explore_enabled:
             binding["explore"] = True
+            if self.explore_parallelism > 1:
+                binding["explore_parallelism"] = self.explore_parallelism
         if self.recover_output_limit:
             binding["recover_output_limit"] = True
         if self.wire_api != "chat_completions":

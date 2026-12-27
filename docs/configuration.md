@@ -269,7 +269,7 @@ model_commands = "checks-only"
 
 `[execution] background=false` 为默认值，background_timeout 默认 300 秒、最大 3600 秒；普通前台 timeout 不变。用户/profile 可配置，CLI `--background` / `--no-background`、`--background-timeout` 覆盖；项目层不能声明 execution。后台受管进程、内存输出和任务状态不随会话恢复重启；与固定验收的边界见[后台命令](background-jobs.md)。
 
-`[execution] explore=true` 由可信用户或 profile 配置，默认关闭。`[tools] explore=false` 可禁用。开启后仍需逐次批准，详见[只读调查](exploration.md)。
+`[execution] explore=true` 由可信用户或 profile 配置，默认关闭。`[tools] explore=false` 可禁用。可另设 `execution.explore_parallelism` 为 1–4，默认 1。每项调查仍需单独批准，设置会话 token 停止阈值时串行请求，详见[只读调查](exploration.md)。
 
 ## 网页文档
 

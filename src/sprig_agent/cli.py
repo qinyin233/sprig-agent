@@ -911,7 +911,8 @@ def main(argv=None):
 
         terminal_inputs = TerminalInputs(emit)
         agent = Agent(config, provider, tools, emit, terminal_inputs.checkpoint, emit_delta=emit_delta,
-                      on_event=runtime_event, receive_input=terminal_inputs.receive)
+                      on_event=runtime_event, receive_input=terminal_inputs.receive,
+                      steering_ids=terminal_inputs.inbox.steering_ids)
         terminal_inputs.bind(agent, store, session_name, messages)
         if args.resume:
             state = getattr(store, "loaded_references", None)

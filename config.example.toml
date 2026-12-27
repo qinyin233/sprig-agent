@@ -132,6 +132,7 @@ command_sandbox = "off" # Linux opt-in: "bubblewrap" requires /usr/bin/bwrap wit
 background = false # opt-in noninteractive owned commands; never restart on restore
 background_timeout = 300 # independent background cap, >0..3600 seconds
 explore = false # opt-in foreground read-only investigation with the selected model
+explore_parallelism = 1 # 1–4. Each scope needs separate approval. Token stop thresholds serialize requests.
 # Raw command-output kill limit (default 1 MiB; 256..8388608 bytes).
 # 0 restores stopping at max_output, including legacy sessions. Larger limits keep head/tail display.
 output_limit = 1048576

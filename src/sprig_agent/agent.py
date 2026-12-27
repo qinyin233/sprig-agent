@@ -36,7 +36,8 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
                       binding_digest, closed_end, fingerprint, lookup_history, project as project_summary,
                       summary_fields, summary_inspections, summary_source_message, summary_state)
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
-from .exploration import EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available, explore
+from .exploration import (EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available,
+                          batch_error as exploration_batch_error, explore, explore_batch)
 from .work_progress import INSPECTIONS, WorkProgress, request_guidance
 from .read_budget import read_budget, read_cost_cache
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
@@ -389,14 +390,20 @@ class Agent:
             if ledger is None:
                 return
             if ledger.blocked:
-                if event == 'started':
+                if event in ('started', 'group_started'):
                     raise UsagePersistenceError('Usage checkpoint is uncertain; restore the saved session before another request.')
                 return  # Preserve the start failure; never clear its uncertain receipt.
             try:
                 if event == 'started':
                     ledger.begin(value, limits=limits)
-                else:
+                elif event == 'finished':
                     ledger.finish(value)
+                elif event == 'group_started':
+                    ledger.begin_group(value, limits=limits)
+                elif event == 'group_finished':
+                    ledger.finish_group(value)
+                else:
+                    raise ValueError("unknown request measurement event")
                 self._checkpoint(messages)
             except SessionLimitExceeded as error:
                 raise ProviderError(str(error), code="session_limit") from None
@@ -760,8 +767,13 @@ class Agent:
         if any(row["function"]["name"] == "explore" for row in self.schemas):
             prompt += ("\nUse explore for a focused read-only investigation when a separate context is useful. "
                        "Supply a self-contained task, a narrow directory and the smallest useful request cap. "
-                       "To follow up on a completed report, use its investigation_id as resume and omit path. "
-                       "Only one exploration approval is offered per run. Verify returned findings before editing.")
+                       "To follow up on a completed report, use its investigation_id as resume and omit path. ")
+            if self.config.explore_parallelism > 1:
+                prompt += (f"One batch per run. For independent topics, issue up to {self.config.explore_parallelism} "
+                           "explore calls together without other tools. Each requires separate approval. ")
+            else:
+                prompt += "Only one exploration approval is offered per run. "
+            prompt += "Verify returned findings before editing."
         if any(row["function"]["name"] == "question" for row in self.schemas):
             prompt += ("\nUse question for necessary requirement or preference clarification, never credentials or approval. "
                        "Answers are user input, not authorization. Ask before proposing dependent actions; the application skips "
@@ -2811,15 +2823,28 @@ class Agent:
                 if exploration_available(self.config):
                     budget_errors["explore"] = EXPLORE_BUDGET_ERROR
                 page_errors.update((name, error) for name, error in budget_errors.items() if self.config.tool_enabled(name))
+            investigations = None
+            if (self.config.explore_parallelism > 1 and not self._explore_used and len(calls) > 1
+                    and isinstance(self.tools, Tools) and exploration_available(self.config)
+                    and all(name == "explore" and not error for name, _, error in requests)):
+                if refusal := exploration_batch_error(self, requests):
+                    self._skip_batch(messages, calls, refusal, requests)
+                    continue
+                if self._steer(messages, calls):
+                    continue
+                budget = self._page_wire_budget(messages, calls, step + 1, page_errors, rejected=rejected)
+                self._command_reads = None
+                investigations = explore_batch(self, requests, budget, steering_before)
             batch = self.tools.edit_batch(requests) if isinstance(self.tools, Tools) else nullcontext(None)
             with batch as blocked:
                 for index, call in enumerate(calls):
                     self._check_cancelled()
-                    if self._steer(messages, calls[index:]):
+                    if investigations is None and self._steer(messages, calls[index:]):
                         batch_steered = True
                         break
                     name, arguments, error = requests[index]
-                    self.emit(f"[tool] {name if name in TOOL_NAMES else 'unknown'}")
+                    if investigations is None:
+                        self.emit(f"[tool] {name if name in TOOL_NAMES else 'unknown'}")
                     if name not in INSPECTIONS and name not in {"run", "run_check", "update_plan"}:
                         self._command_reads = None
                     patch_guidance = []
@@ -2828,8 +2853,12 @@ class Agent:
                                else nullcontext(()))
                     journal_clear = isinstance(self.tools, Tools) and self.tools.history.state["pending"] is None
                     diagnostic = self._capture_check_output() if name == "run_check" else nullcontext(None)
-                    with self._tool_activity(name) as activity, capture as reviews, diagnostic as captured:
-                        if blocked is not None:
+                    action = (self._tool_activity(name) if investigations is None
+                              else nullcontext(investigations[index].activity))
+                    with action as activity, capture as reviews, diagnostic as captured:
+                        if investigations is not None:
+                            result = investigations[index].result
+                        elif blocked is not None:
                             result = blocked[index]
                         elif error is not None:
                             result = error
@@ -2853,7 +2882,8 @@ class Agent:
                         else:
                             result = self._execute_model_tool(name, arguments)
                     self.work_progress.observe(step, name, result, arguments=arguments,
-                                               declined=self._declined_action == self._action,
+                                               declined=(result.get("approved") is False if investigations is not None
+                                                         else self._declined_action == self._action),
                                                pending_write=journal_clear and self.tools.history.state["pending"] is not None)
                     if (name == "file_action" and result.get("approved") is True and result.get("changed") is True
                             and "error" not in result and not any(result.get(flag) for flag in ("outcome", "partial", "cancelled", "skipped"))):

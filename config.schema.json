@@ -416,6 +416,13 @@
         "explore": {
           "type": "boolean"
         },
+        "explore_parallelism": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1,
+          "description": "Max separately approved explore calls in one foreground batch. Requires explore."
+        },
         "output_limit": {
           "type": "integer",
           "minimum": 0,
@@ -1827,6 +1834,13 @@
               },
               "explore": {
                 "type": "boolean"
+              },
+              "explore_parallelism": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4,
+                "default": 1,
+                "description": "Max separately approved explore calls in one foreground batch. Requires explore."
               },
               "output_limit": {
                 "type": "integer",

@@ -1,7 +1,8 @@
 """A fresh, approved and bounded workspace investigation."""
 
-from contextlib import closing, contextmanager
-from dataclasses import replace
+from collections.abc import Generator
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass, replace
 from functools import partial
 import json
 from pathlib import PurePosixPath
@@ -11,9 +12,10 @@ import uuid
 from .config import TOOL_NAMES, redact
 from .context import request_size
 from .context_edits import omit_invalid_arguments
+from .exploration_round import Steered, Turn, complete_round
 from .model_json import argument_receipts, tool_arguments
 from .json_budget import encoded_size
-from .provider import Provider, ProviderError, validate_message
+from .provider import ProviderError, validate_message
 from .read_budget import read_budget, read_cost_cache
 from .tools import TOOL_SCHEMAS, ToolError, Tools, configured_schema, schema
 
@@ -174,12 +176,97 @@ def _previous_report(parent, identity):
     raise ToolError("no complete investigation with that ID in this conversation")
 
 
+@dataclass
+class Investigation:
+    flow: Generator | None = None
+    activity: dict | None = None
+    turn: Turn | None = None
+    result: dict | None = None
+    reserved: int = 0
+    label: str = ""
+
+    def advance(self, reply=None):
+        try:
+            self.turn = self.flow.throw(reply) if isinstance(reply, BaseException) else self.flow.send(reply)
+        except StopIteration as done:
+            self.turn, self.result = None, done.value
+
+
+def _drive(parent, investigations):
+    while active := [item for item in investigations if item.turn is not None]:
+        for item in active:
+            label = f" {item.label}" if item.label else ""
+            parent.emit(f"[explore{label}] Model request {item.turn.number}/{item.turn.total}")
+        replies = complete_round(parent, [item.turn for item in active])
+        for item, reply in zip(active, replies, strict=True):
+            item.advance(reply)
+
+
 def explore(parent, arguments, *, wire_budget=None):
+    with closing(_investigate(parent, arguments, wire_budget, steering_before=parent.steering_ids())) as flow:
+        item = Investigation(flow)
+        item.advance()
+        _drive(parent, [item])
+        return item.result
+
+
+def _minimum(arguments):
+    count = arguments.get("requests", MAX_REQUESTS)
+    return min(2, count) if type(count) is int and 1 <= count <= MAX_REQUESTS else 0
+
+
+def batch_error(parent, requests):
+    """Do not silently start a subset when a batch cannot afford a reporting turn."""
+    if len(requests) > parent.config.explore_parallelism or parent._step >= parent.config.max_steps:
+        return "Too many investigations or no remaining parent response. No investigations started."
+    followups = [args["resume"] for _, args, _ in requests if isinstance(args.get("resume"), str)]
+    if len(followups) != len(set(followups)):
+        return "Use each investigation ID only once per batch. No investigations started."
+    limits = parent.session_limits()
+    cap = limits.get("max_session_requests")
+    if cap is not None and (cap["remaining"] or 0) < sum(_minimum(args) for _, args, _ in requests) + 1:
+        return "Session requests insufficient for the investigation batch and a parent response."
+    return None
+
+
+def explore_batch(parent, requests, wire_budget, steering_before):
+    """One approved group per run. Approvals and results follow the proposed order."""
+    total = len(requests)
+    if not 2 <= total <= parent.config.explore_parallelism or parent._explore_used:
+        raise ValueError("unexpected investigation batch")
+    config, tools, owner = parent.config, parent.tools, parent.tools._conversation_version
+    items = []
+    minimum = [_minimum(args) for _, args, _ in requests]
+    reserved = 0
+    with ExitStack() as group:
+        for index, (_, args, _) in enumerate(requests):
+            parent._check_cancelled()
+            parent.emit(f"[tool] explore {index + 1}/{total}")
+            with parent._tool_activity("explore") as activity:
+                item = Investigation(activity=activity, label=f"{index + 1}/{total}")
+                items.append(item)
+                if parent._new_steering(steering_before):
+                    item.result = {"skipped": True, "model_calls": 0, "error": "superseded by user guidance"}
+                    continue
+                if parent.config is not config or parent.tools is not tools or tools._conversation_version != owner:
+                    item.result = {"skipped": True, "model_calls": 0, "error": "investigation owner changed"}
+                    continue
+                remaining = reserved + sum(minimum[index + 1:])
+                item.flow = group.enter_context(closing(_investigate(
+                    parent, args, wire_budget, batch=item, reserved=remaining, steering_before=steering_before)))
+                item.advance()
+                if item.turn is not None:
+                    reserved += item.reserved
+        _drive(parent, items)
+    return items
+
+
+def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, steering_before=None):
     tools, config = parent.tools, parent.config
     if (not isinstance(tools, Tools) or not parent._running or not available(config)
             or not any(row["function"]["name"] == "explore" for row in parent._offered_schemas)):
         return {"error": "exploration is not available in this run"}
-    if parent._explore_used:
+    if parent._explore_used and batch is None:
         return {"error": "this run has already offered an exploration"}
     if not isinstance(arguments, dict) or set(arguments) - {"task", "path", "requests", "resume"}:
         return {"error": "explore accepts task, path, requests and resume"}
@@ -198,7 +285,7 @@ def explore(parent, arguments, *, wire_budget=None):
     if "max_session_requests" in limits:
         # Keep one attempt for the parent to read the report. A multi-step
         # investigation needs at least one tool turn and one reporting turn.
-        room = limits["max_session_requests"]["remaining"] - 1
+        room = limits["max_session_requests"]["remaining"] - 1 - reserved
         if room < min(2, requests):
             return {"error": "session requests insufficient for exploration and a parent response"}
         requests = min(requests, room)
@@ -218,12 +305,15 @@ def explore(parent, arguments, *, wire_budget=None):
         if redact(path, config.secrets) != path:
             raise ToolError("exploration directory contains a protected value")
         with tools._command_directory(parts) as (directory, chain):
-            return _run(parent, redact(task, config.secrets), parts, directory, chain, requests, report_id, prior, wire_budget)
+            return (yield from _run(parent, redact(task, config.secrets), parts, directory, chain, requests,
+                                    report_id, prior, wire_budget, batch, steering_before))
+    except Steered:
+        return {"skipped": True, "model_calls": 0, "error": "superseded by user guidance"}
     except (OSError, ToolError, ValueError):
         return {"error": "exploration directory, task or request is unavailable"}
 
 
-def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget):
+def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget, batch, steering_before):
 
     tools, config = parent.tools, parent.config
     version = tools._conversation_version
@@ -232,7 +322,10 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
     def check():
         parent._check_cancelled()
         tools._check_cancelled()
-        if parent.config is not config or tools.config is not config or tools._conversation_version != version:
+        if parent._new_steering(steering_before):
+            raise Steered
+        if (parent.config is not config or parent.tools is not tools or tools.config is not config
+                or tools._conversation_version != version):
             raise ToolError("exploration owner or policy changed")
 
     def check_scope():
@@ -276,16 +369,14 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                    f"Task: {json.dumps(task, ensure_ascii=False)}")
     if previous:
         description += f"\nContinue investigation {identity}.\n{previous}"
+    if batch is not None:
+        description += f"\nInvestigation {batch.label}. Each task requires its own approval before dispatch."
     if not tools.request_approval(redact(description, config.secrets)):
         return {"approved": False, "model_calls": 0}
 
     count, seen = 0, set()
-    provider = parent.provider
-    options = {}
-    if isinstance(provider, Provider):
-        provider = Provider(child_config)
-        provider.measurements = parent.provider.measurements
-        options = {"check_cancelled": check, "on_measurement": parent._usage_observer(parent._current_history)}
+    if batch is not None:
+        batch.reserved = requests
     try:
         check_scope()
         with closing(_ScopedTools(child_config, tools, parts, directory, parent.cancel_event)) as child:
@@ -294,12 +385,15 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                 check_scope()
                 offered = schemas if step + 1 < requests else []
                 messages[0]["content"] = _prompt(child, system, offered)
-                if request_size(child_config, messages, offered, check_cancelled=check) > child_config.max_context_bytes:
+                size = request_size(child_config, messages, offered, check_cancelled=check)
+                if size > child_config.max_context_bytes:
                     return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration context budget exceeded"}
                 check_scope()
-                count += 1
-                parent.emit(f"[explore] Model request {count}/{requests}")
-                reply = provider.complete(messages, offered, **options)
+                turn = Turn(child_config, messages, offered, check, check_scope, size, step + 1, requests)
+                try:
+                    reply = yield turn
+                finally:
+                    count += int(turn.attempted)
                 check_scope()
                 reply = redact(validate_message(reply, preserve_reasoning=child_config.preserve_reasoning,
                                                 wire_api=child_config.wire_api), config.secrets)
@@ -326,9 +420,11 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(result, ensure_ascii=False)})
                 messages = omit_invalid_arguments(messages, check)
+    except Steered:
+        return {"approved": True, "status": "incomplete", "model_calls": count, "error": "superseded by user guidance"}
     except (ProviderError, OSError, ToolError, ValueError) as error:
         if isinstance(error, ProviderError) and error.code == "session_limit":
-            return {"approved": True, "status": "incomplete", "model_calls": max(0, count - 1),
+            return {"approved": True, "status": "incomplete", "model_calls": count,
                     "error": "session limit stopped the next exploration request"}
         return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration request or scope failed"}
     return {"approved": True, "status": "incomplete", "model_calls": count,
