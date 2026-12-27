@@ -8,7 +8,7 @@ def _physical_lines(text):
     return normalized.split("\n") if normalized.count("\n") < 16384 else None
 
 
-def _single_statement(line, is_import):
+def _single_statement(line, kind):
     if not line or len(line) > 256 or ";" in line or "#" in line:
         return False
     with warnings.catch_warnings():
@@ -17,16 +17,19 @@ def _single_statement(line, is_import):
     if len(statements) != 1:
         return False
     node = statements[0]
-    if is_import:
+    if kind == "import":
         return (line == line.lstrip() and isinstance(node, (ast.Import, ast.ImportFrom))
                 and len(node.names) == 1)
+    if kind == "constructor":
+        return (line != line.lstrip() and isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == "__init__")
     return line != line.lstrip() and isinstance(node, ast.Return) and node.value is not None
 
 
 def repair_edits(before, after, review):
     """Return one set of insertions in current line coordinates, or no proposal."""
     changes = [item for item in (review or {}).get("changes", ())
-               if item["kind"] == "import" or item["change"] == "final_return_removed"]
+               if item["kind"] == "import" or item["change"] in ("final_return_removed", "base_init_removed")]
     if not changes or review["omitted"]:
         return []
     old, new = _physical_lines(before), _physical_lines(after)
@@ -38,17 +41,20 @@ def repair_edits(before, after, review):
         if not 1 <= previous <= len(old):
             return []
         line = old[previous - 1]
-        is_import = item["kind"] == "import"
+        kind = "constructor" if item["change"] == "base_init_removed" else (
+            "import" if item["kind"] == "import" else "return")
         try:
-            if not _single_statement(line, is_import):
+            if not _single_statement(line, kind):
                 return []
         except (MemoryError, RecursionError, SyntaxError, ValueError, Warning):
             return []
         # The prefix before an import and the suffix after a return must still
         # match the backup. Do not guess new positions by searching for text.
-        if is_import:
+        if kind in ("import", "constructor"):
             start = previous
             if old[:start - 1] != new[:start - 1] or start > len(new):
+                return []
+            if kind == "constructor" and new[start - 1:start] != old[previous:previous + 1]:
                 return []
         else:
             start = item["line"] + 1

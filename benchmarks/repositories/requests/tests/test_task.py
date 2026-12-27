@@ -141,7 +141,7 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
             "status": "failed", "collected": 74, "checks_passed": 20, "skipped": 0,
             "backends": {"stdlib": 10, "simplejson": 10}})
 
-    def test_serialization_can_pass_every_v2_check_while_losing_request_context(self):
+    def context_regression(self):
         # Reproduce the 2026-12-27 candidate from its edit, not an upstream patch.
         calls = self.repair_calls()
         edit = calls[1][2]
@@ -157,6 +157,10 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         candidate = self.adapter.files[edit["path"]].replace(edit["old"].encode(), edit["new"].encode())
         self.assertEqual(hashlib.sha256(candidate).hexdigest(),
                          "ac37b4d4777fb6c1ff80f53ec21d56f09d5faa0cd6484965f749bd29890f13e3")
+        return calls
+
+    def test_serialization_can_pass_every_v2_check_while_losing_request_context(self):
+        calls = self.context_regression()
         with backend("chat_completions", calls) as (url, captured):
             report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=3),
                                            case_adapter=self.adapter, confirm=lambda _: True,
@@ -167,6 +171,29 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
             "status": "failed", "collected": 74, "checks_passed": 66, "skipped": 0,
             "backends": {"stdlib": 29, "simplejson": 37}})
         self.assertFalse(report["acceptance_passed"])
+
+    def test_approved_local_repair_of_serialization_candidate_restores_all_v3_checks(self):
+        prompts = []
+        edit = self.context_regression()[1][2]
+        with entry.bench.disposable() as parent:
+            workspace = parent / "workspace"
+            entry.bench.suite.seed(workspace, self.adapter.files)
+            argv, _, intact = self.adapter.bundle(parent, self.adapter.case)
+            config = entry.Config(workspace, "offline", syntax_guard=True, timeout=60,
+                                  max_output=65536, command_output_limit=65536)
+            with closing(entry.Tools(config, lambda prompt: prompts.append(prompt) or intact())) as tools:
+                self.assertTrue(tools.execute("edit_file", edit)["changed"])
+                self.assertIn("base initializer", prompts[0].split("--- ")[0])
+                self.assertTrue(tools.change_action("repair")["changed"])
+                self.assertIn("+" + OLD.strip("\n"), prompts[1])
+                expected = self.adapter.files[edit["path"]].replace(
+                    edit["old"].encode(), (OLD + edit["new"]).encode())
+                self.assertEqual((workspace / edit["path"]).read_bytes(), expected)
+                result = entry.load_contract().post_check(tools.run(list(argv), timeout=60))
+                self.assertTrue(intact())
+                self.assertEqual(len(prompts), 3)
+                self.assertEqual(result, {"status": "passed", "collected": 74, "checks_passed": 74, "skipped": 0,
+                                          "backends": {"stdlib": 33, "simplejson": 41}})
 
     def test_three_argument_reconstruction_fails_all_eight_span_checks(self):
         # This implementation passed all 58 original checks but drops simplejson's end position.

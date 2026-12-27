@@ -6,6 +6,7 @@ from itertools import chain
 
 from .python_assertions import AssertionSnapshot, assertion_changes
 from .python_imports import References, changed_references
+from .python_initializers import Initializers, collect_initializers, removed_initializers
 from .python_repeats import call_pairs, repeated_pairs
 
 
@@ -25,6 +26,7 @@ class Declaration:
     receiver_keyword: str | None
     final_return: int | None
     fallthrough: int | None
+    initializers: Initializers | None
 
 
 def _open_end(last):
@@ -41,7 +43,8 @@ def _open_end(last):
     return isinstance(last, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Pass))
 
 
-def _declaration(node, method):
+def _declaration(node, owner, check_cancelled):
+    method = owner is not None
     binding = "instance" if method else "function"
     if node.decorator_list:
         decorator = node.decorator_list[0]
@@ -82,8 +85,11 @@ def _declaration(node, method):
     last = node.body[-1]
     returned = (isinstance(last, ast.Return) and last.value is not None
                 and not (isinstance(last.value, ast.Constant) and last.value.value is None))
+    initializers = None
+    if method and kind == "constructor" and binding == "instance" and isinstance(node, ast.FunctionDef):
+        initializers = collect_initializers(node, owner, positional[0].arg, check_cancelled)
     return Declaration(node.lineno, kind, binding, isinstance(node, ast.AsyncFunctionDef), signature, receiver,
-                       last.lineno if returned else None, last.end_lineno if _open_end(last) else None)
+                       last.lineno if returned else None, last.end_lineno if _open_end(last) else None, initializers)
 
 
 def declarations(tree, check_cancelled):
@@ -112,7 +118,7 @@ def declarations(tree, check_cancelled):
             if len(result) >= MAX_DECLARATIONS:
                 return None
             # An overload set or a decorated definition is not a known signature.
-            result[key] = None if key in result else _declaration(node, bool(owner))
+            result[key] = None if key in result else _declaration(node, item if owner else None, check_cancelled)
     return result
 
 
@@ -295,6 +301,7 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         return None
     changes = []
     returns = []
+    missing_initializers = []
     for key in dict.fromkeys((*before, *after)):
         check_cancelled()
         old, new = before.get(key), after.get(key)
@@ -305,6 +312,8 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
             item["before_line"] = old.line
         if new:
             item["line"] = new.line
+        if old and new and old.initializers:
+            missing_initializers.extend(removed_initializers(old.initializers, new.initializers, new.line))
         if old and new and old.final_return and new.fallthrough:
             returns.append({"kind": new.kind, "before_line": old.final_return, "line": new.fallthrough,
                             "change": "final_return_removed", "risks": ["possible_implicit_none"]})
@@ -322,16 +331,19 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns or unresolved or embedded or repeated or assertions):
+    if not (changes or removed or returns or unresolved or embedded or repeated or assertions or missing_initializers):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Prefer a mix of regression types even during a broad cleanup.
-    changes = [*assertions[:1], *embedded[:1], *removed[:1], *returns[:1], *unresolved[:1], *repeated[:1], *changes,
-               *assertions[1:], *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:]]
+    changes = [*assertions[:1], *missing_initializers[:1], *embedded[:1], *removed[:1], *returns[:1],
+               *unresolved[:1], *repeated[:1], *changes, *assertions[1:], *missing_initializers[1:],
+               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:]]
     advice = []
     if assertions:
         advice.append("Check whether the test can still fail for the wrong behavior.")
+    if missing_initializers:
+        advice.append("Check whether the constructor still sets inherited state and forwards caller options.")
     if embedded:
         advice.append("Check indentation and closing quotes. A header inside a docstring defines nothing.")
     if removed:
@@ -348,7 +360,7 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
             "review": "Static comparison only. " + " ".join(advice)}
 
 
-def summary(review):
+def summary(review, *, allow_repair=True):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
@@ -357,6 +369,9 @@ def summary(review):
             continue
         if item["change"] == "empty_test":
             labels.append(f"L{item['line']} test body now empty (assertion in old test at L{item['before_line']})")
+            continue
+        if item["change"] == "base_init_removed":
+            labels.append(f"L{item['line']} lost a base initializer (old L{item['before_line']}). Check inherited state.")
             continue
         if item["change"] == "repeated_calls":
             labels.append(f"L{item['line']}-{item['end_line']} and L{item['other_line']}-{item['other_end_line']} "
@@ -382,16 +397,16 @@ def summary(review):
         labels.append(label)
     if review["omitted"]:
         labels.append(f"+{review['omitted']} more")
-    elif any(change["kind"] == "import" or change["change"] == "final_return_removed"
-             for change in review["changes"]):
+    elif allow_repair and any(change["kind"] == "import" or change["change"] in ("final_return_removed", "base_init_removed")
+                             for change in review["changes"]):
         labels.append("try /repair to review the latest edit locally")
     return " | ".join(labels)
 
 
 def approval_warning(review):
     """Line-only observations. Never replace or abbreviate the proposed diff."""
-    issues = [row for row in review["changes"] if row["change"] in ("always_truthy", "empty_test")]
-    return "\n[Python review] " + summary({"changes": issues, "omitted": 0}) if issues else ""
+    issues = [row for row in review["changes"] if row["change"] in ("always_truthy", "empty_test", "base_init_removed")]
+    return "\n[Python review] " + summary({"changes": issues, "omitted": 0}, allow_repair=False) if issues else ""
 
 
 def annotate(result, reviews):

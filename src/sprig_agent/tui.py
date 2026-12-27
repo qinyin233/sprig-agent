@@ -2218,7 +2218,7 @@ class SprigApp(App[int]):
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
                         "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
-                        "/repair 从最近一次 Python 编辑恢复误删的导入或末尾返回行。逐次批准，用 /verify 复验。\n"
+                        "/repair 从最近一次 Python 编辑恢复误删的导入、父类初始化调用或末尾返回行。逐次批准，用 /verify 复验。\n"
                         "/resolve 文件路径 逐块审阅文本冲突。数字键选择，Ctrl+Enter 查看差异，批准后写入，不暂存。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"

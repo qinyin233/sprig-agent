@@ -310,7 +310,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/repro [OFFSET] lists fixed-check failures. Use show, source, report, run MESSAGE or export MESSAGE PATH. Reruns and new report files require fresh approval.")
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
-                emit("/repair proposes missing imports or a final return from the latest Python edit. Check the diff, then use /verify.")
+                emit("/repair proposes a missing import, base initializer or final return from the latest Python edit. Check the diff, then use /verify.")
                 emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
                 emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
