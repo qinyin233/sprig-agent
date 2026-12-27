@@ -155,8 +155,12 @@ class WorkProgress:
     @property
     def investigated_then_read(self):
         """Candidate only. The caller must prove a complete live read after the last command."""
-        return (self._after_command and self._investigated_before_command and self.inspection_rounds > 0
-                and not self.edit_proposals and self.command_proposals == self.command_exit_codes)
+        return self.investigated_before_command and self.inspection_rounds > 0
+
+    @property
+    def investigated_before_command(self):
+        return (self._after_command and self._investigated_before_command and not self.edit_proposals
+                and self.command_proposals == self.command_exit_codes)
 
     def _reset_reminder(self):
         self.inspection_rounds = 0

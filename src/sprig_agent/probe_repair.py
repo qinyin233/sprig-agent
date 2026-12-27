@@ -1,5 +1,6 @@
 """Bind visible failed checks to approved edits and their follow-up observations."""
 
+from .check_failures import complete_output
 from .context import failed_checks
 from .context_edits import MAX_ARGUMENT_CHARS, MAX_RECEIPT_CHARS, completed_paths
 from .context_folding import historical_object
@@ -22,6 +23,36 @@ def _batch(messages, end):
     return index, tuple(zip(calls, results))
 
 
+def _diagnostics_before(tail, end, checks, check_cancelled, *, complete=False):
+    start, batch = _batch(tail, end)
+    if not batch or "sprig_check" in tail[start]:
+        return None
+    for call, row in batch:
+        check_cancelled()
+        function = call["function"]
+        args = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
+        result = historical_object(row.get("content"), MAX_RECEIPT_CHARS)
+        if (function["name"] != "run" or not args or args.get("background") or args.get("backup")
+                or any(args.get("argv") == list(argv) and args.get("cwd", ".") == cwd for argv, cwd in checks)
+                or not result or not command_settled(result) or result.get("context_elided")
+                or result.get("command_changes") or not isinstance(result.get("output"), str)
+                or (complete and (result.get("partial") or not complete_output(result)))):
+            return None
+    return start
+
+
+def consecutive_diagnostics(config, messages, check_cancelled):
+    """Two distinct responses with visible foreground results, never just two sibling calls."""
+    tail = messages[-MAX_RESUME_MESSAGES:]
+    end = len(tail)
+    checks = config.fixed_checks()
+    for _ in range(2):
+        end = _diagnostics_before(tail, end, checks, check_cancelled, complete=True)
+        if end is None:
+            return False
+    return True
+
+
 def checked_targets(config, messages, failures, renewed, check_cancelled):
     """Require the original edit bodies, failed checks and a live renewed ID for every file."""
     tail = messages[-MAX_RESUME_MESSAGES:]
@@ -31,20 +62,10 @@ def checked_targets(config, messages, failures, renewed, check_cancelled):
     checks = config.fixed_checks()
     probes = 0
     while end and tail[end - 1]["role"] == "tool":
-        end, batch = _batch(tail, end)
-        if not batch or "sprig_check" in tail[end]:
+        end = _diagnostics_before(tail, end, checks, check_cancelled)
+        if end is None:
             return ()
-        for call, row in batch:
-            check_cancelled()
-            function = call["function"]
-            args = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
-            result = historical_object(row.get("content"), MAX_RECEIPT_CHARS)
-            if (function["name"] != "run" or not args or args.get("background") or args.get("backup")
-                    or any(args.get("argv") == list(argv) and args.get("cwd", ".") == cwd for argv, cwd in checks)
-                    or not result or not command_settled(result) or result.get("context_elided")
-                    or result.get("command_changes") or not isinstance(result.get("output"), str)):
-                return ()
-            probes += 1
+        probes += 1
     if not probes:
         return ()
     targets = []

@@ -20,7 +20,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
-from .probe_repair import checked_targets, reviewed_target
+from .probe_repair import checked_targets, consecutive_diagnostics, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .usage_limits import SessionLimitExceeded, check_limits, configured_limits, limit_report
 from .planning import TaskPlan
@@ -1210,6 +1210,15 @@ class Agent:
                 if focused:
                     report["probe_repair"] = True
                     return focused
+        if (step in (self.config.max_steps - 1, self.config.max_steps) and resumed_paths
+                and not self._repair_batch and not recovering_output and not resume_reads
+                and not self.had_rejected_action and self.work_progress.investigated_before_command
+                and consecutive_diagnostics(self.config, messages, self._check_cancelled)):
+            focused = self._focus_repair(messages, report, with_feedback=step < self.config.max_steps,
+                                         diagnostics=True, position=advice_position)
+            if focused:
+                report["probe_repair"] = True
+                return focused
         marker = (self.tools.git_checkout_marker()
                   if isinstance(self.tools, Tools) and self.config.model_tool_enabled("run") else None)
         # Optional tools must not displace a source line, read ID or rule.
@@ -1258,7 +1267,8 @@ class Agent:
         return schemas
 
     def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
-                      check_reads=(), reference_reads=(), probe_reads=(), position=None, reviewed=False):
+                      check_reads=(), reference_reads=(), probe_reads=(), position=None, reviewed=False,
+                      diagnostics=False):
         """Reserve a checked repair opportunity after investigation or repeated inspection."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
                 or self.tools.jobs.unsettled()):
@@ -1274,7 +1284,7 @@ class Agent:
         after_investigation = (not (check_reads or probe_reads or with_feedback or recovering_output
                                    or self.had_rejected_action) and self.work_progress.investigated_then_read)
         if not (check_reads or probe_reads) and (not self.config.check_before_task or self.baseline_status != "failed"
-                                or not (self.work_progress.only_prolonged_inspection or after_investigation)):
+                                or not (self.work_progress.only_prolonged_inspection or after_investigation or diagnostics)):
             return None
         schemas = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
         if not any(schema["function"]["name"] == "edit_lines" for schema in schemas):
@@ -1285,6 +1295,15 @@ class Agent:
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
         if reviewed:
             rows = [row for row in rows if row["read_id"] == check_reads[0][2]]
+        elif diagnostics:
+            # The command invalidated all previous IDs. Use only a renewed
+            # digest with a complete window still visible in this request.
+            windows = visible_read_ranges(messages, self._check_cancelled)
+            complete = {self._resumed_reads[path, digest][0] for (path, digest, _), _ in windows
+                        if (path, digest) in self._resumed_reads}
+            rows = [row for row in rows if row["read_id"] in complete]
+            if not rows or (with_feedback and read is None):
+                return None
         elif after_investigation:
             # A command can change any file. Earlier handles and renewed summaries
             # cannot substitute for a complete source window read after it exited.
@@ -1328,7 +1347,7 @@ class Agent:
             if (not batch or batch.config is not self.config or not batch.current(self.tools)
                     or (batch.watched is not None and batch.watched != self._capture_verification())):
                 return None
-        minimum = max(2 if with_feedback and not repeated else 1, len(required))
+        minimum = max(2 if with_feedback and not (repeated or diagnostics) else 1, len(required))
         if len(current) < minimum:
             return None
         if len(current) > 1 and self.config.tool_enabled("patch_files"):
@@ -1356,6 +1375,11 @@ class Agent:
                            "command output. Commands may have changed other files. Only the listed file versions "
                            "were rechecked. No further tool results can reach you this run. ")
             approval = "Every write and independent final check still needs fresh approval. "
+        if diagnostics:
+            opening += ("The original check failed before the diagnostics. Review their results. "
+                        "Only the listed file versions were rechecked. Other files may have changed. ")
+            if not with_feedback:
+                opening += "No further tool results can reach you this run. "
         proposal = (_SMALL_EDIT if recovering_output else
                     "For a requested fix supported by observed source, propose the changes together now. ")
         advice = (
