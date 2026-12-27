@@ -119,7 +119,10 @@ class RecoveryTests(unittest.TestCase):
     def test_rejection_ceiling_survives_a_second_local_overflow_after_live_files_grow(self):
         api = "chat_completions"
         refs = ("first.txt", "second.txt")
-        for size, fits in ((18500, True), (19500, False)):
+        # Expanded schemas on the rejected request allow a larger first
+        # summary. Exercise both sides of the second recovery boundary and
+        # ensure a retry that already fits never spends another summary.
+        for size, summaries, fits in ((18500, 1, True), (19400, 2, True), (20400, 2, False)):
             with self.subTest(size=size):
                 for name in refs:
                     (self.root / name).write_bytes(b"small")
@@ -130,8 +133,9 @@ class RecoveryTests(unittest.TestCase):
                             (self.root / name).write_bytes(b"X" * size)
 
                 captured = []
-                script = [context_rejection(api), answer(api, False, text=json.dumps(report(1))),
-                          answer(api, False, text=json.dumps(report(2))), answer(api, False, text="done")]
+                script = [context_rejection(api)]
+                script.extend(answer(api, False, text=json.dumps(report(n))) for n in range(1, summaries + 1))
+                script.append(answer(api, False, text="done"))
                 with backend(api, script, captured) as url:
                     cfg = replace(self.config, base_url=url, max_context_bytes=65536, max_output=32768,
                                   reference_files=refs)
@@ -142,9 +146,9 @@ class RecoveryTests(unittest.TestCase):
                         else:
                             with self.assertRaisesRegex(ProviderError, "no longer smaller"):
                                 agent.run(messages=long_history())
-                self.assertEqual(["tools" in item["body"] for item in captured], [True, False, False] + [True] * fits)
+                self.assertEqual(["tools" in item["body"] for item in captured], [True] + [False] * summaries + [True] * fits)
                 self.assertTrue(all(row["bytes"] < captured[0]["bytes"] for row in captured[1:]))
-                self.assertEqual(agent.summary["summary"], report(2 if fits else 1))
+                self.assertEqual(agent.summary["summary"], report(summaries if fits else 1))
 
     def test_summary_and_step_limits_are_independent_and_disabled_or_default_behavior_is_preserved(self):
         for enabled, steps, limit, calls, saved in (

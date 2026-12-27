@@ -49,7 +49,7 @@ from .web_fetch import WEB_SCHEMA
 from .jobs import JOB_SCHEMA
 from .lsp import LSP_SCHEMA
 from .tools import (DISCOVERY_RESULT_BUDGET_ERROR, DISCOVERY_RESULT_FIELDS, FILE_PAGE_BUDGET_ERROR,
-                    GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
+                    COMPACT_PATCH_FILES_SCHEMA, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA,
                     SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools, configured_schema)
 from .tools import schema as tool_schema
 from .edit_batch import path_key
@@ -621,6 +621,11 @@ class Agent:
             request, _, reference_reads = self._prepare_request(list(messages), resume_step or 1)
             projected, report = self.project_context(request)
             if report["within_budget"]:
+                # The actual retry can drop optional tools and schema details
+                # to stay below the rejected wire size. Simulate that same cap
+                # before deciding whether the checkpoint is worth saving.
+                if rejected_bytes is not None:
+                    report["budget_bytes"] = min(report["budget_bytes"], rejected_bytes - 1)
                 self._finalize_request(projected, report, reference_reads=reference_reads)
             return report
 
@@ -1250,7 +1255,7 @@ class Agent:
         # Optional tools must not displace a source line, read ID or rule.
         defer_patch = bool(reference_reads or (records is not None and self.config.check_source_paths))
         schemas = self._request_schemas(messages, report, resumed_paths=resumed_paths, git=marker is True,
-                                         reserve_patch=not defer_patch)
+                                         reserve_patch=not defer_patch, compact_patch=True)
         check_reads = ()
         if step is not None:
             self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step,
@@ -1278,7 +1283,7 @@ class Agent:
                     report["focused_repair"] = True
                     return focused
             if self._patch_available(messages, resumed_paths, reads):
-                schemas = self._fit_schemas(messages, report, schemas, [PATCH_FILES_SCHEMA])
+                schemas = self._fit_schemas(messages, report, schemas, [COMPACT_PATCH_FILES_SCHEMA])
             if reads and not recovering_output:
                 self._append_advice(messages, report, schemas,
                     "\nSource in check excerpts or live references with read_id is already inspected. "
@@ -1290,7 +1295,7 @@ class Agent:
             self._append_advice(messages, report, schemas,
                 "\nNo .git marker here or above. Skip Git history/status probes unless requested or in a known nested repo.",
                 position=prompt_end)
-        return schemas
+        return self._detail_patch(messages, report, schemas)
 
     def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
                       check_reads=(), reference_reads=(), probe_reads=(), position=None, check_reason=None,
@@ -1379,7 +1384,7 @@ class Agent:
         if len(current) < minimum:
             return None
         if len(current) > 1 and not patch_retry and self.config.tool_enabled("patch_files"):
-            schemas.append(copy.deepcopy(PATCH_FILES_SCHEMA))
+            schemas.append(copy.deepcopy(COMPACT_PATCH_FILES_SCHEMA))
         if with_feedback:
             schemas.append(read)
             opening = ("\nRepeated inspection returned the same observations. Leave time to use check feedback. "
@@ -1447,7 +1452,7 @@ class Agent:
                 if refresh:
                     self._keep_resumed_reads(current[:count])
                 self._align_source_ids(messages, report, current[:count], limit=limit)
-                return schemas
+                return self._detail_patch(messages, report, schemas, limit=limit)
         if refresh:
             self._keep_resumed_reads(())
         return None
@@ -1463,7 +1468,23 @@ class Agent:
         key = path_key(PurePosixPath(first).parts)
         return any(path_key(PurePosixPath(path).parts) != key for path in paths)
 
-    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True):
+    def _detail_patch(self, messages, report, schemas, *, limit=None):
+        # Prefer actual evidence, check tools and IDs to optional schema detail.
+        for index, row in enumerate(schemas):
+            if row["function"]["name"] == "patch_files":
+                if self.config.max_session_request_bytes is not None:
+                    remaining = self.session_limits()["max_session_request_bytes"]["remaining"]
+                    if remaining is None:
+                        return schemas
+                    limit = remaining if limit is None else min(limit, remaining)
+                detailed = list(schemas)
+                detailed[index] = copy.deepcopy(PATCH_FILES_SCHEMA)
+                if self._advice_fits(messages, report, detailed, limit=limit):
+                    return detailed
+                break
+        return schemas
+
+    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True, compact_patch=False):
         if not isinstance(self.tools, Tools):
             return self.schemas
         optional = []
@@ -1471,7 +1492,7 @@ class Agent:
                 and self.tools.logs.has_memory_log()):
             optional.append(READ_LOG_SCHEMA)
         if reserve_patch and self._patch_available(messages, resumed_paths):
-            optional.append(PATCH_FILES_SCHEMA)
+            optional.append(COMPACT_PATCH_FILES_SCHEMA)
         if self.config.checks and self.config.tool_enabled("run_check"):
             optional.append(tool_schema("run_check",
                 "Request a configured check by 1-based index. Requires fresh approval; final acceptance runs independently.",
@@ -1479,7 +1500,8 @@ class Agent:
         if git:
             optional.extend(schema for schema in (GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA)
                             if self.config.model_tool_enabled(schema["function"]["name"]))
-        return self._fit_schemas(messages, report, self.schemas, optional)
+        schemas = self._fit_schemas(messages, report, self.schemas, optional)
+        return schemas if compact_patch else self._detail_patch(messages, report, schemas)
 
     def _fit_schemas(self, messages, report, schemas, optional):
         for schema in optional:
@@ -1548,8 +1570,10 @@ class Agent:
         if not self._advice_fits(messages, report, schemas):
             messages[0] = original
 
-    def _advice_fits(self, messages, report, schemas):
+    def _advice_fits(self, messages, report, schemas, *, limit=None):
         size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
+        if limit is not None and size > limit:
+            return False
         if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
                 and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
             return False
@@ -1815,7 +1839,7 @@ class Agent:
         # The next request can drop optional Git context to fit the actual page.
         # Two completed reads can make patch_files newly eligible mid-batch.
         # Fit that optional schema to the final results in _finalize_request.
-        self._request_schemas(projected, report, reserve_patch=read_costs is None)
+        self._request_schemas(projected, report, reserve_patch=read_costs is None, compact_patch=True)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
         if scopes and available < 0:
@@ -1837,7 +1861,7 @@ class Agent:
             return 0
         # Tool definitions are independent of the transcript in all three protocols.
         base = request_size(self.config, messages[:1], self.schemas, check_cancelled=self._check_cancelled)
-        return request_size(self.config, messages[:1], [*self.schemas, PATCH_FILES_SCHEMA],
+        return request_size(self.config, messages[:1], [*self.schemas, COMPACT_PATCH_FILES_SCHEMA],
                             check_cancelled=self._check_cancelled) - base
 
     def _fit_repeated_read(self, request, sent, report, pending):

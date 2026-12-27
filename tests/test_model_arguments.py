@@ -85,6 +85,40 @@ class ArgumentRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "invalid Unicode"):
             validate_message(malformed("read_file", '{"path":"\udfff"}'))
 
+    def test_duplicate_edit_fields_give_structural_repairs_without_echoing_arbitrary_keys_or_values(self):
+        from sprig_agent.model_json import edit_batch_error
+
+        for name, raw, hint in (
+            ("patch_files", '{"files":[{"path":"private","pa\\u0074h":"hidden"}]}', "files[]"),
+            ("patch_files", '{"files":[{"edits":[{"new":"private","new":"hidden"}]}]}', "edits[]"),
+            ("edit_lines", '{"read_id":"private","read_id":"hidden"}', "one file"),
+            ("edit_file", '{"old":"private","old":"hidden"}', "edits[]"),
+            ("patch_files", '{"secret-key":1,"secret-key":2}', "each object key"),
+            ("run", '{"path":"private","path":"hidden"}', "each object key"),
+        ):
+            with self.subTest(name=name, hint=hint):
+                _, value, result = tool_arguments({"name": name, "arguments": raw})
+                self.assertIsNone(value)
+                self.assertEqual(result["argument_error"], "duplicate_key")
+                self.assertIn(hint, result["error"])
+                self.assertLessEqual(len(json.dumps(edit_batch_error(result)).encode()), 256)
+                for private in ("private", "hidden", "secret-key"):
+                    self.assertNotIn(private, json.dumps(result))
+
+    def test_old_duplicate_receipts_still_omit_only_authentic_invalid_proposals(self):
+        from sprig_agent.context_edits import omit_invalid_arguments
+        intent = malformed("patch_files", '{"files":[{"path":"private","path":"hidden"}]}')
+        old = {"error": "tool arguments are not valid JSON. Use each object key only once. Propose again.",
+               "argument_error": "duplicate_key"}
+        receipt = {"role": "tool", "tool_call_id": "bad", "content": json.dumps(old)}
+        projected = omit_invalid_arguments([intent, receipt])
+        self.assertIn("invalid_arguments_omitted", json.dumps(projected))
+        self.assertNotIn("private", json.dumps(projected))
+        altered = {**receipt, "content": json.dumps({**old, "error": "invented"})}
+        self.assertNotIn("invalid_arguments_omitted", json.dumps(omit_invalid_arguments([intent, altered])))
+        valid = call("bad", "patch_files", {"files": []})
+        self.assertNotIn("invalid_arguments_omitted", json.dumps(omit_invalid_arguments([valid, receipt])))
+
     def test_null_command_and_ambiguous_arguments_block_actions_before_preflight(self):
         for body in ("null", "[]", '{"argv":[],"argv":["private"]}', '{"x":false,}'):
             with self.subTest(body=body):

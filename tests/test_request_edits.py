@@ -16,7 +16,7 @@ from sprig_agent.context import request_size
 from sprig_agent.provider import Provider
 from sprig_agent.runtime import runtime_label
 from sprig_agent.session import validate_history
-from sprig_agent.tools import PATCH_FILES_SCHEMA, Tools
+from sprig_agent.tools import COMPACT_PATCH_FILES_SCHEMA, PATCH_FILES_SCHEMA, Tools
 from tests.test_check_failures import result
 from tests.test_glob_protocols import answer, values
 from tests.test_multi_patch import offered
@@ -115,8 +115,60 @@ class RequestEditTests(unittest.TestCase):
             self.assertEqual(request_size(cfg, messages, schemas), stats["after_bytes"])
             self.assertLessEqual(stats["after_bytes"], stats["budget_bytes"])
             self.assertFalse(excerpts([row for row in history if row["role"] == "tool"]))
-            self.assertLessEqual(sum(row == PATCH_FILES_SCHEMA for row in schemas), 1)
+            self.assertLessEqual(sum(row["function"]["name"] == "patch_files" for row in schemas), 1)
             return messages, schemas
+
+    def test_nested_patch_edits_are_typed_without_displacing_evidence_or_smaller_patch_options(self):
+        from sprig_agent.tools import LINE_EDITS_SCHEMA
+
+        for api in ("chat_completions", "messages", "responses"):
+            with self.subTest(api=api):
+                cfg = replace(self.config, wire_api=api, model_commands="checks-only")
+                request, schemas = self.project(cfg)
+                schema, = [s for s in schemas if s["function"]["name"] == "patch_files"]
+                props = schema["function"]["parameters"]["properties"]["files"]["items"]["properties"]
+                self.assertEqual(props["edits"], LINE_EDITS_SCHEMA)
+                self.assertIn("one entry", schema["function"]["description"])
+                # With one byte less, trade optional schema detail for the original
+                # compact tool, not source lines, IDs, approvals or fixed checks.
+                limited, compact = self.project(cfg, ceiling=request_size(cfg, request, schemas) - 1)
+                for rows in (excerpts(limited), excerpts(request)):
+                    self.assertEqual(len({row["read_id"] for row in rows}), 2)
+                self.assertEqual([{k: v for k, v in row.items() if k != "read_id"} for row in excerpts(limited)],
+                                 [{k: v for k, v in row.items() if k != "read_id"} for row in excerpts(request)])
+                self.assertEqual([r["function"]["name"] for r in compact], [r["function"]["name"] for r in schemas])
+                self.assertIn(COMPACT_PATCH_FILES_SCHEMA, compact)
+                self.assertLess(request_size(cfg, limited, compact), request_size(cfg, request, schemas))
+
+    def test_detail_cannot_spend_the_last_session_bytes_or_trigger_compaction(self):
+        from sprig_agent.provider import Provider
+        cfg = self.config
+        messages = [{"role": "system", "content": "test"}, {"role": "user", "content": "edit"}]
+        small = [COMPACT_PATCH_FILES_SCHEMA]
+        size = request_size(cfg, messages, small)
+        full = request_size(cfg, messages, [PATCH_FILES_SCHEMA])
+        self.assertLess(size, full)
+        for limit in (full, full - 1):
+            constrained = replace(cfg, max_session_request_bytes=limit, compact_context=False)
+            with closing(Tools(constrained, self.fail)) as tools:
+                agent = Agent(constrained, Provider(constrained), tools, self.fail)
+                stats = {"before_bytes": size, "after_bytes": size, "budget_bytes": full}
+                selected = agent._detail_patch(messages, stats, small)
+                self.assertEqual(PATCH_FILES_SCHEMA in selected, limit == full)
+                self.assertEqual(request_size(cfg, messages, selected), stats["after_bytes"])
+                self.assertLessEqual(stats["after_bytes"], limit)
+        with closing(Tools(cfg, self.fail)) as tools:
+            agent = Agent(cfg, None, tools, self.fail)
+            agent.compact_context = True
+            stats = {"before_bytes": size, "after_bytes": size, "budget_bytes": cfg.max_context_bytes,
+                     "compaction_triggered": False}
+            padding = int(cfg.max_context_bytes * cfg.context_trigger_ratio) - size - 5
+            self.assertGreater(padding, 0)
+            messages[-1]["content"] += "a" * padding
+            stats["before_bytes"] = stats["after_bytes"] = request_size(cfg, messages, small)
+            before = dict(stats)
+            self.assertIs(agent._detail_patch(messages, stats, small), small)
+            self.assertEqual(stats, before)
 
     def test_optional_patch_never_displaces_source_or_rules_at_the_byte_boundary(self):
         for api in ("chat_completions", "messages", "responses"):
@@ -133,10 +185,11 @@ class RequestEditTests(unittest.TestCase):
                     self.assertIn("RULE_" + folder, short[0]["content"])
                 # Fit only the two excerpts, then allow exactly one more schema.
                 minimal, base = self.project(cfg, ceiling=request_size(cfg, short, schemas) - 1)
-                exact = request_size(cfg, minimal, [*base, PATCH_FILES_SCHEMA])
+                exact = request_size(cfg, minimal, [*base, COMPACT_PATCH_FILES_SCHEMA])
                 for gap in (0, 1):
                     messages, schemas = self.project(cfg, ceiling=exact - gap)
-                    self.assertEqual(PATCH_FILES_SCHEMA in schemas, not gap)
+                    self.assertEqual(COMPACT_PATCH_FILES_SCHEMA in schemas, not gap)
+                    self.assertNotIn(PATCH_FILES_SCHEMA, schemas)
                     self.assertEqual([row["content"] for row in excerpts(messages)], [self.original_numbered] * 2)
 
     def test_only_distinct_delivered_reads_count_toward_a_patch(self):

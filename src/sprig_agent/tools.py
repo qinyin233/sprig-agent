@@ -150,16 +150,27 @@ GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: H
                          {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
                           "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
-# patch_files always accompanies edit_lines. Describe each replacement once
-# on the wire, leaving room for the actual source and historical log pages.
-PATCH_FILES_SCHEMA = schema(
-    "patch_files", "Per path use edits as in edit_lines or patch. Preflight all, approve each. "
-    "@@ needs unique old lines.\n@@\n-old\n+new\n@@\n existing\n+added",
-    {"files": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_FILES, "items": {
-        "type": "object", "properties": {
-            "path": STRING, "read_id": STRING, "patch": STRING,
-            "edits": {**LINE_EDITS_SCHEMA, "items": {"type": "object"}}},
-        "required": ["path", "read_id"], "additionalProperties": False}}}, ["files"])
+# A compact definition can refer to edit_lines because both are offered together.
+def _patch_files_schema(*, compact):
+    if compact:
+        description = "Per path use edits as in edit_lines or patch. Preflight all, approve each. "
+        edits = {**LINE_EDITS_SCHEMA, "items": {"type": "object"}}
+        identity = STRING
+    else:
+        description = ("Use one entry per path in files[]. Combine changes within a file in edits[] or one patch. "
+                       "1-based inclusive. Use lines[] without line endings or new with original line endings. "
+                       "Preflight all, approve each. ")
+        edits = LINE_EDITS_SCHEMA
+        identity = {"type": "string", "pattern": READ_ID_PATTERN, "maxLength": 64}
+    description += "@@ needs unique old lines.\n@@\n-old\n+new\n@@\n existing\n+added"
+    item = {"type": "object", "required": ["path", "read_id"], "additionalProperties": False,
+            "properties": {"path": STRING, "read_id": identity, "patch": STRING, "edits": edits}}
+    return schema("patch_files", description,
+                  {"files": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_FILES, "items": item}}, ["files"])
+
+
+COMPACT_PATCH_FILES_SCHEMA = _patch_files_schema(compact=True)
+PATCH_FILES_SCHEMA = _patch_files_schema(compact=False)
 
 
 def configured_schema(config, template):

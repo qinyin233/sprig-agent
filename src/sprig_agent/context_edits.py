@@ -6,7 +6,7 @@ from .config import redact
 from .context_folding import historical_object
 from .edit_batch import MAX_BATCH_FILES, deferred_result
 from .json_budget import JSON_OPTIONS
-from .model_json import OMITTED_ARGUMENTS_KEY, edit_batch_error, tool_arguments
+from .model_json import OMITTED_ARGUMENTS_KEY, matches_argument_error
 from .multi_patch import patch_set
 from .revisions import valid_read_id
 from .tool_feedback import rejected_unknown_call
@@ -194,10 +194,8 @@ def omit_invalid_arguments(messages, check_cancelled=None):
                 continue
             if '"argument_error"' in content:
                 # A receipt alone must not hide valid arguments.
-                _, _, error = tool_arguments(call["function"])
-                if error and len(calls) > 1 and all(item["function"]["name"] in ("edit_file", "edit_lines") for item in calls):
-                    error = edit_batch_error(error)
-                if error is None or content != json.dumps(error, ensure_ascii=False):
+                batch = len(calls) > 1 and all(item["function"]["name"] in ("edit_file", "edit_lines") for item in calls)
+                if not matches_argument_error(call["function"], content, batch=batch):
                     continue
             elif not rejected_unknown_call(call["function"], content):
                 continue

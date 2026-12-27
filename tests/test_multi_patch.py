@@ -129,7 +129,8 @@ class MultiPatchTests(unittest.TestCase):
                     self.assertEqual(set(item["required"]), {"path", "read_id"})
                     single = specs["edit_lines"]["edits"]
                     self.assertEqual(set(single["items"]["properties"]), {"start_line", "end_line", "new", "lines"})
-                    self.assertEqual(item["properties"]["edits"], {**single, "items": {"type": "object"}})
+                    self.assertEqual(item["properties"]["edits"], single)
+                    self.assertEqual(item["properties"]["read_id"], specs["edit_lines"]["read_id"])
                     entry = dict(failed["revalidated_read"])
                     entry["edits"] = [{"start_line": 1, "end_line": 1, "lines": ['COMMAND = "new"', "", "NEXT = 1"]}]
                     return answer(protocol, stream, calls=[("mixed", "patch_files", {"files": [entries[0], entry]})])

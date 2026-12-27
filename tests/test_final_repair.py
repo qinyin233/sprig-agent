@@ -17,7 +17,7 @@ from sprig_agent.context import request_size
 from sprig_agent.provider import Provider
 from sprig_agent.runtime import runtime_label
 from sprig_agent.session import validate_history
-from sprig_agent.tools import Tools
+from sprig_agent.tools import COMPACT_PATCH_FILES_SCHEMA, PATCH_FILES_SCHEMA, Tools
 from tests.test_glob_protocols import answer
 from tests.test_native_protocols import backend
 from tests.test_tui import ScriptedProvider, call, response
@@ -545,7 +545,13 @@ class FinalRepairTests(unittest.TestCase):
             schemas = agent._focus_repair(selected, report, with_feedback=True)
             self.assertEqual(request_size(self.config, selected, schemas), report["after_bytes"])
             self.assertLess(report["after_bytes"], size)
-            tight = {"budget_bytes": report["after_bytes"] - 1, "before_bytes": size, "after_bytes": size}
+            self.assertIn(PATCH_FILES_SCHEMA, schemas)
+            reduced = [COMPACT_PATCH_FILES_SCHEMA if s == PATCH_FILES_SCHEMA else s for s in schemas]
+            minimum = request_size(self.config, selected, reduced)
+            compact = {"budget_bytes": minimum, "before_bytes": size, "after_bytes": size}
+            self.assertEqual(agent._focus_repair(copy.deepcopy(rows), compact, with_feedback=True), reduced)
+            self.assertEqual(compact["after_bytes"], minimum)
+            tight = {"budget_bytes": minimum - 1, "before_bytes": size, "after_bytes": size}
             original = copy.deepcopy((rows, tight))
             self.assertIsNone(agent._focus_repair(rows, tight, with_feedback=True))
             self.assertEqual((rows, tight), original)
