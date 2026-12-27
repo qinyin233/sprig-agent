@@ -51,6 +51,37 @@ Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显�
 
 `[agent]` 支持 `max_steps`、`timeout`、`max_output`、`stream`、`request_usage`、`read_only`、`inherit_env`、`max_context_bytes`、`compact_context`、`project_instructions`、`max_tokens`、`thinking`、`checks`。均执行现有类型、范围和组合校验；未知设置报错，不能通过配置自动批准、关闭隐私检查或绕开只读。`checks` 是 argv 数组的数组，启动参数 `--check` 替换整组；恢复会话仍核对模型、地址、工作目录、固定验收和生成参数。
 
+## 编码预设
+
+在常用机器上试用时，先离线看生效设置，再打开 TUI。
+
+```sh
+uv run --locked sprig --preset coding --show-config
+uv run --locked sprig --preset coding --tui
+```
+
+| 启用的行为 | 本次如何单独关闭 |
+| --- | --- |
+| [修改前检查新引入的语法错误](edit-syntax.md)，无法解析的旧文件仍可修复 | `--no-syntax-guard` |
+| 在预算紧张时[压缩历史](adaptive-context.md) | `--no-compact-context` |
+| [合并重复读取、把变化的步数移到请求末尾](request-efficiency.md) | `--no-deduplicate-reads`、`--no-stable-prefix` |
+| 收到明确的生成上限信号后丢弃残缺回复，在剩余步数内最多再请求一次，可能增加用量 | `--no-recover-output-limit` |
+| 仅在已有固定检查时，编辑后[询问是否运行](edit-checks.md) | `--no-check-after-edit` |
+
+预设不改变提供商、模型、请求预算、流式协议或命令权限。不会额外开启代码地图、失败源码上传、思考内容保存、基线检查或有损摘要。权限和会话绑定仍按最终生效的设置判断。没有配置验收命令时，可以先用 `--suggest-checks` 在本地查看候选。
+
+要长期使用，可在个人 `config.toml` 的第一个表之前写 `preset = "coding"`，也可以定义一个 profile。
+
+```toml
+[profiles.work]
+preset = "coding"
+
+[profiles.work.agent]
+recover_output_limit = false
+```
+
+使用 `sprig --profile work --tui` 时，此例保留其余行为并关闭生成截断恢复。只选择一个预设，顺序为命令行、所选 profile、用户顶层、默认的 `none`。预设在被选中的层展开，同层显式设置和更高层设置优先，与参数顺序无关。旧配置里显式的 `false` 也算，因此临时试用可以选 `--preset coding`。用 `--preset none` 忽略配置里的预设，仍保留逐项指定的选项。显式项目配置不能选择预设或取消可信层要求的编辑后检查。用 `--doctor` 或 `--show-config` 查看 `preset` 和各字段的 `setting_sources`。
+
 ## 离线检查
 
 `[agent].check_before_task=true` 可在模型请求前执行已有固定检查；默认关闭，要求非空 `checks`，每次执行仍需批准，完成后的验收仍独立运行。CLI 可用 `--check-before-task` / `--no-check-before-task` 覆盖，详见[任务前基线检查](baseline-workflow.md)。

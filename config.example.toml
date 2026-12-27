@@ -4,6 +4,8 @@ schema_version = 1
 provider = "agnes"
 interface = "tui"
 # profile = "review"
+# Use --preset coding for a one-off override, or put preset = "coding" under a trusted profile.
+# Explicit false values in the same layer still win.
 
 [providers.agnes]
 wire_api = "chat_completions" # chat_completions / messages / responses; see docs/provider-protocols.md

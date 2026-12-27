@@ -1099,6 +1099,14 @@
         "tui"
       ]
     },
+    "preset": {
+      "enum": [
+        "none",
+        "coding"
+      ],
+      "default": "none",
+      "description": "Trusted configuration preset. Explicit settings in the same layer take precedence."
+    },
     "providers": {
       "type": "object",
       "maxProperties": 32,
@@ -2515,6 +2523,14 @@
               "chat",
               "tui"
             ]
+          },
+          "preset": {
+            "enum": [
+              "none",
+              "coding"
+            ],
+            "default": "none",
+            "description": "Trusted configuration preset. Explicit settings in the same layer take precedence."
           }
         },
         "additionalProperties": false

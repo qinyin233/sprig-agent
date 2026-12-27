@@ -20,7 +20,7 @@ from .runtime import runtime_label, work_label
 from .session import SessionError, SessionStore, validate_history
 from .usage_ledger import UsagePersistenceError
 from .usage_limits import limit_label
-from .settings import Settings, default_config_path, initialize_config, load_settings, public_config
+from .settings import PRESETS, Settings, default_config_path, initialize_config, load_settings, public_config
 from .tools import Tools
 from .questions import terminal_questions
 from .skills import local_arguments as skill_arguments
@@ -616,6 +616,10 @@ def main(argv=None):
     configuration.add_argument("--no-config", action="store_true", help="ignore configuration files, including SPRIG_CONFIG")
     parser.add_argument("--provider", help="select a named configured provider (or SPRIG_PROVIDER)")
     parser.add_argument("--profile", help="select a trusted named profile (or SPRIG_PROFILE)")
+    parser.add_argument("--preset", choices=PRESETS,
+                        help="coding enables context compaction, read sharing, a stable prefix, syntax guard, "
+                             "one output-limit recovery within max-steps and edit checks when configured. "
+                             "Explicit CLI flags win. Use none to ignore a preset from config.")
     parser.add_argument("--project-config", type=Path, help="explicit private project TOML; request/UI preferences and tighter policy only; never auto-discovered")
     parser.add_argument("--model", help="model override (or SPRIG_MODEL)")
     parser.add_argument("--wire-api", choices=("chat_completions", "messages", "responses"), help="provider HTTP protocol")

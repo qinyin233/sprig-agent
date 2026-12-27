@@ -14,6 +14,8 @@ from .usage_limits import LIMIT_FIELDS
 
 MAX_CONFIG = 65536
 DEFAULT_URL = "https://api.openai.com/v1"
+PRESETS = ("none", "coding")
+CODING_OPTIONS = ("compact_context", "deduplicate_reads", "stable_prefix", "syntax_guard", "recover_output_limit")
 AGENT_DEFAULTS = {
     "max_steps": 20, "timeout": 30, "max_output": 16000, "stream": False,
     "read_only": False, "inherit_env": False, "max_context_bytes": 131072,
@@ -26,6 +28,7 @@ AGENT_DEFAULTS = {
 TEMPLATE = '''# Sprig user configuration. No automatic model/provider fallback.
 provider = "agnes"
 interface = "tui"
+# preset = "coding" # compact, deduplicate, stable prefix, syntax guard, one output retry and edit checks if configured
 
 [providers.agnes]
 model = "agnes-3.0-flash"
@@ -65,8 +68,8 @@ files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 
 [context]
 attachment_scan_bytes = 8388608 # total source bytes checked for explicit file snapshots, maximum 64 MiB
-deduplicate_reads = false # share overlapping search context and repeated complete reads
-stable_prefix = false # send the changing step budget as a trailing application notice
+# deduplicate_reads = false # share overlapping search context and repeated complete reads
+# stable_prefix = false # send the changing step budget as a trailing application notice
 task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
 files = [] # initial live references; small complete files refresh before requests
 
@@ -261,6 +264,8 @@ def _flatten(layer, directory):
 
 
 def _validate_layer(layer, directory):
+    if "preset" in layer and layer["preset"] not in PRESETS:
+        raise ValueError("preset must be none or coding")
     for name, fields in GROUP_FIELDS.items():
         if name == "prompts":
             from .prompt_templates import parse_templates
@@ -326,7 +331,7 @@ def _validate(data, directory, *, project=False):
     if project:
         allowed |= {"model", "profile"}
     else:
-        allowed |= {"provider", "providers", "profiles", "profile"}
+        allowed |= {"provider", "providers", "profiles", "profile", "preset"}
     _table(data, allowed, "top-level configuration")
     if "schema_version" in data and (type(data["schema_version"]) is not int or data["schema_version"] != 1):
         raise ValueError("unsupported configuration schema_version; expected 1")
@@ -413,7 +418,7 @@ def _validate(data, directory, *, project=False):
     for name, profile in profiles.items():
         if not IDENTIFIER.fullmatch(name):
             raise ValueError("invalid profile name")
-        _table(profile, {*GROUP_FIELDS, "provider", "model", "interface"}, "profile")
+        _table(profile, {*GROUP_FIELDS, "provider", "model", "interface", "preset"}, "profile")
         if "provider" in profile and (not isinstance(profile["provider"], str) or profile["provider"] not in providers):
             raise ValueError("profile provider is not defined")
         if "model" in profile and not _text(profile["model"], limit=200):
@@ -562,11 +567,33 @@ class Settings:
             sources.update({name: label for name in entries})
             if "tui_keybindings" in entries and entries["tui_keybindings"]:
                 sources["tui_keybindings"] = " + ".join(dict.fromkeys(sources["tui.keybindings." + action] for action, _ in entries["tui_keybindings"]))
+        # Select one preset, then expand it immediately before that layer's
+        # explicit options. No deferred flags, automatic commands or new schema
+        # in saved sessions. The usual binding covers the effective settings.
+        preset_source, preset = next(
+            ((label, layer["preset"]) for label, layer in (("CLI", options), ("profile", profile), ("user", self.data))
+             if layer.get("preset") is not None), ("default", "none"))
+        if preset not in PRESETS:
+            raise ValueError("preset must be none or coding")
+        sources["preset"] = preset_source
+
+        def apply_preset(label):
+            if preset == "coding" and preset_source == label:
+                entries = dict.fromkeys(CODING_OPTIONS, True)
+                # Project files cannot select commands. An explicit [] still
+                # clears lower layers, e.g. when inspecting a --use-check ID.
+                layers = options, profile.get("agent", {}), self.data.get("agent", {})
+                if next((entry["checks"] for entry in layers if entry.get("checks") is not None), ()):
+                    entries["check_after_edit"] = True
+                apply(entries, label + " preset")
+
+        apply_preset("user")
         apply(_flatten(self.data, directory), "user")
         apply(selected.get("generation", {}), "provider")
         apply(model_settings.get("generation", {}), "model")
         if "max_context_bytes" in model_settings:
             apply({"max_context_bytes": model_settings["max_context_bytes"]}, "model")
+        apply_preset("profile")
         apply(_flatten(profile, directory), "profile")
         # A trusted profile replaces a complete per-server definition by name.
         if "mcp_servers" in values:
@@ -616,6 +643,7 @@ class Settings:
             from .references import user_reference_paths
             overrides["reference_files"] = user_reference_paths(Path(options.get("workdir", ".")).expanduser().resolve(strict=True),
                                                                 overrides["reference_files"])
+        apply_preset("CLI")
         apply(overrides, "CLI")
         if options.get("_tui_stream"):
             sources["stream"] = "TUI"
@@ -652,7 +680,7 @@ class Settings:
                         provider_name=provider or None, profile_name=profile_name, credential_env_vars=tuple(sorted(names)),
                         headers=tuple(headers.items()), secret_values=tuple(sorted(secrets)), model_catalog=self.catalog(),
                         setting_sources=tuple(sorted(sources.items())), **values)
-        return config, {"provider": provider or None, "profile": profile_name, "api_key_source": source,
+        return config, {"provider": provider or None, "profile": profile_name, "preset": preset, "api_key_source": source,
                         "config_file": str(self.path) if self.path else None,
                         "project_config_file": str(self.project_path) if self.project_path else None, "interface": interface}
 

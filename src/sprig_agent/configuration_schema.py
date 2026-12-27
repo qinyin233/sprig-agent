@@ -3,6 +3,7 @@
 from .config import RESERVED_BODY_FIELDS, TOOL_NAMES, SHORTCUT_ACTIONS
 from .local_commands import COMMANDS
 from .prompt_templates import NAME_PATTERN
+from .settings import PRESETS
 from .usage_limits import MAX_LIMIT, MAX_PARALLEL_REQUESTS
 
 
@@ -144,9 +145,11 @@ def configuration_schema():
         "headers_env": {**headers, "additionalProperties": environment}, "generation": generation,
         "models": {"type": "object", "maxProperties": 64, "propertyNames": {"pattern": identifier}, "additionalProperties": model},
     }, **{"not": {"required": ["api_key", "api_key_env"]}})
-    profile = obj({**groups, "provider": text, "model": model_name, "interface": interface})
+    preset = {"enum": list(PRESETS), "default": "none",
+              "description": "Trusted configuration preset. Explicit settings in the same layer take precedence."}
+    profile = obj({**groups, "provider": text, "model": model_name, "interface": interface, "preset": preset})
     schema = obj({
-        **groups, "schema_version": {"const": 1}, "provider": text, "profile": text, "interface": interface,
+        **groups, "schema_version": {"const": 1}, "provider": text, "profile": text, "interface": interface, "preset": preset,
         "providers": {"type": "object", "maxProperties": 32, "propertyNames": {"pattern": identifier}, "additionalProperties": provider},
         "profiles": {"type": "object", "maxProperties": 32, "propertyNames": {"pattern": identifier}, "additionalProperties": profile},
     })
