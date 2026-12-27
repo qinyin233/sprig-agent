@@ -79,6 +79,15 @@ class OpenCodeTests(unittest.TestCase):
         self.assertEqual([r["success"] for r in report["operations"]], [False, True, False, True, False])
         self.assertFalse(report["acceptance_passed"])
 
+    def test_length_stops_before_any_operation_and_reports_its_cause(self):
+        raw = b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'
+        report, captured, approvals = self.execute([raw], [])
+        self.assertEqual(report["outcome"], "provider_error")
+        measurement, = report["requests"]["measurements"]
+        self.assertEqual((measurement["stream_error"], measurement["finish_reason"]), ("output_limit", "length"))
+        self.assertFalse(report["operations"])
+        self.assertFalse(approvals)
+
     def test_step_limit_precedes_another_provider_attempt(self):
         reply = call("read", "repo_read", {"filePath": "src/click/demo.py"})
         report, captured, approvals = self.execute([reply], [], max_steps=1)

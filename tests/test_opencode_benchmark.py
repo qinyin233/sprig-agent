@@ -44,9 +44,9 @@ class OpenCodeBoundaryTests(unittest.TestCase):
 
     def respond(self, name, arguments):
         reply = answer(API, True, calls=[("test", "repo_" + name, arguments)]).decode()
+        self.bridge.requests.append({"request_bytes": 1})
         with patch.object(self.bridge, 'send', return_value=reply):
             self.bridge.completion(deepcopy(self.request))
-        self.bridge.requests.append({})
 
     def test_cli_settings_limit_native_access(self):
         config = oc.settings('fixture', 'http://127.0.0.1:1234/fake', 2048)
@@ -107,9 +107,34 @@ class OpenCodeBoundaryTests(unittest.TestCase):
 
     def test_premature_stream_cannot_supply_an_operation(self):
         raw = answer(API, True, calls=[("test", "repo_run_check", {})]).decode().split("data: [DONE]")[0]
+        self.bridge.requests.append({"request_bytes": 1})
         with patch.object(self.bridge, 'send', return_value=raw), self.assertRaises(Stop):
             self.bridge.completion(self.request)
+        self.assertEqual(self.bridge.requests[-1]['stream_error'], 'incomplete_stream')
         self.assertFalse(self.bridge.pending)
+        self.assertFalse(self.approvals)
+
+    def test_failed_second_stream_clears_unspent_calls_and_only_exports_safe_categories(self):
+        for reason, code, label in (("length", "output_limit", "length"),
+                                    ("private-test", "unsupported_finish_reason", "other")):
+            with self.subTest(reason=reason):
+                self.respond('run_check', {})
+                data = {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}],
+                        "usage": {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12,
+                                  "completion_tokens_details": {"reasoning_tokens": 4}, "private-test": "never"}}
+                self.bridge.requests.append({"request_bytes": 1})
+                raw = "data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n"
+                with patch.object(self.bridge, 'send', return_value=raw), self.assertRaisesRegex(Stop, 'provider_error'):
+                    self.bridge.completion(deepcopy(self.request))
+                info = self.bridge.requests[-1]
+                self.assertEqual(info['stream_error'], code)
+                self.assertEqual(info['finish_reason'], label)
+                self.assertEqual(info['usage']['total_tokens'], 12)
+                self.assertEqual(info['token_details'], {'reasoning_output_tokens': 4})
+                self.assertNotIn('private-test', repr(info))
+                self.assertNotIn('never', repr(info))
+                with self.assertRaises(Stop):
+                    self.call('run_check', {})
         self.assertFalse(self.approvals)
 
     def test_oversized_and_private_payload_fail_before_pacing(self):

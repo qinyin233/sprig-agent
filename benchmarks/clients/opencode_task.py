@@ -16,6 +16,7 @@ import time
 from probe_child import environment
 from repository_broker import Broker, Client, Stop, run_client
 from sprig_agent.cli import approve
+from sprig_agent.metrics import RequestMeasurement
 from sprig_agent.model_json import model_json
 from sprig_agent.provider import ProviderError
 from sprig_agent.streaming import complete_stream
@@ -97,15 +98,27 @@ class OpenCodeBroker(Broker):
         if self.started is None:
             self.started = time.perf_counter()
         self.request_usage = body.get("stream_options", {}).get("include_usage") is True
+        # A new assistant turn supersedes any unspent tool intents, even
+        # when the stream below is truncated or cannot be decoded.
+        self.pending.clear()
         raw = self.send(body).encode()
+        record = self.requests[-1]
+        stats = RequestMeasurement(streamed=True)
+        stats.begin(record["request_bytes"])
         try:
             # Only complete responses can supply a tool. The native loop receives
             # the original event bytes. No proposed command is interpreted here.
-            message = complete_stream(BytesIO(raw), None, cfg.secrets)
+            message = complete_stream(BytesIO(raw), None, cfg.secrets,
+                                      on_usage=stats.observe_usage, on_finish=stats.observe_finish)
             self.pending = Counter(_call(c["function"]["name"], model_json(c["function"]["arguments"]))
                                    for c in message.get("tool_calls", ()))
-        except (ProviderError, ValueError, TypeError):
+        except (ProviderError, ValueError, TypeError, RecursionError) as error:
+            record["stream_error"] = error.code if isinstance(error, ProviderError) else "invalid_response"
             raise Stop("provider_error") from None
+        finally:
+            record["finish_reason"] = stats.finish_reason
+            record["usage"] = stats.finish()["usage"]
+            record["token_details"] = stats.token_details
         self.ended = not self.pending
         return raw
 

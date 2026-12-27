@@ -22,6 +22,12 @@ OpenCode 负责原生系统提示、模型循环、会话历史和 MCP 调度。
 - 流式响应经过完整性校验后原样交给 CLI。MCP 调用名和参数必须与当次模型输出中的提案逐项匹配，仅能消费一次。读取上限 2000 行，结果最多 16000 字节。编辑和写入都需已读、未变的现有源文件，并完整审阅实际差异。无法修改测试、替换检查器或自定命令。固定检查不接收任何参数。
 - 真实请求次数、请求字节、HTTP 耗时、操作类型、批准等待与独立验收分别记录。保留失败、拒绝和用尽预算的记录。报告含模型标识和服务地址，原始报告仅供本机使用。比较时核对任务、夹具和检查器摘要。独立复验通过也不等于客户端已在预算内交付。
 
+### 读懂失败记录
+
+单次请求的 `success` 只表示 HTTP 传输和响应体检查成功。流式响应必须完整结束，工具才有资格执行。若流解析失败，`outcome` 仍为 `provider_error`，对应请求的 `stream_error` 能区分输出上限 `output_limit`、提前断流 `incomplete_stream` 和其他已知错误。新一轮开始后，上一轮尚未消费的工具提案会失效。没有这些细分字段的历史报告无法追溯确定具体原因。
+
+只记录白名单中的 `finish_reason`、供应商提供且通过数值检查的 `usage` 和 `token_details`。缺失或相互矛盾的数值视为未知。推理与缓存计数包含在相应的输出或输入中，不重复累加。没有报告用量也不会根据字节数倒推。
+
 ### 源码依据
 
 本实现按版本 [v1.18.34](https://github.com/anomalyco/opencode/tree/aec0b9a6d8898f68f923aaf08b7306d931fd9d76) 阅读并验证。启动时由 [CLI](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/cli/cmd/run.ts#L416-L447) 处理输入，通过[临时配置](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/config/config.ts#L482-L489)接入兼容接口。[工具可见性](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/permission/index.ts#L204-L220)和 [MCP 客户端](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/mcp/index.ts)决定可调用的工具。[系统环境提示](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/session/system.ts#L69-L84)会写入工作目录，因此在发出前替换。对照只反映此受控配置，不能推断默认 OpenCode 在任意项目中的表现。
