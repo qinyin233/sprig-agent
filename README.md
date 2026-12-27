@@ -23,7 +23,7 @@ uv run --locked sprig --tui --workdir .
 | 编辑前拦住新引入的语法错误 | 启动时加 [`--syntax-guard`](docs/edit-syntax.md#写入前语法保护)，仍需审核通过检查的差异 |
 | 处理合并冲突 | 输入 [`/resolve src/worker.py`](docs/conflict-resolution.md)，逐块选择并预览，批准后写入，不自动暂存 |
 
-**命令默认以当前用户权限运行。** 即使指定了工作目录，获准的命令仍可能访问目录外的文件和网络。请先检查[确认流程](#确认流程)和可选的 [Linux 命令隔离](docs/command-sandbox.md)。
+**命令默认以当前用户权限运行。** 即使指定了工作目录，获准的命令仍可能访问目录外的文件和网络。请先检查[确认流程](#确认流程)。可选 [Linux 命令隔离](docs/command-sandbox.md) 或 [Windows AppContainer 只读副本检查](docs/windows-command-checks.md)。
 
 <details>
 <summary>查看全部功能与专题文档</summary>
@@ -517,7 +517,7 @@ uv run python scripts/live-tui-smoke.py
 
 ## 范围与限制
 
-- `run` 没有操作系统级隔离，可能访问工作目录之外的文件、网络或其他环境变量中的秘密。程序会移除子进程环境中的 API 密钥变量，并遮盖已知密钥的原文；这不等于能检测或隐藏任意秘密
+- `run` 默认未启用操作系统级隔离，可能访问工作目录之外的文件、网络或其他环境变量中的秘密。程序会移除子进程环境中的 API 密钥变量，并遮盖已知密钥的原文。请勿假定所有秘密都能被检测或隐藏
 - 文件工具的路径检查不构成面对恶意并发文件修改、硬链接或任意命令的完整安全边界。需要隔离时，请另外使用受限账户或容器
 - 支持文本与静态图片输入、普通 function tools、MCP HTTP/stdio 和公开网页文本读取；尚无 PDF/音频、浏览器操作或多代理；上下文压缩需要用户明确启用
 - `--max-steps` 限制循环步数，`--max-context-bytes` 限制发送大小；均不是精确 token / 费用预算，也不保证适合每个模型的上下文窗口

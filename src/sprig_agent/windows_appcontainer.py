@@ -4,16 +4,27 @@ from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
+import shutil
+import tempfile
 import time
 import uuid
 
-from .windows import PTR, SecurityAttributes, api, checked, close_handle, kernel, local_free, security, user_sid
+from .filesystem import Directory
+from .windows import (PTR, SecurityAttributes, api, checked, close_handle, kernel, local_free,
+                      private_directory, security, user_sid)
 
 userenv = c.WinDLL("userenv", use_last_error=True)
 create_profile = api(userenv, "CreateAppContainerProfile", c.c_long, w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, PTR,
                      w.DWORD, c.POINTER(PTR))
 delete_profile = api(userenv, "DeleteAppContainerProfile", c.c_long, w.LPCWSTR)
 free_sid = api(security, "FreeSid", PTR, PTR)
+drive_type = api(kernel, "GetDriveTypeW", w.UINT, w.LPCWSTR)
+
+
+def require_local(path):
+    # A mapped network drive can look like an ordinary drive-letter path.
+    if not path.is_absolute() or path.drive.startswith("\\") or drive_type(path.anchor) not in (3, 6):
+        raise ValueError("AppContainer requires a fixed local drive or RAM disk")
 
 
 class _Capabilities(c.Structure):
@@ -105,14 +116,46 @@ def verify(process, box):
         close_handle(token)
 
 
+def folder_path(kind):
+    folder = api(c.WinDLL("shell32", use_last_error=True), "SHGetFolderPathW", c.c_long,
+                 w.HWND, c.c_int, w.HANDLE, w.DWORD, w.LPWSTR)
+    value = c.create_unicode_buffer(260)
+    if folder(None, kind, None, 0, value) != 0 or not Path(value.value).is_absolute():
+        raise OSError("cannot locate AppContainer system folder")
+    return Path(value.value)
+
+
 def environment():
     """Windows needs LocalAppData to construct the per-profile environment."""
     directory = api(kernel, "GetSystemWindowsDirectoryW", w.UINT, w.LPWSTR, w.UINT)
-    folder = api(c.WinDLL("shell32", use_last_error=True), "SHGetFolderPathW", c.c_long,
-                 w.HWND, c.c_int, w.HANDLE, w.DWORD, w.LPWSTR)
-    windows, local = c.create_unicode_buffer(32768), c.create_unicode_buffer(260)
-    if not 0 < directory(windows, len(windows)) < len(windows) or folder(None, 0x1c, None, 0, local) != 0:
+    windows = c.create_unicode_buffer(32768)
+    if not 0 < directory(windows, len(windows)) < len(windows):
         raise OSError("cannot locate Windows AppContainer system paths")
     system = Path(windows.value) / "System32"
     return {"SystemRoot": windows.value, "WINDIR": windows.value, "PATH": str(system),
-            "COMSPEC": str(system / "cmd.exe"), "LOCALAPPDATA": local.value}
+            "COMSPEC": str(system / "cmd.exe"), "LOCALAPPDATA": str(folder_path(0x1c))}
+
+
+@contextmanager
+def staging(workspace):
+    """A new owner-only parent. Grants are limited to its read-only children."""
+    temporary = Path(tempfile.gettempdir())
+    require_local(temporary)
+    parent = temporary.resolve(strict=True)
+    require_local(parent)
+    if parent.is_relative_to(workspace):
+        raise ValueError("AppContainer needs a local temporary directory outside the workspace")
+    with Directory(parent):
+        name = "sprig-check-" + uuid.uuid4().hex
+        target = parent / name
+        private_directory(target)
+        with Directory(target) as opened:
+            identity = opened.identity()
+            try:
+                yield target
+            finally:
+                with Directory(target) as current:
+                    if current.identity() != identity or target.resolve(strict=True) != target:
+                        raise OSError("AppContainer staging directory changed. Cleanup refused.")
+                opened.close()
+                shutil.rmtree(target)

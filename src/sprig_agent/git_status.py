@@ -373,7 +373,7 @@ def _observe(tools, scope, *, staged=None, side=None):
                ("GIT_ATTR_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0"),
                ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_ALLOW_PROTOCOL", ""),
                ("GIT_NO_LAZY_FETCH", "1"), ("GIT_OBJECT_DIRECTORY", str(objects)))
-        isolated = replace(config, command_sandbox="off", sandbox_read_dirs=(), inherit_env=False,
+        isolated = replace(config, command_sandbox="off", sandbox_read_dirs=(), sandbox_sources=(), inherit_env=False,
                            env_allowlist=(), command_env=env, max_output=cap, command_output_limit=cap,
                            command_log_dir=None)
         runner = Tools(isolated, confirm, tools.cancel_event)

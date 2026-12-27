@@ -3227,6 +3227,8 @@ class Tools:
                 or not math.isfinite(seconds) or not 0 < seconds <= maximum):
             raise ToolError(f"command timeout must be positive and at most {maximum:g} seconds; omit timeout to use that configured limit")
         parts = self._parts(cwd)
+        if self.config.command_sandbox == "appcontainer" and (background or backup is not _MISSING):
+            raise ToolError("AppContainer checks use read-only snapshots without background execution or backups")
         with ExitStack() as directories:
             pinned, cwd_chain = directories.enter_context(self._command_directory(parts))
             observation = None
@@ -3241,6 +3243,9 @@ class Tools:
         sandbox = None
         if config.command_sandbox == "bubblewrap":
             sandbox = Sandbox(config, self.root, pinned, self.policy, self._check_cancelled)
+        elif config.command_sandbox == "appcontainer":
+            from .appcontainer import AppContainerSandbox
+            sandbox = AppContainerSandbox(self, parts, argv)
         directory = pinned.path
         rules = self.instructions.prepare_action(parts)
         output_limit = self.config.command_output_limit or self.config.max_output
@@ -3343,8 +3348,13 @@ class Tools:
             from .windows import run_command
             try:
                 with launch as command:
+                    options = {}
+                    if command.container is not None or self.config.command_sandbox == "appcontainer":
+                        if command.container is None or self.config.command_sandbox != "appcontainer":
+                            raise ToolError("AppContainer launch policy changed. Request fresh approval.")
+                        options["container"] = command.container
                     result = run_command(command.argv, command.cwd, command.env, seconds, output_limit,
-                                         self.cancel_event, emit_chunk)
+                                         self.cancel_event, emit_chunk, **options)
             finally:
                 self.read_versions.clear()
             return self._finish_foreground(result, stream, preview, capture, memory_generation)

@@ -2866,7 +2866,7 @@ class SprigApp(App[int]):
             elif identity == "revise":
                 self.choose_revision()
             elif identity in {"diff", "git"}:
-                if identity == "diff" and self.config.command_sandbox == "bubblewrap":
+                if identity == "diff" and self.config.command_sandbox != "off":
                     self.append("\n命令隔离下请用 /diff [--staged|--base|--ours|--theirs] 文件路径。\n")
                 else:
                     self.start(local=("run", {"argv": ["git", "diff", "--", "."]}) if identity == "diff" else ("git_status", {}))

@@ -31,6 +31,7 @@ class Launch:
     cwd: Path
     env: dict
     pass_fds: tuple
+    container: object = None
 
 
 def identity(info):

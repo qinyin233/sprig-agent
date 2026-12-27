@@ -216,6 +216,11 @@ class Agent:
                     schema["function"]["description"] = (
                         "Approve argv in the configured Linux sandbox. Host environment and network are blocked. "
                         "Use existing local dependencies. Omit timeout for the configured cap.")
+                elif config.command_sandbox == "appcontainer":
+                    schema["function"]["description"] = (
+                        "Approved foreground check in a Windows AppContainer. Uses a read-only copy of selected "
+                        "workspace sources and a fresh profile. Python has only the standard library.")
+                    schema["function"]["parameters"]["properties"].pop("backup", None)
                 schema["function"]["parameters"]["properties"]["timeout"]["maximum"] = config.timeout
                 if background_jobs:
                     schema["function"]["parameters"]["properties"]["background"] = {"type": "boolean"}
@@ -759,6 +764,10 @@ class Agent:
                 "Only run_check by index may request a command, when offered.")
         elif self.config.command_sandbox == "bubblewrap":
             prompt = prompt.replace("run is NOT sandboxed.", "run requires the configured Linux sandbox.")
+        if self.config.command_sandbox == "appcontainer":
+            prompt = prompt.replace("run is NOT sandboxed.", "run requires a Windows AppContainer.")
+            prompt += ("\nChecks use a Windows AppContainer with selected read-only source copies. Use relative paths. "
+                       "No workspace writes, installed Python packages or network capabilities are provided.")
         if self.config.response_language:
             prompt += ("\nPreferred response language (JSON string): " + json.dumps(self.config.response_language, ensure_ascii=False)
                        + ". Use this language for explanations unless the user requests otherwise; preserve code and identifiers.")

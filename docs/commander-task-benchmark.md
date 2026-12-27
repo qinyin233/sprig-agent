@@ -28,6 +28,12 @@ uv run --locked python -I -B scripts/benchmark-repository-task.py --repository c
 
 `--fetch` 获取固定公开归档并校验。四个任务可共用同一份私有下载。`--self-test` 仅在一次性目录内执行这两份固定源码的校准，无需 API 密钥。`--prepare 新目录` 只准备输入、任务文本和独立检查器，不会启动候选代码或访问模型。
 
+原生 Windows 还可以对同一份已下载的输入运行 [AppContainer 检查](windows-command-checks.md)。脚本对两个版本逐次请求批准，仅验证组合任务的计数和退出状态。它显式使用 Node 的 [模块路径选项](https://nodejs.org/api/cli.html#--preserve-symlinks-main)，避免为解析入口读取盘符根目录。2026-12-27 本地 Node 24.11.1 使用每份 15 个文件的只读副本，得到 57/66 和 66/66，均无跳过。
+
+```powershell
+uv run --locked python -I -B scripts/check-appcontainer-commander.py --fixture ../commander-pinned
+```
+
 如需真实运行，必须使用进程中已有的凭据，另行通过 `--model` 与 `--base-url` 指定同一受信任的模型和服务。示例使用 8 次模型请求上限、每次 4096 输出 token 和 131072 请求字节。
 
 ```sh

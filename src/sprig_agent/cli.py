@@ -603,7 +603,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                         result = agent.tools.execute("git_diff", diff_arguments(task[6:]))
                     elif task == "/diff":
                         result = ({"error": "use /diff [--staged|--base|--ours|--theirs] PATH with command isolation"}
-                                  if agent.config.command_sandbox == "bubblewrap"
+                                  if agent.config.command_sandbox != "off"
                                   else agent.tools.execute("run", {"argv": ["git", "diff", "--", "."]}))
                     else:
                         result = agent.tools.execute("git_status", {"path": task[5:]} if task.startswith("/git ") else {})
@@ -937,6 +937,8 @@ def main(argv=None):
         emit(f"Sprig | model: {config.model} | endpoint: {config.base_url} | workdir: {config.workdir}")
         protection = ("The run tool requires the Linux bubblewrap sandbox. MCP, LSP and the external editor use separate policies."
                       if config.command_sandbox == "bubblewrap" else
+                      "Commands require a Windows AppContainer and selected read-only copies. Git inspection, MCP, LSP and external editors use separate policies."
+                      if config.command_sandbox == "appcontainer" else
                       "Commands are NOT sandboxed and may access outside files/network.")
         emit(f"Prompts and tool results are sent to this endpoint. {protection} Writes and commands require approval.")
         if config.model_commands == "checks-only":

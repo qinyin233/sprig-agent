@@ -234,6 +234,7 @@ class Config:
     command_sandbox: str = "off"
     model_commands: str = field(default="ask", kw_only=True)
     sandbox_read_dirs: tuple = ()
+    sandbox_sources: tuple = field(default=(), kw_only=True)
     _runtime_credentials: RuntimeCredentials = field(default_factory=RuntimeCredentials, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -243,8 +244,8 @@ class Config:
             limit = getattr(self, key)
             if limit is not None and (type(limit) is not int or not 0 <= limit <= MAX_LIMIT):
                 raise ValueError(f"agent.{key} must be an integer between 0 and {MAX_LIMIT}")
-        if self.command_sandbox not in ("off", "bubblewrap"):
-            raise ValueError("execution.command_sandbox must be off or bubblewrap")
+        if self.command_sandbox not in ("off", "bubblewrap", "appcontainer"):
+            raise ValueError("execution.command_sandbox must be off, bubblewrap or appcontainer")
         if self.model_commands not in ("ask", "checks-only"):
             raise ValueError("execution.model_commands must be ask or checks-only")
         if type(self.background_enabled) is not bool:
@@ -566,6 +567,13 @@ class Config:
             raise ValueError("execution.sandbox_read_dirs requires at most eight credential-free paths")
         if self.sandbox_read_dirs and self.command_sandbox != "bubblewrap":
             raise ValueError("execution.sandbox_read_dirs requires the bubblewrap command sandbox")
+        if self.command_sandbox == "appcontainer":
+            from .appcontainer import validate_sources
+            validate_sources(self.sandbox_sources, self.secrets)
+            if self.background_enabled or self.inherit_env or self.env_allowlist or self.command_env:
+                raise ValueError("AppContainer requires foreground commands without custom or inherited environment")
+        elif self.sandbox_sources != ():
+            raise ValueError("execution.sandbox_sources requires the appcontainer command sandbox")
         object.__setattr__(self, "sandbox_read_dirs", tuple(dict.fromkeys(
             Path(path).expanduser().absolute() for path in self.sandbox_read_dirs)))
         from .references import reference_paths
@@ -714,6 +722,8 @@ class Config:
         if self.command_sandbox != "off":
             binding["command_sandbox"] = self.command_sandbox
             binding["sandbox_read_dirs"] = [str(path) for path in self.sandbox_read_dirs]
+            if self.sandbox_sources:
+                binding["sandbox_sources"] = list(self.sandbox_sources)
         if self.headers:
             binding["header_names"] = sorted(name.lower() for name, _ in self.headers)
         if self.api_key_header != "Authorization" or self.api_key_scheme != "bearer":

@@ -148,7 +148,7 @@ GROUP_FIELDS = {
     "agent": set(AGENT_DEFAULTS), "generation": set(GENERATION_FIELDS), "tools": set(TOOL_NAMES),
     "files": {"exclude"}, "execution": {"inherit_env", "timeout", "max_output", "output_limit", "env_allowlist", "env",
                                          "background", "background_timeout", "model_commands", "command_sandbox", "sandbox_read_dirs",
-                                         "explore", "explore_parallelism"},
+                                         "sandbox_sources", "explore", "explore_parallelism"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
                 "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "files", "reference_budget_fallback",
@@ -212,6 +212,8 @@ def _flatten(layer, directory):
     values.update({name: execution[name] for name in ("inherit_env", "timeout", "max_output", "model_commands", "command_sandbox") if name in execution})
     if "sandbox_read_dirs" in execution:
         values["sandbox_read_dirs"] = tuple(directory / Path(path).expanduser() for path in execution["sandbox_read_dirs"])
+    if "sandbox_sources" in execution:
+        values["sandbox_sources"] = tuple(execution["sandbox_sources"])
     if "output_limit" in execution:
         values["command_output_limit"] = execution["output_limit"]
     if "background" in execution:
@@ -287,6 +289,9 @@ def _validate_layer(layer, directory):
     if "sandbox_read_dirs" in execution and (not isinstance(execution["sandbox_read_dirs"], list)
             or any(not _text(path) for path in execution["sandbox_read_dirs"])):
         raise ValueError("execution sandbox_read_dirs must be an array of paths")
+    if "sandbox_sources" in execution and (not isinstance(execution["sandbox_sources"], list)
+            or any(not _text(item) for item in execution["sandbox_sources"])):
+        raise ValueError("execution sandbox_sources must be an array of workspace paths")
     if "exclude" in layer.get("files", {}) and not isinstance(layer["files"]["exclude"], list):
         raise ValueError("files exclude must be an array")
     if "files" in layer.get("instructions", {}) and not isinstance(layer["instructions"]["files"], list):
@@ -550,7 +555,7 @@ class Settings:
         sources = {name: "default" for name in {*AGENT_DEFAULTS, *GENERATION_FIELDS, *TRANSPORT_FIELDS,
                     *TUI_FIELDS.values(), "instruction_files", "response_language", "excluded_paths",
                     "session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "env_allowlist", "command_env",
-                    "model_commands", "command_sandbox", "sandbox_read_dirs", "explore_enabled", "explore_parallelism",
+                    "model_commands", "command_sandbox", "sandbox_read_dirs", "sandbox_sources", "explore_enabled", "explore_parallelism",
                     "session_max_age_days", "session_max_count", "command_output_limit", "background_enabled", "background_timeout", "prompt_templates", "editor_command", "editor_timeout", *CONTEXT_FIELDS.values()}}
         def apply(entries, label):
             if "prompt_templates" in entries:
@@ -740,6 +745,7 @@ def public_config(config, metadata):
             "execution": {"env_allowlist": config.env_allowlist, "env_names": [name for name, _ in config.command_env],
                           "model_commands": config.model_commands,
                           "command_sandbox": config.command_sandbox, "sandbox_read_dirs": [str(path) for path in config.sandbox_read_dirs],
+                          "sandbox_sources": list(config.sandbox_sources),
                           "max_output": config.max_output, "output_limit": config.command_output_limit or config.max_output},
             "storage": {"session_dir": str(config.session_dir) if config.session_dir else None,
                         "change_history_dir": str(config.change_history_dir) if config.change_history_dir else None,

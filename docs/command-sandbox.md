@@ -1,5 +1,7 @@
 # Linux 命令隔离
 
+使用原生 Windows 时，可对选定的文本源码执行 [AppContainer 只读检查](windows-command-checks.md)。两种模式的文件范围和写入行为不同。
+
 把下面的设置放入可信用户的 `config.toml` 或 profile。
 
 ```toml
