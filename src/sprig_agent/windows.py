@@ -576,9 +576,11 @@ class StdioProcess:
                         setattr(self, name, None)
 
 
-def run_command(argv, directory, env, seconds, cap, cancel_event=None, on_output=None):
+def run_command(argv, directory, env, seconds, cap, cancel_event=None, on_output=None, *, container=None):
     """Create directly in a kill-on-close Job Object; bound output without threads."""
     program = argv[0]
+    if container is not None and not Path(program).is_absolute():
+        raise ValueError("AppContainer commands require a resolved executable")
     if os.path.dirname(program) and not os.path.isabs(program):
         program = str(Path(directory) / program)
     executable = shutil.which(program, path=env.get("PATH"))
@@ -616,13 +618,18 @@ def run_command(argv, directory, env, seconds, cap, cancel_event=None, on_output
                 checked(duplicate(current, handle, current, c.byref(child), 0, True, 2))
                 inherited.append(child.value)
         size = SIZE()
-        init_attributes(None, 2, 0, c.byref(size))
+        count = 3 if container is not None else 2
+        init_attributes(None, count, 0, c.byref(size))
         attributes = c.create_string_buffer(size.value)
-        checked(init_attributes(attributes, 2, 0, c.byref(size)))
+        checked(init_attributes(attributes, count, 0, c.byref(size)))
         jobs = (w.HANDLE * 1)(job)
         handles = (w.HANDLE * 2)(*inherited)
         checked(update_attributes(attributes, 0, 0x2000D, jobs, c.sizeof(jobs), None, None))
         checked(update_attributes(attributes, 0, 0x20002, handles, c.sizeof(handles), None, None))
+        flags = 0x08000000 | 0x00080000 | 0x400
+        if container is not None:
+            container.attributes(update_attributes, attributes)
+            flags |= 4  # CREATE_SUSPENDED until the token matches the approved container.
         startup = StartupEx()
         startup.info.size = c.sizeof(startup)
         startup.info.flags = 0x101  # USESTDHANDLES | USESHOWWINDOW (hidden)
@@ -631,8 +638,15 @@ def run_command(argv, directory, env, seconds, cap, cancel_event=None, on_output
         startup.attributes = c.cast(attributes, PTR)
         environment = c.create_unicode_buffer("\0".join(f"{key}={value}" for key, value in sorted(env.items(), key=lambda item: item[0].upper())) + "\0\0")
         checked(create_process(executable, c.create_unicode_buffer(command), None, None, True,
-                               0x08000000 | 0x00080000 | 0x400, environment, str(directory),
+                               flags, environment, str(directory),
                                c.byref(startup), c.byref(process)))
+        if container is not None:
+            from .windows_appcontainer import verify
+            verify(process.process, container)
+            if cancel_event is not None and cancel_event.is_set():
+                raise KeyboardInterrupt
+            if api(kernel, "ResumeThread", w.DWORD, w.HANDLE)(process.thread) != 1:
+                raise OSError("could not start the verified AppContainer process")
         close_handle(process.thread)
         process.thread = None
         for handle in inherited:
