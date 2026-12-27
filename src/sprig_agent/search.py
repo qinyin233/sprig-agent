@@ -381,6 +381,44 @@ class FileGlob:
         return self.parts[-1] == "**" and len(parts) in possible
 
 
+class SharedSearchContext:
+    """Keep the union of adjacent physical windows, including after a page shrinks."""
+
+    def __init__(self):
+        self.trailing = {}
+
+    @staticmethod
+    def propose(rows, row):
+        # Windows arrive in line order, with one radius, from one verified
+        # snapshot per path. Only the last accepted row can overlap a new one.
+        if not rows or rows[-1]["path"] != row["path"]:
+            return None, row
+        prev = rows[-1]
+        gap = row["line"] - prev["line"] - 1
+        before = row["before"]
+        keep = max(0, gap - len(prev["after"]))
+        if keep < len(before):
+            row = {**row, "before": before[len(before) - keep:]}
+        if gap < len(prev["after"]):
+            return {**prev, "after": prev["after"][:gap]}, row
+        return None, row
+
+    def shorten(self, rows, shortened):
+        # Only commit after the next match fits. Earlier rows never borrow
+        # lines from an oversized hit that might be skipped.
+        prev = rows[-1]
+        self.trailing[prev["path"], prev["line"]] = prev["after"]
+        rows[-1] = shortened
+
+    def restore_tail(self, rows):
+        if rows:
+            last = rows[-1]
+            after = self.trailing.get((last["path"], last["line"]))
+            if after is not None:
+                rows[-1] = {**last, "after": after}
+        return rows
+
+
 def matching_lines(text, query, ignore_case, context, check_cancelled, matcher=None, *, start_line=1):
     """Preserve physical CR/LF lines with bounded look-behind and pending matches."""
     needle = query.casefold() if ignore_case else query

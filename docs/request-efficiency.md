@@ -12,13 +12,21 @@ deduplicate_reads = true
 stable_prefix = false
 ```
 
-- **接近上下文上限**时优先试 `deduplicate_reads`。它按请求重新计算，独立于 `compact`。只有重复较多才会缩短旧结果。
+- **接近上下文上限**时优先试 `deduplicate_reads`。它能合并一页搜索结果里重叠的上下文。对于多次完整读文件，它按请求重新计算，独立于 `compact`。只有重复较多才会缩短旧结果。
 - **服务支持前缀缓存**时先单独试 `stable_prefix`。它把每轮步数和可选进度提醒放到末尾的应用提示。内容明确标明没有新任务或批准。对 Chat Completions 和 Responses，这是末尾的用户角色文本。Messages 会按协议将相邻用户内容合并，工具结果仍在提醒前。若供应商不接受这种消息排列，请关闭此项。
 - **两个开关一起用**也能缩短请求，但一旦更改早先的读取，前缀会从那里分叉。固定规则、用户指引、工具列表、版本复核、后台状态、摘要和历史压缩都可能改变前缀。具体效果取决于请求与供应商。可对照 [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) 和 [DeepSeek](https://api-docs.deepseek.com/guides/kv_cache) 的缓存说明。
 
 在终端运行 `/context`，启用任一项后可以查看 `trailing_budget`、`shared_reads` 和 `shared_read_bytes_saved`。最后一项只计算重复读取节省的编码字节。预览按下一次提交计算，后续工具和引导仍会改变请求。两项开关都不会修改执行权限、增加请求轮数或更换模型。
 
-## 去重的边界
+## 同页搜索结果
+
+用 `grep` 或 `search` 请求 `content` 模式和正数 `context` 时，`shared_context` 表示这页共用的上下文半径。每个命中仍有文件路径、物理行号和完整行文本。`before` 紧接在这一行前面，`after` 紧接在它后面。相邻命中已经展示过的行不再重复。比如第 4、5 行都命中、半径为 2，就能从两条记录依次读到第 2–7 行。相同文本出现在两个位置时仍会展示两次。
+
+只有新命中能放入结果时才会合并。如果项目指令挤占请求预算，最后一个保留命中的后文会恢复。权限、文件检查、每文件匹配上限和编辑时的版本验证均照常生效。会话保存当时生成的这页结果，切换设置不会重写历史。`shared_read_bytes_saved` 只计跨消息的文件读取。
+
+可用 `uv run --locked python -m unittest tests.test_shared_search -v` 复核。在 100 行连续匹配的 `dense.py` 上，`context=2`、输出上限 16000 字节，关闭时返回 66 条命中，开启时返回 100 条且保留文件版本。该例衡量单页信息量，实际收益取决于路径、命中间隔和可用的上下文。
+
+## 多次读文件的边界
 
 可用 [`/usage` 的缓存明细](request-usage.md)对照实际服务返回的用量。缺失或相互矛盾的数值保持未知。
 

@@ -49,7 +49,8 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import DuplicateBOM, LineEndingFailure, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
-                     MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, declarations_for_hits,
+                     MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, SharedSearchContext,
+                     declarations_for_hits,
                      enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
                      normalize_read_ranges, ranges_before_eof, search_pages, window_reader)
 from .syntax import IndexUnavailable, first_parse_error
@@ -1127,7 +1128,7 @@ class Tools:
         content = json.dumps(redact(result, self.config.secrets), ensure_ascii=False)
         return encoded_size(redact(content, self.config.secrets))
 
-    def _fit_discovery_result(self, result, field, budget, *, error=DISCOVERY_RESULT_BUDGET_ERROR):
+    def _fit_discovery_result(self, result, field, budget, *, error=DISCOVERY_RESULT_BUDGET_ERROR, shared=None):
         if self._result_wire_size(result) <= budget:
             return result
         rows = result[field]
@@ -1137,7 +1138,10 @@ class Tools:
             return self._result_wire_size(candidate) <= budget
 
         def prefix(count):
-            return {**narrowed, field: rows[:count]}
+            subset = rows[:count]
+            if shared:
+                shared.restore_tail(subset)
+            return {**narrowed, field: subset}
 
         selected = self._largest_prefix(0, len(rows) - 1, prefix, fits)
         if selected is None:
@@ -1770,6 +1774,10 @@ class Tools:
                   "files_read": 0, "bytes_read": 0, "entries_scanned": 0}
         if output_mode != "content":
             result["output_mode"] = output_mode
+        shared = None
+        if output_mode == "content" and context and self.config.deduplicate_reads:
+            shared = SharedSearchContext()
+            result["shared_context"] = context
         if regex:
             result["timed_out"] = False
         capped_content = output_mode == "content" and matches_per_file is not _MISSING
@@ -1804,15 +1812,33 @@ class Tools:
 
         def add_record(record):
             nonlocal remaining, wire_remaining, stopped
+            shortened = None
+            if shared:
+                shortened, record = shared.propose(result[field], record)
+            if output_mode == "content":
+                # Reject very large lines before encoding. The preceding row
+                # can only return bytes it already spent on its trailing lines.
+                chars = len(record["text"])
+                if context:
+                    chars += sum(map(len, record["before"])) + sum(map(len, record["after"]))
+                if chars > (self.config.max_output if shortened else remaining):
+                    return False
             size = self._search_result_size(record) + 2
             # The record's outer quotes account for the comma and space between entries.
             wire_size = None if wire_remaining is None else self._result_wire_size(record)
+            if shortened:
+                previous = result[field][-1]
+                size += self._search_result_size(shortened) - self._search_result_size(previous)
+                if wire_size is not None:
+                    wire_size += self._result_wire_size(shortened) - self._result_wire_size(previous)
             if (len(result[field]) >= limit or size > remaining
                     or wire_size is not None and wire_size > wire_remaining):
                 result["truncated"] = True
                 if output_mode != "content":
                     stopped = True
                 return False
+            if shortened:
+                shared.shorten(result[field], shortened)
             result[field].append(record)
             remaining -= size
             if wire_size is not None:
@@ -1982,11 +2008,7 @@ class Tools:
                             result["truncated"] = stopped = True
                             return
                         content_hits += 1
-                        # Avoid serializing a multi-megabyte line or its surrounding context just to discard it.
-                        chars = len(hit["text"])
-                        if context:
-                            chars += sum(map(len, hit["before"])) + sum(map(len, hit["after"]))
-                        if chars > remaining or not add_record({"path": path, **hit}):
+                        if not add_record({"path": path, **hit}):
                             result["truncated"] = True
                             if explicit is None:
                                 available = remaining if wire_remaining is None else min(remaining, wire_remaining)
@@ -2109,9 +2131,12 @@ class Tools:
             wire_budget = self._wire_budget_for("search", "grep")
             # New AGENTS.md scopes can displace even the first match.
             # Use the original snapshot before the final privacy check.
+            first = result["matches"][:1]
+            if shared:
+                shared.restore_tail(first)
             if (first_source and first_source[0] in digests and wire_budget is not None
                     and wire_budget < previous_budget
-                    and self._result_wire_size({**result, "matches": result["matches"][:1], "truncated": True}) > wire_budget):
+                    and self._result_wire_size({**result, "matches": first, "truncated": True}) > wire_budget):
                 try:
                     locate_omitted(*first_source, displaced=True)
                 except RegexBudgetExceeded:
@@ -2143,7 +2168,7 @@ class Tools:
             if self._search_result_fits(candidate, wire_budget):
                 result = candidate
         if wire_budget is not None and output_mode == "content":
-            result = self._fit_discovery_result(result, field, wire_budget, error=SEARCH_RESULT_BUDGET_ERROR)
+            result = self._fit_discovery_result(result, field, wire_budget, error=SEARCH_RESULT_BUDGET_ERROR, shared=shared)
         elif wire_budget is not None:
             # Check the combined result after counters and redaction are final.
             while self._result_wire_size(result) > wire_budget:

@@ -58,7 +58,7 @@ files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 # response_language = "English"
 
 [context]
-deduplicate_reads = false # refer to identical lines in a later complete read
+deduplicate_reads = false # share overlapping search context and repeated complete reads
 stable_prefix = false # send the changing step budget as a trailing application notice
 task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
 files = [] # initial live references; small complete files refresh before requests

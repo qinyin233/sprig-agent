@@ -85,7 +85,7 @@ def configuration_schema():
                         "trigger_ratio": number(0, 1), "keep_recent_messages": integer(6, 1000),
                         "keep_read_bytes": integer(0, 262144),
                         "deduplicate_reads": {**boolean, "default": False,
-                                              "description": "Reference identical lines from older reads in a later complete result. Keeps saved history intact."},
+                                              "description": "Share overlapping search context and reference identical lines from older reads in a later complete result."},
                         "stable_prefix": {**boolean, "default": False,
                                           "description": "Send the step budget and progress reminder as a trailing application notice."},
                         "task_map_bytes": {"oneOf": [{"const": 0}, integer(512, 16384)], "default": 0,
