@@ -217,7 +217,7 @@ class Provider:
         elif config.proxy != "system":
             handlers.append(urllib.request.ProxyHandler({"http": config.proxy, "https": config.proxy}))
         self.opener = urllib.request.build_opener(*handlers)
-        self.measurements = Measurements()
+        self.measurements = Measurements(track_details=True)
 
     def _headers(self, *, stream=False):
         config = self.config
@@ -322,7 +322,7 @@ class Provider:
             finally:
                 sent += int(measurement.started is not None)
                 record = measurement.finish()
-                self.measurements.add(record)
+                self.measurements.add(record, details=measurement.token_details)
                 if on_measurement is not None:
                     on_measurement('finished', record)
 
@@ -389,9 +389,9 @@ class Provider:
             if isinstance(data, dict) and is_context_limit(data.get("error"), config.wire_api):
                 raise context_limit_failure(status)
             if config.wire_api != "chat_completions":
-                from .native_protocols import parse_response, usage
+                from .native_protocols import parse_response
                 if isinstance(data, dict):
-                    measurement.observe_usage(usage(config.wire_api, data.get("usage")))
+                    measurement.observe_usage(data.get("usage"), protocol=config.wire_api)
                 result = parse_response(config.wire_api, data)
                 measurement.observe_finish("tool_calls" if result.get("tool_calls") else "stop")
                 return redact(result, config.secrets)

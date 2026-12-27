@@ -7,6 +7,7 @@ import time
 MAX_RECORDS = 128
 MAX_TOKENS = 10**9
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
+DETAIL_FIELDS = ("cache_read_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens")
 TRANSPORT_FAILURE_CODES = {"connection_error", "tls_error", "timeout", "request_deadline"}
 FAILURE_CODES = TRANSPORT_FAILURE_CODES | {"http_error", "redirect", "request_budget",
                  "response_limit", "output_limit", "provider_context_limit", "content_filter", "incomplete_stream",
@@ -30,6 +31,40 @@ def token_usage(value):
     return result
 
 
+def token_details(protocol, raw, totals):
+    """Only reported subsets of known input/output counts. Never add them to usage."""
+    values = {}
+
+    def accept(key, number, total):
+        if (type(number) is not int or total is None or not 0 <= number <= total
+                or (key in values and values[key] != number)):
+            values[key] = None
+        else:
+            values[key] = number
+
+    prompt, completion = totals["prompt_tokens"], totals["completion_tokens"]
+    if protocol == "messages":
+        for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+            if key in raw:
+                accept(key, raw[key], prompt)
+        return values
+    inputs, outputs = (("input_tokens_details", "output_tokens_details") if protocol == "responses"
+                       else ("prompt_tokens_details", "completion_tokens_details"))
+    if isinstance(raw.get(inputs), dict) and "cached_tokens" in raw[inputs]:
+        accept("cache_read_input_tokens", raw[inputs]["cached_tokens"], prompt)
+    if isinstance(raw.get(outputs), dict) and "reasoning_tokens" in raw[outputs]:
+        accept("reasoning_output_tokens", raw[outputs]["reasoning_tokens"], completion)
+    if protocol == "chat_completions":
+        if "prompt_cache_hit_tokens" in raw:
+            accept("cache_read_input_tokens", raw["prompt_cache_hit_tokens"], prompt)
+        hit = values.get("cache_read_input_tokens")
+        if hit is not None and "prompt_cache_miss_tokens" in raw:
+            miss = raw["prompt_cache_miss_tokens"]
+            if type(miss) is not int or hit + miss != prompt:
+                values["cache_read_input_tokens"] = None
+    return values
+
+
 class RequestMeasurement:
     def __init__(self, streamed, on_begin=None):
         self.streamed = streamed
@@ -38,6 +73,7 @@ class RequestMeasurement:
         self.request_bytes = self.response_bytes = 0
         self.usage = None
         self.usage_invalid = False
+        self._details = {}
         self.status = None
         self.outcome = "error"
         self.error_code = self.finish_reason = None
@@ -53,14 +89,27 @@ class RequestMeasurement:
         if self.first_text is None:
             self.first_text = time.perf_counter()
 
-    def observe_usage(self, value):
+    def observe_usage(self, value, *, protocol="chat_completions"):
         if value is None:
             return  # Normal streaming chunks contain usage: null.
+        raw = value
+        if protocol != "chat_completions":
+            from .native_protocols import usage
+            value = usage(protocol, raw)
         normalized = token_usage(value)
         if normalized is None or (self.usage is not None and self.usage != normalized):
             self.usage_invalid = True
         elif not self.usage_invalid:
             self.usage = normalized
+            for key, number in token_details(protocol, raw, normalized).items():
+                # Conflicting usage chunks cannot make a field known again.
+                self._details[key] = number if self._details.get(key, number) == number else None
+
+    @property
+    def token_details(self):
+        if self.usage_invalid or self.started is None:
+            return {}
+        return {key: n for key, n in self._details.items() if n is not None}
 
     def observe_finish(self, value):
         if value is not None:
@@ -96,7 +145,7 @@ class MeasuredResponse:
 
 
 class Measurements:
-    def __init__(self):
+    def __init__(self, *, track_details=False):
         self.recent = deque(maxlen=MAX_RECORDS)
         self.attempts = self.not_attempted = 0
         self.outcomes = {key: 0 for key in ("success", "error", "cancelled")}
@@ -105,8 +154,11 @@ class Measurements:
         self.elapsed_ms = 0
         self.tokens = {key: 0 for key in TOKEN_FIELDS}
         self.known = {key: 0 for key in TOKEN_FIELDS}
+        self.track_details = track_details
+        self.detail_tokens = dict.fromkeys(DETAIL_FIELDS, 0)
+        self.detail_known = dict.fromkeys(DETAIL_FIELDS, 0)
 
-    def add(self, record):
+    def add(self, record, *, details=None):
         self.recent.append(copy.deepcopy(record))
         code = record.get("error_code")
         if record["outcome"] == "error" and isinstance(code, str) and code in FAILURE_CODES:
@@ -119,6 +171,15 @@ class Measurements:
         self.request_bytes += record["request_bytes"]
         self.response_bytes += record["response_bytes"]
         self.elapsed_ms += record["elapsed_ms"]
+        if self.track_details and details:
+            # Keep the receipt sent to the durable usage ledger unchanged.
+            self.recent[-1]["token_details"] = {}
+            for key in DETAIL_FIELDS:
+                number = details.get(key)
+                if type(number) is int and 0 <= number <= MAX_TOKENS:
+                    self.recent[-1]["token_details"][key] = number
+                    self.detail_tokens[key] += number
+                    self.detail_known[key] += 1
         for key in TOKEN_FIELDS:
             number = (record["usage"] or {}).get(key)
             if number is not None:
@@ -126,14 +187,18 @@ class Measurements:
                 self.known[key] += 1
 
     def report(self):
+        def coverage(tokens, known):
+            return {key: {"reported_sum": tokens[key], "known_requests": count,
+                          "unknown_requests": self.attempts - count,
+                          "complete_sum": tokens[key] if count == self.attempts else None}
+                    for key, count in known.items()}
+
         return {"available": True, "scope": "current provider instance; not persisted or sent to the model",
                 "attempts": self.attempts, "not_attempted": self.not_attempted, "outcomes": dict(self.outcomes),
                 "failures": dict(self.failures),
                 "request_bytes": self.request_bytes, "response_bytes": self.response_bytes,
                 "elapsed_ms": round(self.elapsed_ms, 3),
-                "usage": {key: {"reported_sum": self.tokens[key], "known_requests": self.known[key],
-                                "unknown_requests": self.attempts - self.known[key],
-                                "complete_sum": self.tokens[key] if self.known[key] == self.attempts else None}
-                          for key in TOKEN_FIELDS},
+                "usage": coverage(self.tokens, self.known),
+                **({"token_details": coverage(self.detail_tokens, self.detail_known)} if self.track_details else {}),
                 "recent_limit": self.recent.maxlen, "recent_dropped": max(0, self.attempts + self.not_attempted - len(self.recent)),
                 "recent": copy.deepcopy(list(self.recent))}

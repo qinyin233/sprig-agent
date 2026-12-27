@@ -17,7 +17,7 @@ from sprig_agent import cli
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.context import prepare_context, request_body
-from sprig_agent.metrics import MAX_RECORDS, Measurements
+from sprig_agent.metrics import MAX_RECORDS, Measurements, RequestMeasurement
 from sprig_agent.provider import Provider, ProviderError
 from tests.test_streaming import Fragmented, chunk, sse
 
@@ -42,6 +42,81 @@ class MetricTests(unittest.TestCase):
     def json_body(self, usage=USAGE, reason="stop"):
         return json.dumps({"choices": [{"finish_reason": reason, "message": {"role": "assistant", "content": "Done"}}],
                            "usage": usage}).encode()
+
+    def test_protocol_cache_and_reasoning_breakdowns_are_numeric_process_only_and_not_added_to_totals(self):
+        from tests.test_native_protocols import backend, native
+        for protocol in ("chat_completions", "responses", "messages"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    if protocol == "chat_completions":
+                        counts = {**USAGE, "prompt_tokens_details": {"cached_tokens": 41, "private": "never copy"},
+                                  "completion_tokens_details": {"reasoning_tokens": 8}, "prompt_cache_hit_tokens": 41,
+                                  "prompt_cache_miss_tokens": 59}
+                        body = (sse(chunk({"content": "Done"}), chunk({}, "stop"), {"choices": [], "usage": counts})
+                                if stream else self.json_body(counts))
+                        provider = self.provider(body, stream=stream, request_usage=stream)
+                        events = []
+                        provider.complete([{"role": "user", "content": "hello"}], [],
+                                          on_measurement=lambda name, data: events.append(data))
+                    else:
+                        data = native(protocol, text="Done", reasoning=False)
+                        data["usage"] = ({"input_tokens": 54, "output_tokens": 20, "cache_read_input_tokens": 41,
+                                          "cache_creation_input_tokens": 5} if protocol == "messages" else {
+                            "input_tokens": 100, "output_tokens": 20, "total_tokens": 120,
+                            "input_tokens_details": {"cached_tokens": 41, "private": "never copy"},
+                            "output_tokens_details": {"reasoning_tokens": 8}})
+                        with backend(protocol, [data], [], stream=stream) as url:
+                            provider = Provider(replace(self.config, wire_api=protocol, stream=stream, base_url=url))
+                            events = []
+                            provider.complete([{"role": "user", "content": "hello"}], [],
+                                              on_measurement=lambda name, data: events.append(data))
+                    stats = provider.measurements.report()
+                    self.assertNotIn("never copy", json.dumps(stats))
+                    self.assertNotIn("token_details", json.dumps(events))
+                    self.assertEqual(stats["usage"]["prompt_tokens"]["complete_sum"], 100)
+                    self.assertEqual(stats["usage"]["completion_tokens"]["complete_sum"], 20)
+                    details = stats["token_details"]
+                    self.assertEqual(details["cache_read_input_tokens"]["complete_sum"], 41)
+                    self.assertEqual(details["reasoning_output_tokens"]["complete_sum"], None if protocol == "messages" else 8)
+                    self.assertEqual(details["cache_creation_input_tokens"]["complete_sum"], 5 if protocol == "messages" else None)
+                    self.assertEqual(stats["recent"][0]["token_details"]["cache_read_input_tokens"], 41)
+
+    def test_detail_coverage_counts_real_zero_missing_invalid_and_conflicting_receipts(self):
+        provider = self.provider(self.json_body())
+        for extra in ({"prompt_cache_hit_tokens": 0}, {}, {"prompt_cache_hit_tokens": 11, "prompt_cache_miss_tokens": 90},
+                      {"prompt_cache_hit_tokens": 7, "prompt_tokens_details": {"cached_tokens": 8}},
+                      {"prompt_tokens_details": {"cached_tokens": False}},
+                      {"prompt_tokens_details": {"cached_tokens": 101}},
+                      {"prompt_cache_hit_tokens": 10, "completion_tokens_details": {"reasoning_tokens": 21}}):
+            provider.opener.open.return_value = Fragmented(self.json_body({**USAGE, **extra}), 7)
+            provider.complete([{"role": "user", "content": "hello"}], [])
+        stats = provider.measurements.report()
+        self.assertEqual(stats["token_details"]["cache_read_input_tokens"],
+                         {"reported_sum": 10, "known_requests": 2, "unknown_requests": 5, "complete_sum": None})
+        self.assertEqual(stats["token_details"]["reasoning_output_tokens"]["unknown_requests"], 7)
+        self.assertEqual(stats["usage"]["total_tokens"]["complete_sum"], 840)
+        repeated = RequestMeasurement(True)
+        repeated.begin(42)
+        for count in (1, 2, 1):
+            repeated.observe_usage({**USAGE, "prompt_cache_hit_tokens": count,
+                                    "completion_tokens_details": {"reasoning_tokens": 2}})
+        self.assertEqual(repeated.token_details, {"reasoning_output_tokens": 2})
+        self.assertEqual(repeated.finish()["usage"], USAGE)
+
+    def test_detail_aggregation_outlives_the_bounded_recent_window_and_ignores_unattempted_requests(self):
+        stats = Measurements(track_details=True)
+        stats.add(RequestMeasurement(False).finish())
+        for _ in range(MAX_RECORDS + 1):
+            sample = RequestMeasurement(False)
+            sample.begin(16)
+            sample.observe_usage({**USAGE, "prompt_cache_hit_tokens": 5})
+            stats.add(sample.finish(), details=sample.token_details)
+        report = stats.report()
+        self.assertEqual(len(report["recent"]), MAX_RECORDS)
+        self.assertEqual(report["token_details"]["cache_read_input_tokens"]["complete_sum"], (MAX_RECORDS + 1) * 5)
+        self.assertEqual(report["token_details"]["cache_read_input_tokens"]["unknown_requests"], 0)
+        sample.observe_usage({**USAGE, "total_tokens": 0})
+        self.assertEqual(sample.token_details, {})
 
     def test_nonstream_usage_bytes_elapsed_and_no_text_or_credentials_in_record(self):
         body = self.json_body({**USAGE, "untrusted": "fake-secret", "request": "sensitive task"})

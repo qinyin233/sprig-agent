@@ -19,7 +19,7 @@ class MeasuredTransport(httpx.BaseTransport):
         self.inner = inner if inner is not None else httpx.HTTPTransport(retries=0, trust_env=False)
         self.url = httpx.URL(config.base_url + "/chat/completions")
         self.max_request_bytes = config.max_context_bytes
-        self.measurements = Measurements()
+        self.measurements = Measurements(track_details=True)
         self.last_failure = None
 
     def stop(self, reason):
@@ -87,7 +87,7 @@ class MeasuredTransport(httpx.BaseTransport):
             finally:
                 record = measurement.finish()
                 record["policy_failure"] = self.last_failure
-                self.measurements.add(record)
+                self.measurements.add(record, details=measurement.token_details)
 
     def report(self):
         report = self.measurements.report()

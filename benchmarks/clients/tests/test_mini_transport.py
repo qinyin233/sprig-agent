@@ -89,6 +89,17 @@ class MiniTransportTests(unittest.TestCase):
     def send(self, transport, body=b'{}', **kwargs):
         return transport.handle_request(httpx.Request('POST', str(transport.url), content=body, **kwargs))
 
+    def test_optional_details_use_the_same_numeric_coverage_as_the_sprig_transport(self):
+        data = {"usage": {"prompt_tokens": 9, "completion_tokens": 4, "prompt_cache_hit_tokens": 5,
+                          "prompt_cache_miss_tokens": 4,
+                          "completion_tokens_details": {"reasoning_tokens": 3, "other": "private"}}}
+        transport, _, _ = self.transport(json.dumps(data).encode())
+        self.send(transport)
+        report = transport.report()
+        self.assertEqual(report["token_details"]["cache_read_input_tokens"]["complete_sum"], 5)
+        self.assertEqual(report["recent"][0]["token_details"]["reasoning_output_tokens"], 3)
+        self.assertNotIn("private", json.dumps(report))
+
     def test_exact_serialized_byte_boundary_includes_multibyte_text(self):
         body = json.dumps({'task': '中文🙂'}, ensure_ascii=False).encode('utf-8')
         transport, stream, calls = self.transport(cap=len(body))

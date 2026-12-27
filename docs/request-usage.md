@@ -1,5 +1,21 @@
 # 请求统计保存与恢复
 
+## 当前服务返回的缓存与推理用量
+
+`/usage` 和 `--metrics` 的 `token_details` 按当前提供商实例汇总三项可选计数，最近 128 条请求里也可看到已知值。明细仅在进程内保存，用户主动导出的数值报告会包含它们。私有会话与 `--session-usage` 仍用原有基础统计格式，不保留明细。
+
+| 字段 | 解释 |
+| --- | --- |
+| `cache_read_input_tokens` | 供应商报告的缓存读取量，已含在输入总量内 |
+| `cache_creation_input_tokens` | Messages 报告的缓存写入量，已含在输入总量内 |
+| `reasoning_output_tokens` | 供应商报告的推理 token 数，已含在输出总量内 |
+
+例如两次请求仅第一次报告命中 80 个 token，`reported_sum` 为 80，`known_requests` 和 `unknown_requests` 各为 1，`complete_sum` 为 `null`。如果第二次明确报告零，完整合计才是 80。不会根据[共同前缀](request-efficiency.md)推断命中量或费用，也不会保存供应商返回的推理文本和任意附加字段到这些统计中。
+
+Chat Completions 读取 `prompt_tokens_details.cached_tokens` 或 `prompt_cache_hit_tokens`，同时出现时必须一致。提供命中与未命中两项时还要与输入总数吻合。Responses 使用 `input_tokens_details.cached_tokens`。推理量分别从 `completion_tokens_details` 和 `output_tokens_details` 中读取。Messages 在输入总数中计入读取、写入和未缓存部分，不会再加一次。字段范围、类型或流内重复计数冲突时，相关明细保持未知。参考 [OpenAI 缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching)、[DeepSeek 用量字段](https://api-docs.deepseek.com/api/create-chat-completion) 与 [Messages 缓存计数](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。
+
+## 保存与恢复
+
 启用 `--save-session NAME`、TUI 保存或已有的 `auto_save_session` 后，请求统计随私有会话一起保存。未启用保存时只在内存中记录。`/usage`、TUI 的请求统计按钮和 `--metrics` 将当前 Provider 的进程内统计与 `session_usage` 分列；查看统计不新增模型请求。
 
 ```sh

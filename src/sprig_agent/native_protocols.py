@@ -309,7 +309,7 @@ def _messages_stream(events, emit, measurement):
                     counts.update(new_counts)
             elif kind == "message_stop":
                 _require(stopped and active is None)
-                measurement.observe_usage(usage("messages", counts))
+                measurement.observe_usage(counts, protocol="messages")
                 if message["stop_reason"] == "max_tokens":
                     raise completion_failure("length")
                 if message["stop_reason"] == "model_context_window_exceeded":
@@ -333,7 +333,7 @@ def _responses_stream(events, emit, measurement):
         if kind in ("error", "response.failed", "response.incomplete"):
             response = event.get("response")
             if isinstance(response, dict):
-                measurement.observe_usage(usage("responses", response.get("usage")))
+                measurement.observe_usage(response.get("usage"), protocol="responses")
                 if kind == "response.failed" and response.get("status") == "failed" and is_context_limit(
                         response.get("error"), "responses"):
                     raise context_limit_failure()
@@ -345,7 +345,7 @@ def _responses_stream(events, emit, measurement):
         if kind == "response.completed":
             response = event.get("response")
             _require(isinstance(response, dict) and response.get("status") == "completed")
-            measurement.observe_usage(usage("responses", response.get("usage")))
+            measurement.observe_usage(response.get("usage"), protocol="responses")
             result = parse_response("responses", response)
             items = response["output"]
             _require(set(added) == set(done) and all(index < len(items) for index in done))
