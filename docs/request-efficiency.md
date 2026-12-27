@@ -26,6 +26,26 @@ stable_prefix = false
 
 可用 `uv run --locked python -m unittest tests.test_shared_search -v` 复核。在 100 行连续匹配的 `dense.py` 上，`context=2`、输出上限 16000 字节，关闭时返回 66 条命中，开启时返回 100 条且保留文件版本。该例衡量单页信息量，实际收益取决于路径、命中间隔和可用的上下文。
 
+### 发给模型的搜索结果
+
+同一个开关还会缩短 `content` 搜索发给模型的 JSON。连续命中同一文件时，只写一次路径。按 `match_columns` 顺序读每一行即可恢复原记录。例如下面两行都在 `lib/a.js`，行号分别为 12、18。
+
+```json
+{"match_columns":["line","text"],"matches":[{"path":"lib/a.js","rows":[[12,"start()"],[18,"stop()"]]}]}
+```
+
+有上下文时增加 `before` 和 `after` 两列。匹配顺序、截断标记、跳过计数、版本和符号等元数据都保留。只处理能配对的完整工具批次，遇到脱敏标记、不熟悉的字段、超过 65,536 个字符的结果，或者节省不足 128 个请求字节时保持原样。分组本身不会扩大单次搜索范围。工具返回值、编辑所需的版本和会话内容都不改写。
+
+在 `/context` 查看 `grouped_searches` 与 `grouped_search_bytes_saved`，两项只计算当前预览里实际发出的分组结果。它们与 `shared_read_bytes_saved` 分开计数。
+
+用[固定的 Commander.js 基础快照](commander-task-benchmark.md)运行以下离线回放。只复制七个源码文件，依次查找 `option` 和 `help`，忽略大小写。三个协议各用流式和非流式配置，比较完全相同的历史和工具列表。
+
+```shell
+uv run --locked python -I -B scripts/benchmark-search-requests.py ../commander-pinned
+```
+
+每次两页分别返回 139 和 145 条命中，两页均已截断。脚本逐条还原并比对原始结果。六次回放共 18 个请求，序列化体积从 425,664 降至 295,578 字节，减少 30.56%。这里只测量了本地生成的请求体，没有测量供应商计费、响应时间或解题率。
+
 ## 多次读文件的边界
 
 可用 [`/usage` 的缓存明细](request-usage.md)对照实际服务返回的用量。缺失或相互矛盾的数值保持未知。

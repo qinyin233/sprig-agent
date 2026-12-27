@@ -12,6 +12,7 @@ from .context_sharing import share_read_lines
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import recent_read_results, valid_read_id
+from .search_requests import packed_searches
 from .text_tail import MAX_TAIL_LINES
 from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof,
                      source_window_mode, source_window_rows)
@@ -78,6 +79,9 @@ def provider_messages(config, messages, *, check_cancelled=None):
                        and (key != "reasoning_content" or not drop_reasoning)}
         selected.append(message)
         index += 1
+    if config.deduplicate_reads:
+        for number, wire, _ in packed_searches(selected, config.secrets, check_cancelled):
+            selected[number] = {**selected[number], "content": wire}
     if notice is not None:
         # Project only here so no new user turn, tool pair, tail index or
         # persisted message is created by the changing per-request budget.

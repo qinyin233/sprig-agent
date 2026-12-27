@@ -12,6 +12,7 @@ import uuid
 
 from .config import Config, MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
+from .search_requests import pack_matches, packed_searches, search_indices
 from .context import (RUN_NOTICE, check_source_preview, distinct_read_prefix, failed_checks, prepare_context, refill_focused_reads,
                       request_breakdown, request_size, visible_read_ranges)
 from .instructions import ProjectInstructions
@@ -713,6 +714,9 @@ class Agent:
             shared = [row for row in report["changes"] if row.get("operation") == "share_read_lines"]
             report.update(trailing_budget=RUN_NOTICE in projected[0], shared_reads=len(shared),
                           shared_read_bytes_saved=sum(row["before_bytes"] - row["after_bytes"] for row in shared))
+        if self.config.deduplicate_reads:
+            savings = [saved for _, _, saved in packed_searches(projected, self.config.secrets, self._check_cancelled)]
+            report.update(grouped_searches=len(savings), grouped_search_bytes_saved=sum(savings))
         if self.config.reference_budget_fallback and self._prepared_reference_observations:
             report["file_references"] = self._prepared_reference_observations
         if not report["within_budget"] and not self.compact_context and not force:
@@ -1428,7 +1432,7 @@ class Agent:
                 report["within_budget"] = True
                 if refresh:
                     self._keep_resumed_reads(current[:count])
-                self._align_source_ids(messages, report, current[:count])
+                self._align_source_ids(messages, report, current[:count], limit=limit)
                 return schemas
         if refresh:
             self._keep_resumed_reads(())
@@ -1935,7 +1939,7 @@ class Agent:
         self._align_source_ids(messages, report, candidates[:count])
         return tuple(row["path"] for row in candidates[:count])
 
-    def _align_source_ids(self, messages, report, offered):
+    def _align_source_ids(self, messages, report, offered, *, limit=None):
         """Keep the revision beside visible code consistent with the fitted recheck notice."""
         if not offered or not self._resumed_reads:
             return
@@ -1947,6 +1951,8 @@ class Agent:
         if not current:
             return
         updates = rechecked_source_results(messages, current, self._check_cancelled)
+        searches = (set(search_indices(messages, self._check_cancelled))
+                    if updates and self.config.deduplicate_reads else set())
         for index, result in updates.items():
             self._check_cancelled()
             # Ordinary source results are a single JSON string in all three
@@ -1963,10 +1969,22 @@ class Agent:
                 delta = encoded_size(content) - encoded_size(before)
             except (ValueError, RecursionError):
                 continue
+            grouped = False
+            if index in searches:
+                # Both projections already omit JSON spaces, so a wider handle
+                # may cost a byte even if the local result became shorter.
+                old = pack_matches(before, self.config.secrets, self._check_cancelled)[1]
+                new = pack_matches(content, self.config.secrets, self._check_cancelled)[1]
+                delta += old - new
+                grouped = bool(old and new)
             # The independent notice is still available when a wider ID
             # cannot fit without taking space from another observation.
             if delta > 0:
-                continue
+                size = report["after_bytes"] + delta
+                if (not grouped or size > (report["budget_bytes"] if limit is None else limit)
+                        or (self.compact_context and not report["compaction_triggered"]
+                            and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
+                    continue
             messages[index] = {**messages[index], "content": content}
             report["before_bytes"] += delta
             report["after_bytes"] += delta
