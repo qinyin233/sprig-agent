@@ -87,6 +87,93 @@ class FinalRepairTests(unittest.TestCase):
                         self.assertIn("read_file", names)
                         self.assertNotIn(MARKER, json.dumps(request["body"]))
 
+    def test_two_diagnostics_after_an_output_limit_allow_a_last_checked_edit_on_all_protocols(self):
+        from tests.test_generation_options import output_limited
+
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(b"before\n")
+                requests, approvals = [], []
+                command = {"argv": [sys.executable, "-I", "-B", "-c", "print('observed')"]}
+                read = {"path": self.path.name, "offset": 1, "limit": 1}
+                def proposal(data):
+                    prompt = (data["system"][0]["text"] if protocol == "messages" else
+                              data["input" if protocol == "responses" else "messages"][0]["content"])
+                    names = {item.get("function", item)["name"] for item in data["tools"]}
+                    if names != {"edit_lines", "edit_file"} or MARKER not in prompt:
+                        return answer(protocol, stream, text="Insufficient evidence.")
+                    source, = json.JSONDecoder().raw_decode(prompt.split(MARKER, 1)[1])[0]
+                    return answer(protocol, stream, calls=[("final", "edit_lines", {
+                        **source, "edits": [{"start_line": 1, "end_line": 1, "lines": ["after"]}]})])
+
+                replies = [answer(protocol, stream, calls=[(f"r{i}", name, args)]) for i, (name, args) in enumerate((
+                    ("read_file", read), ("list_files", {}), ("glob", {"pattern": "*.txt"}), ("read_file", read)))]
+                replies.extend([output_limited(protocol, stream, (
+                    "discarded", "edit_file", {"path": self.path.name, "old": "before", "new": "wrong"})),
+                    answer(protocol, stream, calls=[("probe1", "run", command)]),
+                    answer(protocol, stream, calls=[("probe2", "run", command), ("fresh", "read_file", read)]),
+                    proposal])
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url, max_steps=8,
+                                  recover_output_limit=True, max_tokens=4096, max_context_bytes=32768)
+                    with closing(Tools(cfg, lambda prompt: approvals.append(prompt) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Implement the requested fix.")
+                self.assertTrue(done)
+                self.assertEqual(self.path.read_bytes(), b"after\n")
+                self.assertEqual(len(requests), 8)
+                self.assertEqual(len(approvals), 5)
+                self.assertEqual([m["sprig_check"] for m in history if "sprig_check" in m], ["baseline", "acceptance"])
+                self.assertNotIn("wrong", json.dumps(history))
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(validate_history(history), history)
+                self.assertTrue(all(r["bytes"] <= cfg.max_context_bytes for r in requests))
+                self.assertIn("after investigation and a command", json.dumps(requests[-1]["body"]))
+
+    def test_last_response_after_late_probes_can_use_fresh_source_but_never_requires_a_write(self):
+        for case in ("settled", "early", "refused", "overflow", "stale", "old", "steered", "stopped"):
+            with self.subTest(case=case):
+                self.path.write_bytes(b"before\n")
+                before = 2 if case == "early" else 3
+                args = {"argv": [sys.executable, "-I", "-B", "-c",
+                                 "print('x'*70000)" if case == "overflow" else "print('observed')"]}
+                first = call("probe", "run", args)
+                source = (call("fresh", "list_files", {}) if case == "old" else
+                          call("fresh", "read_file", {"path": "target.txt", "offset": 1, "limit": 1}))
+                first["tool_calls"].extend(source["tool_calls"])
+                cfg = replace(self.config, max_steps=before + 2, max_context_bytes=32768, command_output_limit=2048)
+                pending, approvals = [], []
+                def approve(description):
+                    approvals.append(description)
+                    if len(approvals) == 2 and case == "steered":
+                        pending.append("Review only")
+                    return len(approvals) != 2 or case != "refused"
+                def on_event(event):
+                    if event.phase == "preparing" and event.step == cfg.max_steps and case == "stale":
+                        self.path.write_bytes(b"changed externally\n")
+                provider = Mock()
+                replies = [inspect(i) for i in range(before)] + [first, response("Findings only.")]
+                if case == "stopped":
+                    replies[-1] = call("not_offered", "run", args)
+                provider.complete.side_effect = replies
+                with closing(Tools(cfg, approve)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None, on_event=on_event,
+                                  receive_input=lambda: [pending.pop()] if pending else [])
+                    history, done = agent.run("Investigate and give findings")
+                last = provider.complete.call_args.args
+                offered = {schema["function"]["name"] for schema in last[1]}
+                if case in ("settled", "stopped"):
+                    self.assertEqual(offered, {"edit_lines", "edit_file"})
+                    self.assertIn("after investigation and a command", last[0][0]["content"])
+                else:
+                    self.assertIn("grep", offered)
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(self.path.read_bytes(), b"changed externally\n" if case == "stale" else b"before\n")
+                self.assertFalse(done)
+                if case == "stopped":
+                    self.assertEqual(len(approvals), 2)
+                    self.assertIn("skipped", history[-1]["content"])
+
     def test_rejection_never_authorizes_edits_or_verification(self):
         for approvals, body, marker in (([True, False], b"before\n", "baseline"),
                                         ([True, True, False], b"after\n", "acceptance")):

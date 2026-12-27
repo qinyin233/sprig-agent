@@ -1234,8 +1234,10 @@ class Agent:
                 return None
             if skipped != self.work_progress.repeat_focus_step and (with_feedback or skipped != self.config.max_steps - 1):
                 return None
+        after_investigation = (not (check_reads or probe_reads or with_feedback or recovering_output
+                                   or self.had_rejected_action) and self.work_progress.investigated_then_read)
         if not (check_reads or probe_reads) and (not self.config.check_before_task or self.baseline_status != "failed"
-                                or not self.work_progress.only_prolonged_inspection):
+                                or not (self.work_progress.only_prolonged_inspection or after_investigation)):
             return None
         schemas = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
         if not any(schema["function"]["name"] == "edit_lines" for schema in schemas):
@@ -1244,7 +1246,15 @@ class Agent:
                                            additional=chain(check_reads, probe_reads, reference_reads))
         rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
-        if repeated:
+        if after_investigation:
+            # A command can change any file. Earlier handles and renewed summaries
+            # cannot substitute for a complete source window read after it exited.
+            complete = {identity for (_, _, identity), _ in visible_read_ranges(
+                messages, self._check_cancelled, since_command=True)}
+            rows = [row for row in rows if row["read_id"] in complete]
+            if not rows:
+                return None
+        elif repeated:
             # An early change in tool selection requires actual visible source.
             # An isolated search hit or a retained historical snippet cannot trigger it.
             complete = {identity for (_, _, identity), _ in visible_read_ranges(messages, self._check_cancelled)}
@@ -1294,6 +1304,10 @@ class Agent:
             opening = ("\nFinal response. The check excerpts are already inspected. "
                        "No further tool results can reach you this run. " if check_reads else
                        "\nFinal response after investigation. ")
+            if after_investigation:
+                opening = ("\nFinal response after investigation and a command. The original check failed before "
+                           "the command. Only source read again since then was verified. "
+                           "No further tool results can reach you this run. ")
             if probe_reads:
                 opening = ("\nFinal response after a diagnostic. Review the earlier failed edit check and the "
                            "command output. Commands may have changed other files. Only the listed file versions "

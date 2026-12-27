@@ -136,6 +136,7 @@ class WorkProgress:
         self._last_inspection_step = None
         self.only_inspected = True
         self._after_command = False
+        self._investigated_before_command = False
         self.skipped_repair_step = None
 
     @property
@@ -148,8 +149,14 @@ class WorkProgress:
 
     @property
     def post_command_inspection(self):
-        """New inspections can support a range reminder, never a narrower tool set."""
+        """New inspections can support a range reminder even after an early probe."""
         return self._after_command and self.prolonged_inspection
+
+    @property
+    def investigated_then_read(self):
+        """Candidate only. The caller must prove a complete live read after the last command."""
+        return (self._after_command and self._investigated_before_command and self.inspection_rounds > 0
+                and not self.edit_proposals and self.command_proposals == self.command_exit_codes)
 
     def _reset_reminder(self):
         self.inspection_rounds = 0
@@ -198,6 +205,7 @@ class WorkProgress:
         self._reset_reminder()
         self.only_inspected = False
         self._after_command = after_command
+        self._investigated_before_command = after_command and self.total_inspection_rounds >= INSPECTION_REMINDER_ROUNDS
         self.skipped_repair_step = None
 
     def model_response(self, step, schemas, requests):

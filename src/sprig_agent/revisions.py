@@ -193,9 +193,11 @@ def recent_tool_results(messages, check_cancelled):
             yield first + offset, calls[offset]["function"], results[offset]
 
 
-def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False):
+def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False, since_command=False):
     """Yield versions with optional read windows from closed groups after the last user request."""
     for _, function, message in recent_tool_results(messages, check_cancelled):
+        if since_command and function.get("name") == "run":
+            break
         if function.get("name") in _READ_TOOLS:
             result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
             for version, window, _ in _visible_reads(function, result, message["tool_call_id"] in retained):

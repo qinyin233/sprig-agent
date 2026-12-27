@@ -379,10 +379,10 @@ def distinct_read_prefix(recent, page, limit, check_cancelled):
                 "previous_read_range": [cut, earlier["end_line"]]}
 
 
-def visible_read_ranges(messages, check_cancelled):
+def visible_read_ranges(messages, check_cancelled, *, since_command=False):
     """Index complete, still visible line ranges by version, newest reads first."""
     ranges = {}
-    for version, window in recent_read_results(messages, check_cancelled):
+    for version, window in recent_read_results(messages, check_cancelled, since_command=since_command):
         if window is None:
             continue
         row, arguments, mode = window
