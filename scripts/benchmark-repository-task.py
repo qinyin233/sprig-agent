@@ -147,6 +147,7 @@ def main():
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true")
+    parser.add_argument("--max-output-recoveries", type=int, choices=(1, 2, 3))
     parser.add_argument("--independent-post-check", action="store_true",
                         help="propose a separate fixed check after the Sprig run, including incomplete runs")
     parser.add_argument("--report", type=Path, help="explicitly create a new numeric report; never overwrite a file")
@@ -175,6 +176,8 @@ def main():
             parser.error("--independent-post-check requires --run")
         if args.request_usage and not args.stream:
             parser.error("--request-usage requires --stream")
+        if args.max_output_recoveries is not None and not (args.recover_output_limit and args.check_after_edit):
+            parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.report and (args.report.exists() or args.report.is_symlink() or not args.report.parent.is_dir()):
             parser.error("--report must be new, with an existing parent")
         flask = args.repository.startswith("flask-")
@@ -227,6 +230,7 @@ def main():
                                deduplicate_reads=args.deduplicate_reads, stable_prefix=args.stable_prefix,
                                model_commands=args.model_commands or "ask",
                                recover_output_limit=args.recover_output_limit, task_map_bytes=args.task_map_bytes,
+                               max_output_recoveries=args.max_output_recoveries or 1,
                                syntax_guard=args.syntax_guard)
                 if args.request_deadline is not None:
                     options["request_deadline"] = args.request_deadline

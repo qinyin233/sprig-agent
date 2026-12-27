@@ -135,7 +135,8 @@ def main():
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
-                        help="allow one recovery request within the Sprig model step budget")
+                        help="allow output recovery within the Sprig model step budget")
+    parser.add_argument("--max-output-recoveries", type=int, choices=(1, 2, 3))
     parser.add_argument("--independent-post-check", action="store_true",
                         help="request approval for a separate fixed check after the client stops")
     args = parser.parse_args()
@@ -146,6 +147,8 @@ def main():
             parser.error("--independent-post-check requires --run")
         if args.recover_output_limit and (not args.run or args.client != "sprig"):
             parser.error("--recover-output-limit requires --run --client sprig")
+        if args.max_output_recoveries is not None and not (args.recover_output_limit and args.check_after_edit):
+            parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.model_commands is not None and (not args.run or args.client != "sprig"):
             parser.error("--model-commands requires --run --client sprig")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
@@ -168,6 +171,7 @@ def main():
                 "preserve_reasoning": args.preserve_reasoning, "check_history_format": args.check_history_format,
                 "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
                 "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
+                "max_output_recoveries": args.max_output_recoveries or 1,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard}
             if args.model_commands is not None:

@@ -138,7 +138,7 @@ class _InterruptedRequest:
     context: str
     step: int
     recovery_count: int
-    recovered_output: bool
+    output_recoveries: int
     request_ceiling: int | None
     scope: dict | None
     goal: goals.GoalRun | None
@@ -168,6 +168,7 @@ class _RepairBatch:
     jobs_revision: int
     failures: frozenset[str]
     watched: tuple | None
+    step: int
 
     def current(self, tools):
         return (self.config is tools.config and self.conversation == tools._conversation_version
@@ -1159,6 +1160,10 @@ class Agent:
         if recovering_output:
             direction = ("Give concise findings or identify the missing evidence." if self.config.read_only else
                          "Propose a single focused next action or answer briefly.")
+            if (self._failed_edit and step == self._failed_edit.step + 2
+                    and self.config.max_output_recoveries > 1 and not self.config.read_only):
+                direction = ("Use the failed edit check to propose one small correction supported by observed "
+                             "source, or state the missing fact briefly. Do not repeat earlier successful edits.")
             messages[-1] = application_message(f"{_OUTPUT_LIMIT} {direction}")
         if requirements:
             messages.append(application_message(requirement_frame(requirements)))
@@ -2454,7 +2459,7 @@ class Agent:
                       else "[requirement] Selected checks passed")
             return "passed"
         if read_owner and self.config.check_after_edit and failures and checks_settled and scope_stable:
-            batch = _RepairBatch(*read_owner, revision, frozenset(failures), before)
+            batch = _RepairBatch(*read_owner, revision, frozenset(failures), before, self._step)
             if ((baseline or after_edit or can_repair) and self._step + 1 == self.config.max_steps
                     and (self.config.check_source_paths or (after_edit and self._api_reviews))):
                 self._repair_batch = batch
@@ -2512,7 +2517,20 @@ class Agent:
         except (ValueError, TypeError, OverflowError, RecursionError):
             return None  # A failed fingerprint must not mask the original provider error.
 
-    def _remember_interruption(self, error, messages, recovery_count, recovered_output, ceiling):
+    def _can_recover_output(self, used):
+        if (not self.config.recover_output_limit or self._step >= self.config.max_steps
+                or used >= self.config.max_output_recoveries):
+            return False
+        if not used:
+            return True
+        # Each later allowance is for the very next model response following a
+        # new failed, settled edit check. An old failure cannot fund a retry loop.
+        batch = self._failed_edit
+        return bool(batch and batch.step + 1 == self._step and not self.had_rejected_action
+                    and batch.config is self.config and batch.current(self.tools) and not self._retry_blocked()
+                    and (batch.watched is None or batch.watched == self._capture_verification()))
+
+    def _remember_interruption(self, error, messages, recovery_count, output_recoveries, ceiling):
         if error.code not in {"timeout", "connection_error", "request_deadline", "incomplete_stream"} and not (
                 error.code == "http_error" and (error.status == 408 or error.status in RETRY_STATUSES)):
             return
@@ -2522,7 +2540,7 @@ class Agent:
         context = self._retry_context(messages)
         if context:
             self._interrupted = _InterruptedRequest(context, self._step, recovery_count,
-                                                    recovered_output, ceiling, self._edit_scope, self._goal_run)
+                                                    output_recoveries, ceiling, self._edit_scope, self._goal_run)
 
     def _retry_blocked(self):
         return (self.usage_ledger is not None and self.usage_ledger.blocked
@@ -2797,7 +2815,7 @@ class Agent:
             if self.baseline_status in {"blocked", "steered", "incomplete"}:
                 self.emit("[baseline] Incomplete; no model request sent. Explicit continuation requires fresh check approval.")
                 return messages, False
-        recovered_output_limit = retry.recovered_output if retry else False
+        output_recoveries = retry.output_recoveries if retry else 0
         recovery_count = retry.recovery_count if retry else 0
         retry_ceiling = retry.request_ceiling if retry else None
         last_edit_end = None
@@ -2861,15 +2879,15 @@ class Agent:
                         self._event("summary", "rejected")
                 if error.code == "output_limit":
                     self._check_cancelled()
-                    recover = self.config.recover_output_limit and not recovered_output_limit and step < self.config.max_steps
+                    recover = self._can_recover_output(output_recoveries)
                     if not _output_notice(messages[-1]):
                         messages.append(application_message(_OUTPUT_LIMIT))
                         self._checkpoint(messages)
                     if recover:
-                        recovered_output_limit = True
+                        output_recoveries += 1
                         self.emit("[model] Output limit reached. Discarded the response. Continuing within the remaining request budget.")
                         continue
-                self._remember_interruption(error, messages, recovery_count, recovered_output_limit, ceiling)
+                self._remember_interruption(error, messages, recovery_count, output_recoveries, ceiling)
                 raise
             self._check_cancelled()
             if self._steer(messages):

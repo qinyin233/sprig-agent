@@ -65,7 +65,7 @@ uv run --locked sprig --preset coding --tui
 | [修改前检查新引入的语法错误](edit-syntax.md)，无法解析的旧文件仍可修复 | `--no-syntax-guard` |
 | 在预算紧张时[压缩历史](adaptive-context.md) | `--no-compact-context` |
 | [合并重复读取、把变化的步数移到请求末尾](request-efficiency.md) | `--no-deduplicate-reads`、`--no-stable-prefix` |
-| 收到明确的生成上限信号后丢弃残缺回复，在剩余步数内最多再请求一次，可能增加用量 | `--no-recover-output-limit` |
+| 收到明确的生成上限信号后丢弃残缺回复，默认在剩余步数内恢复一次，可能增加用量 | `--no-recover-output-limit` |
 | 仅在已有固定检查时，编辑后[询问是否运行](edit-checks.md) | `--no-check-after-edit` |
 
 预设不改变提供商、模型、请求预算、流式协议或命令权限。不会额外开启代码地图、失败源码上传、思考内容保存、基线检查或有损摘要。权限和会话绑定仍按最终生效的设置判断。没有配置验收命令时，可以先用 `--suggest-checks` 在本地查看候选。
@@ -94,7 +94,7 @@ recover_output_limit = false
 
 `[agent].syntax_guard=true` 在文件编辑审批前拒绝新引入的解析错误。默认关闭，可信 profile 或 `--syntax-guard` / `--no-syntax-guard` 可覆盖，项目配置不能修改。详见[写入前语法保护](edit-syntax.md#写入前语法保护)。
 
-`[agent].recover_output_limit=true` 允许一次输出截断恢复，占用 `max_steps` 中尚未使用的一步。它默认关闭，可由可信用户配置、profile 或 `--recover-output-limit` 开启。CLI 可用 `--no-recover-output-limit` 关闭。[模型输出配置](model-generation.md)
+`[agent].recover_output_limit=true` 开启输出截断恢复，默认允许一次。可信用户配置、profile 或 `--max-output-recoveries 2` 可以提高上限，范围为 1–3。每次额外恢复都要求紧接一次新的编辑后检查失败，并消耗原有的模型步数。只调高上限不会启用恢复。可用 `--recover-output-limit` 或 `--no-recover-output-limit` 开关此功能。见[模型输出配置](model-generation.md)。
 
 `[agent].recover_context_budget=true` 允许在本地或服务端上下文超限时询问是否生成摘要。默认关闭。`max_recovery_summaries` 默认 1，范围 1 至 100，超过 1 时允许分段保留已批准的进度。每段仍需单独确认并占用一个模型步骤，至少留一步继续任务。只接受用户配置、profile 及 CLI 参数 `--recover-context-budget`、`--no-recover-context-budget` 和 `--max-recovery-summaries`。[分段恢复与回查](summary-checkpoints.md#在任务中恢复)
 

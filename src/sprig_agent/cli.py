@@ -727,7 +727,10 @@ def main(argv=None):
     parser.add_argument("--syntax-guard", action=argparse.BooleanOptionalAction, default=None,
                         help="reject newly introduced parse errors in supported source files before asking to write")
     parser.add_argument("--recover-output-limit", action=argparse.BooleanOptionalAction, default=None,
-                        help="allow one fresh model request after an output-token limit, within max-steps")
+                        help="allow fresh model requests after output-token limits within max-steps")
+    parser.add_argument("--max-output-recoveries", type=int, default=None,
+                        help="cap output recoveries at 1 (default), 2 or 3. Additional attempts require a new "
+                             "failed edit check immediately before the truncated response")
     parser.add_argument("--recover-context-budget", action=argparse.BooleanOptionalAction, default=None,
                         help="ask before summarizing after a local or provider context limit")
     parser.add_argument("--max-recovery-summaries", type=int, default=None,

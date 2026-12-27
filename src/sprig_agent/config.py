@@ -223,6 +223,7 @@ class Config:
     explore_enabled: bool = False
     explore_parallelism: int = 1
     recover_output_limit: bool = False
+    max_output_recoveries: int = field(default=1, kw_only=True)
     recover_context_budget: bool = False
     max_recovery_summaries: int = field(default=1, kw_only=True)
     max_session_requests: int | None = field(default=None, kw_only=True)
@@ -258,6 +259,8 @@ class Config:
             raise ValueError("agent.syntax_guard must be a boolean")
         if type(self.recover_output_limit) is not bool:
             raise ValueError("agent.recover_output_limit must be a boolean")
+        if type(self.max_output_recoveries) is not int or not 1 <= self.max_output_recoveries <= 3:
+            raise ValueError("agent.max_output_recoveries must be an integer between 1 and 3")
         if type(self.recover_context_budget) is not bool:
             raise ValueError("agent.recover_context_budget must be a boolean")
         if type(self.max_recovery_summaries) is not int or not 1 <= self.max_recovery_summaries <= 100:
@@ -663,6 +666,8 @@ class Config:
                 binding["explore_parallelism"] = self.explore_parallelism
         if self.recover_output_limit:
             binding["recover_output_limit"] = True
+            if self.max_output_recoveries > 1:
+                binding["max_output_recoveries"] = self.max_output_recoveries
         if self.wire_api != "chat_completions":
             binding["wire_api"] = self.wire_api
         if self.command_output_limit is not None:

@@ -142,7 +142,14 @@
         "recover_output_limit": {
           "type": "boolean",
           "default": false,
-          "description": "Allow one fresh request after an output-token limit, within max_steps. Trusted user or profile setting."
+          "description": "Allow fresh requests after output-token limits within max_steps. Trusted user or profile setting."
+        },
+        "max_output_recoveries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1,
+          "description": "Cap output recoveries per run. Each additional recovery needs a new failed edit check immediately before the truncated reply. Trusted user or profile setting."
         },
         "recover_context_budget": {
           "type": "boolean",
@@ -1583,7 +1590,14 @@
               "recover_output_limit": {
                 "type": "boolean",
                 "default": false,
-                "description": "Allow one fresh request after an output-token limit, within max_steps. Trusted user or profile setting."
+                "description": "Allow fresh requests after output-token limits within max_steps. Trusted user or profile setting."
+              },
+              "max_output_recoveries": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
+                "default": 1,
+                "description": "Cap output recoveries per run. Each additional recovery needs a new failed edit check immediately before the truncated reply. Trusted user or profile setting."
               },
               "recover_context_budget": {
                 "type": "boolean",

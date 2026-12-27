@@ -631,6 +631,27 @@ check_before_task=true
             self.assertEqual(code, 0)
             self.assertIs(json.loads(output)["agent"]["recover_output_limit"], enabled)
 
+    def test_trusted_output_recovery_cap_requires_explicit_recovery_and_preserves_old_bindings(self):
+        self.write('[profiles.development.agent]\nrecover_output_limit=true\nmax_output_recoveries=2\n')
+        settings = load_settings(self.path)
+        dormant, _ = self.resolve(settings, model="fixture", max_output_recoveries=2)
+        self.assertFalse(dormant.recover_output_limit)
+        self.assertNotIn("max_output_recoveries", dormant.binding())
+        default, _ = self.resolve(settings, model="fixture", recover_output_limit=True)
+        self.assertNotIn("max_output_recoveries", default.binding())
+        active, _ = self.resolve(settings, model="fixture", profile="development")
+        self.assertEqual(active.binding()["max_output_recoveries"], 2)
+        project = self.write('[agent]\nmax_output_recoveries=3\n', self.root / "project.toml")
+        with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.max_output_recoveries"):
+            settings.with_project(project)
+        code, output, _ = self.invoke(["--config", str(self.path), "--model", "fixture", "--profile", "development",
+                                       "--max-output-recoveries", "3", "--show-config"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output)["agent"]["max_output_recoveries"], 3)
+        for value in (True, 1.5, 0, 4, "2"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.resolve(settings, model="fixture", max_output_recoveries=value)
+
     def test_context_budget_recovery_is_opt_in_and_preserves_existing_checkpoints(self):
         self.write('[profiles.development.agent]\nrecover_context_budget=true\nmax_recovery_summaries=3\n')
         settings = load_settings(self.path)
