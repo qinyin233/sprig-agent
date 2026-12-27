@@ -122,6 +122,9 @@ def runtime_label(event, *, chinese=False):
     if event.phase == "model" and event.reason == "check_repair":
         label = ("检查失败，最后一轮可提出修改或说明缺少的证据" if chinese else
                  "failed check, final response for edits or findings") + " | " + label
+    if event.phase == "model" and event.reason == "probe_repair":
+        label = ("诊断结束，最后一轮可修正或说明缺少的证据" if chinese else
+                 "after a diagnostic, final response for edits or findings") + " | " + label
     if event.phase == "model" and event.reason == "inspection_cycle":
         label = ("调查结果重复，本轮可定向读取或提出修改" if chinese else
                  "repeated results, targeted reads or edits this step") + " | " + label

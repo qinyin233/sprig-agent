@@ -347,6 +347,63 @@ class CommandReadTests(unittest.TestCase):
             agent._command_reads = saved
             self.assertEqual(self.projected(agent, [source], spare=delta), ("client.py",))
 
+    def test_unfitted_revalidation_notice_can_be_rechecked_after_another_command_without_a_hidden_id(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed), closing(Tools(self.config, self.fail)) as tools:
+                source = tools.read_file("client.py")
+                agent = Agent(self.config, Mock(), tools, self.fail)
+                agent._command_reads = CommandReads(tools)
+                tools.read_versions.clear()
+                self.assertFalse(self.projected(agent, [source], spare=0))
+                self.assertEqual(tools.read_versions.snapshot(), ())
+                self.assertFalse(agent._resumed_reads)
+                self.assertFalse(tools.read_versions.resolve(source["read_id"], ("client.py",)))
+                agent._command_reads = CommandReads(tools, agent._command_reads)
+                if changed:
+                    (self.root / "client.py").write_bytes(b"changed")
+                self.assertEqual(self.projected(agent, [source]), () if changed else ("client.py",))
+                entries = tools.read_versions.snapshot()
+                self.assertEqual(len(entries), int(not changed))
+                if entries:
+                    self.assertNotEqual(entries[0][0], source["read_id"])
+
+    def test_missing_notice_never_carries_stale_unseen_or_no_longer_current_files(self):
+        for reason in ("changed", "unseen", "user", "no_next_command", "evicted"):
+            with self.subTest(reason=reason), closing(Tools(self.config, self.fail)) as tools:
+                seed(self.root)
+                source = tools.read_file("client.py")
+                agent = Agent(self.config, Mock(), tools, self.fail)
+                if reason == "evicted":
+                    tools.read_versions.forget(source["read_id"])
+                agent._command_reads = CommandReads(tools)
+                tools.read_versions.clear()
+                if reason == "changed":
+                    (self.root / "client.py").write_bytes(b"changed")
+                self.assertFalse(self.projected(agent, [] if reason == "unseen" else [source], spare=0))
+                if reason == "user":
+                    agent._clear_resumed_reads()
+                if reason == "changed":
+                    seed(self.root)
+                if reason != "no_next_command":
+                    agent._command_reads = CommandReads(tools, agent._command_reads)
+                self.assertFalse(self.projected(agent, [source]))
+                self.assertFalse(tools.read_versions.snapshot())
+
+    def test_partial_notice_renews_only_the_disclosed_id_and_rechecks_both_after_the_next_command(self):
+        with closing(Tools(self.config, self.fail)) as tools:
+            sources = [tools.read_file(name) for name in ("client.py", "library.py")]
+            agent = Agent(self.config, Mock(), tools, self.fail)
+            agent._command_reads = CommandReads(tools)
+            tools.read_versions.clear()
+            self.assertEqual(self.projected(agent, sources, spare=265), ("library.py",))
+            live, = tools.read_versions.snapshot()
+            self.assertEqual(live[1][0], ("library.py",))
+            self.assertFalse(agent._command_reads.eligible(tools))
+            agent._command_reads = CommandReads(tools, agent._command_reads)
+            tools.read_versions.clear()
+            self.assertEqual(self.projected(agent, sources), ("library.py", "client.py"))
+            self.assertTrue(all(identity != live[0] for identity, _ in tools.read_versions.snapshot()))
+
     def test_changed_job_revision_owner_or_policy_prevents_revalidation(self):
         for mutate in ("job", "owner", "policy", "active"):
             with self.subTest(mutate=mutate), closing(Tools(self.config, self.fail)) as tools:

@@ -20,6 +20,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
+from .probe_repair import checked_targets
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
@@ -154,7 +155,7 @@ class _CheckLocations:
 
 @dataclass(frozen=True, slots=True)
 class _RepairBatch:
-    """One settled group of checks, eligible for the very next request only."""
+    """Process-local identity of a settled group of failed application checks."""
     config: Config
     conversation: int
     jobs_revision: int
@@ -257,6 +258,7 @@ class Agent:
         self._check_reports = {}
         self._check_locations = {}
         self._repair_batch = None
+        self._failed_edit = None
         self._api_reviews = {}
 
     def runtime_snapshot(self):
@@ -964,6 +966,7 @@ class Agent:
         self._tool_images = []  # New human guidance ends previous pixel-send consent.
         self._check_locations.clear()
         self._repair_batch = None
+        self._failed_edit = None
         self._api_reviews.clear()
         self._clear_resumed_reads()
         self.work_progress.reset_inspections()
@@ -1162,6 +1165,15 @@ class Agent:
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads) if step is not None else ()
         # Keep the JSON mapping from previous IDs to revalidated IDs last.
         advice_position = prompt_end if resumed_paths else None
+        if (step == self.config.max_steps and self._failed_edit and resumed_paths and not recovering_output
+                and not resume_reads and not self.had_rejected_action and self._failed_edit.current(self.tools)):
+            targets = checked_targets(self.config, messages, self._failed_edit.failures,
+                                      self._resumed_reads, self._check_cancelled)
+            if targets:
+                focused = self._focus_repair(messages, report, probe_reads=targets, position=advice_position)
+                if focused:
+                    report["probe_repair"] = True
+                    return focused
         marker = (self.tools.git_checkout_marker()
                   if isinstance(self.tools, Tools) and self.config.model_tool_enabled("run") else None)
         # Optional tools must not displace a source line, read ID or rule.
@@ -1199,7 +1211,7 @@ class Agent:
         return schemas
 
     def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
-                      check_reads=(), reference_reads=(), position=None):
+                      check_reads=(), reference_reads=(), probe_reads=(), position=None):
         """Reserve a checked repair opportunity after investigation or repeated inspection."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
                 or self.tools.jobs.unsettled()):
@@ -1212,13 +1224,14 @@ class Agent:
                 return None
             if skipped != self.work_progress.repeat_focus_step and (with_feedback or skipped != self.config.max_steps - 1):
                 return None
-        if not check_reads and (not self.config.check_before_task or self.baseline_status != "failed"
+        if not (check_reads or probe_reads) and (not self.config.check_before_task or self.baseline_status != "failed"
                                 or not self.work_progress.only_prolonged_inspection):
             return None
         schemas = [schema for schema in self.schemas if schema["function"]["name"] in {"edit_lines", "edit_file"}]
         if not any(schema["function"]["name"] == "edit_lines" for schema in schemas):
             return None
-        visible = self._visible_edit_reads(messages, include_resumed=True, additional=chain(check_reads, reference_reads))
+        visible = self._visible_edit_reads(messages, include_resumed=True,
+                                           additional=chain(check_reads, probe_reads, reference_reads))
         rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
         if repeated:
@@ -1248,11 +1261,11 @@ class Agent:
             sources = [(row["path"], known[row["read_id"]][1], row["read_id"]) for row in rows]
             verified = self.tools.verified_read_sources(sources)
             current = [row for row, source in zip(rows, sources) if source[:2] in verified]
-        required = {identity for _, _, identity in check_reads}
+        required = {identity for _, _, identity in (*check_reads, *probe_reads)}
         if not required.issubset(row["read_id"] for row in current):
             return None
-        if check_reads:
-            batch = self._repair_batch
+        if check_reads or probe_reads:
+            batch = self._failed_edit if probe_reads else self._repair_batch
             if (not batch or batch.config is not self.config or not batch.current(self.tools)
                     or (batch.watched is not None and batch.watched != self._capture_verification())):
                 return None
@@ -1271,6 +1284,10 @@ class Agent:
             opening = ("\nFinal response. The check excerpts are already inspected. "
                        "No further tool results can reach you this run. " if check_reads else
                        "\nFinal response after investigation. ")
+            if probe_reads:
+                opening = ("\nFinal response after a diagnostic. Review the earlier failed edit check and the "
+                           "command output. Commands may have changed other files. Only the listed file versions "
+                           "were rechecked. No further tool results can reach you this run. ")
             approval = "Every write and independent final check still needs fresh approval. "
         proposal = (_SMALL_EDIT if recovering_output else
                     "For a requested fix supported by observed source, propose the changes together now. ")
@@ -1786,6 +1803,13 @@ class Agent:
         else:
             count = 0
         if refresh:
+            if eligible and count < len(candidates):
+                # An unfitted notice revokes the new ID. A subsequent foreground
+                # command may still recheck the visible version from scratch.
+                withheld = {row["read_id"] for row in candidates[count:]}
+                versions = {(parts, digest) for (_, digest), (identity, parts) in self._resumed_reads.items()
+                            if identity in withheld}
+                self._command_reads = pending.defer(versions)
             self._keep_resumed_reads(candidates[:count])
         self._align_source_ids(messages, report, candidates[:count])
         return tuple(row["path"] for row in candidates[:count])
@@ -1893,7 +1917,7 @@ class Agent:
             schemas = self._finalize_request(messages, report, resume_reads=resume_reads, step=step,
                                              recovering_output=recovering_output, records=records,
                                              reference_reads=reference_reads)
-            focused = report.get("focused_repair", False)
+            focused = report.get("focused_repair", False) or report.get("probe_repair", False)
         else:
             focused = True
         self._check_locations.clear()
@@ -1909,6 +1933,10 @@ class Agent:
                 focus_reason = "repair_with_feedback"
                 self.emit("[budget] One response left after this one for check feedback. "
                           "Edit proposals, targeted file reads or a text answer are available.")
+            elif report.get("probe_repair"):
+                focus_reason = "probe_repair"
+                self.emit("[budget] Final response after a diagnostic. Review the earlier failed check. "
+                          "Propose supported edits or explain the remaining gaps.")
             elif report.get("focused_repair"):
                 focus_reason = "check_repair"
                 self.emit("[budget] Last response after a failed check. Review the attached source and "
@@ -2059,6 +2087,7 @@ class Agent:
     def _verify(self, messages, seen_ids, *, baseline=False, after_edit=False, target=None, reproduction=None):
         """Run fixed checks with fresh approval; checkpoints never complete tasks."""
         self._repair_batch = None
+        self._failed_edit = None
         phase = "baseline" if baseline else "edit-check" if after_edit else "acceptance"
         if target is not None:
             phase = "requirement"
@@ -2181,10 +2210,13 @@ class Agent:
                       else "[acceptance] All user checks passed" if target is None
                       else "[requirement] Selected checks passed")
             return "passed"
-        if (read_owner and (baseline or after_edit or can_repair) and self._step + 1 == self.config.max_steps
-                and self.config.check_after_edit and self.config.check_source_paths
-                and failures and checks_settled and scope_stable):
-            self._repair_batch = _RepairBatch(*read_owner, revision, frozenset(failures), before)
+        if read_owner and self.config.check_after_edit and failures and checks_settled and scope_stable:
+            batch = _RepairBatch(*read_owner, revision, frozenset(failures), before)
+            if ((baseline or after_edit or can_repair) and self._step + 1 == self.config.max_steps
+                    and self.config.check_source_paths):
+                self._repair_batch = batch
+            elif after_edit and self._step + 1 < self.config.max_steps:
+                self._failed_edit = batch
         manual = phase == "acceptance" and self._step == 0
         notice = (
             "Application baseline checks failed before any model action in this run. The results above are observations, "
@@ -2295,6 +2327,7 @@ class Agent:
             self._check_reports.clear()
             self._check_locations.clear()
             self._repair_batch = None
+            self._failed_edit = None
             self._api_reviews.clear()
             self._tool_images = []
             self._prepared_reference_context = None

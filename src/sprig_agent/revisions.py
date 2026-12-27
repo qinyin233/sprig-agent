@@ -1,6 +1,7 @@
 """Short references to validated reads; content hashes remain the write guard."""
 
 from collections import OrderedDict
+from copy import copy
 import json
 import re
 import uuid
@@ -241,6 +242,7 @@ class CommandReads:
         self.config = tools.config
         self.owner = tools._conversation_version
         self.revision = tools._jobs_revision
+        self.deferred = False
         earlier = previous.versions if previous and previous.current(tools) else ()
         live = tuple(version for _, version in tools.read_versions.snapshot())
         self.versions = (earlier + live)[-MAX_READ_VERSIONS:] if not tools.jobs.unsettled() else ()
@@ -249,10 +251,20 @@ class CommandReads:
         return (bool(self.versions) and tools.config is self.config and tools._conversation_version == self.owner
                 and tools.jobs.revision == self.revision and not tools.jobs.unsettled())
 
+    def defer(self, verified):
+        """Keep only previously eligible, freshly matched digests for the next command."""
+        versions = tuple(version for version in self.versions if version in verified)
+        if not versions:
+            return None
+        pending = copy(self)
+        pending.versions = versions
+        pending.deferred = True
+        return pending
+
     def eligible(self, tools):
         # New reads (including attached references) have their own live IDs.
         # Never revoke those when a replacement notice is too large to send.
-        if not self.current(tools):
+        if self.deferred or not self.current(tools):
             return set()
         fresh_paths = {parts for _, (parts, _) in tools.read_versions.snapshot()}
         return {version for version in self.versions if version[0] not in fresh_paths}

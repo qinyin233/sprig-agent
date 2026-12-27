@@ -72,7 +72,7 @@ def edit_path(value, *, by_line=False, check_cancelled=None):
     return value["path"]
 
 
-def _completed_paths(name, arguments, result, check_cancelled):
+def completed_paths(name, arguments, result, check_cancelled):
     # Unknown receipt fields may signal a new failure mode. Leave them intact.
     allowed = PATCH_RECEIPT if name == "patch_files" else EDIT_RECEIPT
     if (not arguments or not result or result.get("approved") is not True or result.get("changed") is not True
@@ -129,7 +129,7 @@ def combined_edit_path(messages, index, position, ambiguous, check_cancelled, *,
     final = historical_object(last.get("arguments"), MAX_ARGUMENT_CHARS)
     receipt = historical_object(results[target - 1].get("content"), MAX_RECEIPT_CHARS)
     path = edit_path(original, by_line=True, check_cancelled=check_cancelled)
-    if (path and _completed_paths("edit_lines", final, receipt, check_cancelled)
+    if (path and completed_paths("edit_lines", final, receipt, check_cancelled)
             and original["read_id"] == final["read_id"] and PurePosixPath(path) == PurePosixPath(final["path"])):
         return path
 
@@ -237,7 +237,7 @@ def fit_edit_bodies(config, messages, calls, ambiguous, excess, wire_size, check
                 continue
             args = historical_object(raw, MAX_ARGUMENT_CHARS)
             receipt = historical_object(row.get("content"), MAX_RECEIPT_CHARS)
-            paths = _completed_paths(name, args, receipt, check_cancelled)
+            paths = completed_paths(name, args, receipt, check_cancelled)
             if name == "edit_lines" and receipt and "deferred_to_call" in receipt:
                 path = combined_edit_path(messages, index, position, ambiguous, check_cancelled)
                 paths = {"path": path} if path else None
