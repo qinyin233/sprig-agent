@@ -9,7 +9,7 @@ MAX_TOKENS = 10**9
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 DETAIL_FIELDS = ("cache_read_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens")
 TRANSPORT_FAILURE_CODES = {"connection_error", "tls_error", "timeout", "request_deadline"}
-FAILURE_CODES = TRANSPORT_FAILURE_CODES | {"http_error", "redirect", "request_budget",
+FAILURE_CODES = TRANSPORT_FAILURE_CODES | {"http_error", "redirect", "request_budget", "session_limit",
                  "response_limit", "output_limit", "provider_context_limit", "content_filter", "incomplete_stream",
                  "invalid_request", "invalid_response", "unsupported_finish_reason"}
 FINISH_REASONS = {"stop", "tool_calls", "length", "content_filter", "function_call"}

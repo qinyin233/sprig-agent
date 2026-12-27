@@ -119,6 +119,7 @@ class ChatTests(unittest.TestCase):
         agent, emitted = Mock(), []
         agent.config = Mock(model="test", checks=(), prompt_templates=())
         agent.runtime_snapshot.return_value = None
+        agent.session_limits.return_value = {}
         first = [{"role": "assistant", "content": "first"}]
         second = first + [{"role": "assistant", "content": "second"}]
         agent.run.side_effect = [(first, True), (second, True)]
@@ -128,6 +129,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(agent.run.call_args_list[0].args[0], "start")
         self.assertEqual(agent.run.call_args_list[0].args[1][0]["role"], "system")
         self.assertEqual(agent.run.call_args_list[1].args, ("next", first))
+        agent.session_limits.assert_called_once_with()
         self.assertTrue(any("Messages: 1" in line for line in emitted))
 
     def test_no_initial_task_or_eof_does_not_contact_provider(self):

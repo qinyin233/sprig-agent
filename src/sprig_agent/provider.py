@@ -284,7 +284,7 @@ class Provider:
                 if pending is not None:
                     delay, status = pending
                     if on_retry is not None:
-                        on_retry({'attempt': attempt + 1, 'max_attempts': config.retry_attempts + 1,
+                        on_retry({'attempt': attempt + 1, 'max_attempts': config.retry_attempts + 1, 'request_bytes': len(body),
                                   'status': status, 'delay_seconds': delay})
                     self._wait_retry(delay, deadline, fresh)
                 fresh()

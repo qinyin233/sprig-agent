@@ -10,6 +10,7 @@ import uuid
 from .metrics import (FAILURE_CODES, FINISH_REASONS, MAX_RECORDS, MAX_TOKENS, TOKEN_FIELDS,
                       TRANSPORT_FAILURE_CODES, Measurements)
 from .transport import TRANSPORT_PHASES
+from .usage_limits import check_limits
 
 LIMIT = 2**53 - 1
 COUNT_KEYS = {'attempts', 'not_attempted', 'outcomes', 'failures', 'request_bytes', 'response_bytes',
@@ -195,7 +196,7 @@ class UsageLedger:
     def _commit(self, candidate):
         self.value = usage_state(candidate)
 
-    def begin(self, value):
+    def begin(self, value, *, limits=None):
         shape(value, {'streamed', 'request_bytes'})
         if type(value['streamed']) is not bool:
             raise ValueError('invalid usage start flag')
@@ -203,6 +204,8 @@ class UsageLedger:
         with self._lock:
             if self.blocked or self.value['pending'] is not None:
                 raise UsagePersistenceError('Usage receipt is uncertain; restore the saved session before another request.')
+            if limits:
+                check_limits(self.value, limits, value['request_bytes'])
             candidate = self.snapshot()
             candidate['revision'] += 1
             candidate['sequence'] += 1

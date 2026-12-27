@@ -264,6 +264,8 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 
 ### 请求测量与用量
 
+在 TUI 或 `--chat` 输入 `/usage limits`，可查看会话还能发送几次模型请求、多少请求体字节。启动时用 `--max-session-requests 20` 可把多轮对话、重试、摘要和子任务的模型请求合计限制在 20 次。会话恢复和分支会计入已用额度。默认不设限。[配置会话限额和 token 停止阈值](docs/request-usage.md#会话限额)
+
 CLI `/usage`、TUI“查看请求统计”在本地将当前 provider 实例与 `session_usage` 会话统计分列，不调用模型、不修改对话或验收结果。`--metrics` 在退出时输出相同统计；例如 `uv run --locked sprig --stream --request-usage --metrics --model your-model '说明项目结构'`。模型仍可能提出写入或命令，每次都需要确认；统计选项不改变批准规则。
 
 记录每次网络调用尝试的请求 JSON 字节数、客户端读取到的响应体字节数、总耗时及流式首段非空文本/拒绝片段的接收延迟。计时从发起网络调用前开始，包含响应解析和输出回调，排除请求序列化、统计落盘、工具执行和用户批准等待；原请求期限仍包含开始标记落盘所用时间。首段计时在文本遮盖和界面缓冲前，不能代表界面显示延迟或 token 逐个生成时间。非流式和纯工具调用没有可观测首段文本，记为 `null`。响应字节不含 HTTP 头，也不代表线路流量。对 HTTP 400 的 JSON 错误体，Sprig 最长读取一秒，用于识别上下文窗口超限。错误正文仅用于本次识别。用量记录保留读取字节数和错误类别。[长会话恢复](docs/summary-checkpoints.md#在任务中恢复)

@@ -18,6 +18,7 @@ from textual.widgets import Button, Footer, Header, Input, RichLog, Static, Tabb
 from textual.worker import get_current_worker
 
 from .agent import Agent
+from .usage_limits import limit_label
 from .prompt_templates import expand_prompt, prompt_catalog
 from .input_inbox import (InputInbox, UserInput, InputChanged, input_state, input_preview, new_input,
                           change_inputs, check_input_growth, input_change_prompt, input_page, input_revision, pending_command)
@@ -648,6 +649,8 @@ class SprigApp(App[int]):
         snapshot = self.agent.runtime_snapshot()
         if summary := work_label(snapshot, chinese=True):
             self.append(f"[本次运行] {summary}\n")
+        if limits := self.agent.session_limits():
+            self.append(limit_label(limits, chinese=True) + "\n")
         self.append(f"[待恢复要求: {len(self.recovered_inputs['pending'])}；运行状态仅当前进程]\n" + json.dumps(snapshot, ensure_ascii=False) + "\n")
         self.append(f"[队列: {'已启动' if self._queue_running else '未启动/暂停'}；引导 {len(self._input_inbox.batch(delivery='steer'))} 条；排队 {len(self._input_inbox.batch(delivery='queue'))} 条]\n")
 
@@ -2189,7 +2192,7 @@ class SprigApp(App[int]):
             return True
         if command == "/help":
             self.append("\n本地命令（不发送给模型）：\n"
-                        "/help /keys /plan /status /config /models /context /usage /cancel /exit\n"
+                        "/help /keys /plan /status /config /models /context /usage /usage limits /cancel /exit\n"
                         "/editor 或 Ctrl+G（可信配置的外部编辑器；返回草稿，不自动发送）\n"
                         "/skills（已配置技能摘要） /skill NAME [PATH [OFFSET PAGE_SHA256]]（本地预览，不运行脚本）\n"
                         "/mcp（本地状态） /mcp connect|disconnect|tools|resources|templates|prompts SERVER（逐次确认请求）\n"
@@ -2262,6 +2265,9 @@ class SprigApp(App[int]):
         if command == "/plan":
             self.append("\n[任务计划；模型报告，不代表审批或验收]\n"
                         + json.dumps(self.agent.plan_snapshot(), ensure_ascii=False, indent=2) + "\n")
+            return
+        if command == "/usage" and argument == "limits":
+            self.append("\n" + limit_label(self.agent.session_limits(), chinese=True) + "\n")
             return
         if command == "/status":
             self.refresh_check_files(show_status=True)

@@ -22,6 +22,7 @@ from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
 from .probe_repair import checked_targets, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
+from .usage_limits import SessionLimitExceeded, check_limits, configured_limits, limit_report
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
                         latest_revision_failure, recent_visible_reads, rechecked_source_results)
@@ -369,7 +370,19 @@ class Agent:
         return self.usage_ledger is None and original.usage_ledger is None or (
             self.usage_ledger is not None and self.usage_ledger.source_matches(original.usage_ledger))
 
+    def _preflight_session(self, request_bytes):
+        # Avoid a pointless retry delay or approval. The ledger still checks
+        # the serialized body under its lock immediately before each send.
+        limits = configured_limits(self.config)
+        if limits and self.usage_ledger is not None:
+            try:
+                check_limits(self.usage_ledger.snapshot(), limits, request_bytes)
+            except SessionLimitExceeded as error:
+                raise ProviderError(str(error), code="session_limit") from None
+
     def _usage_observer(self, messages):
+        limits = configured_limits(self.config)
+
         def observe(event, value):
             ledger = self.usage_ledger
             if ledger is None:
@@ -380,10 +393,12 @@ class Agent:
                 return  # Preserve the start failure; never clear its uncertain receipt.
             try:
                 if event == 'started':
-                    ledger.begin(value)
+                    ledger.begin(value, limits=limits)
                 else:
                     ledger.finish(value)
                 self._checkpoint(messages)
+            except SessionLimitExceeded as error:
+                raise ProviderError(str(error), code="session_limit") from None
             except BaseException as error:
                 ledger.blocked = True
                 if isinstance(error, (KeyboardInterrupt, SystemExit)):
@@ -527,6 +542,7 @@ class Agent:
         request, report = self._summary_input(messages, end, input_ceiling=input_ceiling)
         if not report["input_fits"]:
             raise ValueError("summary input exceeds request budget; choose an earlier closed source end; no request sent")
+        self._preflight_session(report["input_bytes"])
         source_end = report["source_end"]
         source_digest = fingerprint(messages, source_end, self._check_cancelled)
         config, previous_summary = self.config, copy.deepcopy(self.summary)
@@ -849,6 +865,14 @@ class Agent:
                 self.emit(f"[project instructions] Refreshed {len(records)} guidance files")
         return records
 
+    def session_limits(self):
+        limits = configured_limits(self.config)
+        if not limits:
+            return {}
+        if self.usage_ledger is None:
+            return {name: {"limit": value, "used": None, "remaining": None} for name, value in limits.items()}
+        return limit_report(self.usage_ledger.snapshot(), limits)
+
     def usage_report(self):
         measurements = getattr(self.provider, "measurements", None)
         if isinstance(measurements, Measurements):
@@ -857,6 +881,8 @@ class Agent:
             result = {"available": False, "reason": "provider does not record numeric request measurements"}
         if self.usage_ledger is not None:
             result['session_usage'] = self.usage_ledger.report()
+        if limits := self.session_limits():
+            result['session_limits'] = limits
         return result
 
     def record_workspace_change(self, messages, result):
@@ -2046,6 +2072,7 @@ class Agent:
         self._event("model", reason=focus_reason)
         check_request()
         def retry_notice(info):
+            self._preflight_session(info["request_bytes"])
             self.emit(f"[provider retry] HTTP {info['status']}; waiting {info['delay_seconds']:.2f}s; "
                       f"attempt {info['attempt']}/{info['max_attempts']}; no tools executed by retry")
         options = {"check_cancelled": check_request, "on_retry": retry_notice,

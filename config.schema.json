@@ -42,6 +42,24 @@
           "minimum": 256,
           "maximum": 1000000
         },
+        "max_session_requests": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Cap model HTTP attempts including retries and inherited usage. Zero blocks all attempts."
+        },
+        "max_session_request_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Cap cumulative model request body bytes, including inherited usage."
+        },
+        "stop_after_session_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Stop before the next model request when the reported session token threshold is reached or usage is incomplete. A response can overshoot."
+        },
         "max_context_bytes": {
           "type": "integer",
           "minimum": 4096,
@@ -1416,6 +1434,24 @@
                 "type": "integer",
                 "minimum": 256,
                 "maximum": 1000000
+              },
+              "max_session_requests": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Cap model HTTP attempts including retries and inherited usage. Zero blocks all attempts."
+              },
+              "max_session_request_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Cap cumulative model request body bytes, including inherited usage."
+              },
+              "stop_after_session_tokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Stop before the next model request when the reported session token threshold is reached or usage is incomplete. A response can overshoot."
               },
               "max_context_bytes": {
                 "type": "integer",

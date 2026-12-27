@@ -3,6 +3,7 @@
 from .config import RESERVED_BODY_FIELDS, TOOL_NAMES, SHORTCUT_ACTIONS
 from .local_commands import COMMANDS
 from .prompt_templates import NAME_PATTERN
+from .usage_limits import MAX_LIMIT
 
 
 def configuration_schema():
@@ -46,6 +47,9 @@ def configuration_schema():
                     required=["transport", "command"])
     agent = obj({
         "max_steps": integer(1, 100), "timeout": number(0, 120, True), "max_output": integer(256, 1000000),
+        "max_session_requests": {**integer(0, MAX_LIMIT), "description": "Cap model HTTP attempts including retries and inherited usage. Zero blocks all attempts."},
+        "max_session_request_bytes": {**integer(0, MAX_LIMIT), "description": "Cap cumulative model request body bytes, including inherited usage."},
+        "stop_after_session_tokens": {**integer(0, MAX_LIMIT), "description": "Stop before the next model request when the reported session token threshold is reached or usage is incomplete. A response can overshoot."},
         "max_context_bytes": integer(4096, 2097152), "max_tokens": integer(1, 65536), "checks": checks,
         "check_files": {"type": "array", "maxItems": 16, "items": text,
                         "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."},

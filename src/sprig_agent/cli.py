@@ -19,6 +19,7 @@ from .provider import Provider, ProviderError
 from .runtime import runtime_label, work_label
 from .session import SessionError, SessionStore, validate_history
 from .usage_ledger import UsagePersistenceError
+from .usage_limits import limit_label
 from .settings import Settings, default_config_path, initialize_config, load_settings, public_config
 from .tools import Tools
 from .questions import terminal_questions
@@ -317,7 +318,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
                 emit("Enter a task to continue. /continue resumes with a fresh step budget. "
                      "/retry uses the remaining steps after a network failure. /status shows local context. "
-                     "/plan shows model-reported progress. /context previews the request budget. /usage shows measurements. "
+                     "/plan shows model-reported progress. /context previews the request budget. "
+                     "/usage shows measurements. /usage limits shows remaining session limits. "
                      "/compact previews request-only compaction. /compact edits also handles oversized completed edits. "
                      "/changes lists edit backups. /undo and /redo require diff approval. /undo-batch and /redo-batch "
                      "ask for each file. /discard-history confirms backup removal. /diff and /git require approval. /exit closes chat.")
@@ -460,6 +462,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 snapshot = agent.runtime_snapshot()
                 if summary := work_label(snapshot):
                     emit(summary)
+                if limits := agent.session_limits():
+                    emit(limit_label(limits))
                 emit("Runtime (current process only): " + json.dumps(snapshot, ensure_ascii=False))
             elif task == "/context":
                 emit(json.dumps(agent.context_preview(messages), ensure_ascii=False, indent=2))
@@ -486,6 +490,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     emit(redact(str(error), agent.config.secrets))
             elif task == "/plan":
                 emit("Task plan (model-reported; not approval or acceptance): " + json.dumps(agent.plan_snapshot(), ensure_ascii=False))
+            elif task == "/usage limits":
+                emit(limit_label(agent.session_limits()))
             elif task == "/usage":
                 emit(json.dumps(agent.usage_report(), ensure_ascii=False, indent=2))
             elif task in {"/compact", "/compact edits"}:
@@ -577,6 +583,12 @@ def main(argv=None):
     parser.add_argument("--wire-api", choices=("chat_completions", "messages", "responses"), help="provider HTTP protocol")
     parser.add_argument("--base-url", help="API root override (or SPRIG_BASE_URL); configured credentials cannot follow a changed URL")
     parser.add_argument("--max-steps", type=int)
+    parser.add_argument("--max-session-requests", type=int,
+                        help="cap model HTTP attempts including retries and inherited usage (0 blocks all)")
+    parser.add_argument("--max-session-request-bytes", type=int,
+                        help="cap cumulative model request body bytes, including inherited usage")
+    parser.add_argument("--stop-after-session-tokens", type=int,
+                        help="stop before the next request once reported session tokens reach this threshold or are unknown")
     parser.add_argument("--timeout", type=float)
     parser.add_argument("--max-output", type=int)
     parser.add_argument("--command-output-limit", type=int,

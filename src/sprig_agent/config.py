@@ -9,6 +9,7 @@ import re
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 from .credentials import RuntimeCredentials
+from .usage_limits import LIMIT_FIELDS, MAX_LIMIT
 
 TOOL_NAMES = ("list_files", "glob", "read_file", "search", "grep", "project_map", "edit_file", "run", "run_check", "update_plan", "edit_lines", "patch_files", "file_action", "read_history", "read_log", "question", "skill", "mcp", "web_fetch", "job", "lsp", "git_status", "git_diff", "explore")
 SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "new_conversation", "external_editor")
@@ -221,6 +222,9 @@ class Config:
     recover_output_limit: bool = False
     recover_context_budget: bool = False
     max_recovery_summaries: int = field(default=1, kw_only=True)
+    max_session_requests: int | None = field(default=None, kw_only=True)
+    max_session_request_bytes: int | None = field(default=None, kw_only=True)
+    stop_after_session_tokens: int | None = field(default=None, kw_only=True)
     prompt_templates: tuple = field(default=(), repr=False)
     editor_command: tuple = field(default=(), repr=False)
     editor_timeout: float = 300
@@ -232,6 +236,10 @@ class Config:
     def __post_init__(self):
         from .prompt_templates import validate_templates
         validate_templates(self.prompt_templates)
+        for key in LIMIT_FIELDS:
+            limit = getattr(self, key)
+            if limit is not None and (type(limit) is not int or not 0 <= limit <= MAX_LIMIT):
+                raise ValueError(f"agent.{key} must be an integer between 0 and {MAX_LIMIT}")
         if self.command_sandbox not in ("off", "bubblewrap"):
             raise ValueError("execution.command_sandbox must be off or bubblewrap")
         if self.model_commands not in ("ask", "checks-only"):

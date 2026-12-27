@@ -10,6 +10,7 @@ import tomllib
 
 from .config import Config, ENV_NAME, GENERATION_FIELDS, PATCH_PREREQUISITES, TOOL_NAMES, endpoint, environment_api_key, redact
 from .filesystem import Directory
+from .usage_limits import LIMIT_FIELDS
 
 MAX_CONFIG = 65536
 DEFAULT_URL = "https://api.openai.com/v1"
@@ -20,6 +21,7 @@ AGENT_DEFAULTS = {
     "max_tokens": None, "thinking": False, "checks": (), "check_files": (),
     "check_before_task": False, "check_after_edit": False, "check_source_paths": (), "syntax_guard": False,
     "recover_output_limit": False, "recover_context_budget": False, "max_recovery_summaries": 1,
+    **dict.fromkeys(LIMIT_FIELDS),
 }
 TEMPLATE = '''# Sprig user configuration. No automatic model/provider fallback.
 provider = "agnes"
@@ -37,6 +39,10 @@ api_key_env = "AGNES_API_KEY"
 stream = true
 timeout = 60
 max_steps = 20
+# Optional session-wide limits, including retries and inherited usage. Zero blocks model requests in this session.
+# max_session_requests = 100
+# max_session_request_bytes = 8388608
+# stop_after_session_tokens = 500000 # checked after responses, before sending another request
 max_tokens = 2048
 thinking = false # omit Sprig's thinking preset; server-default reasoning is unchanged
 # read_only = true
@@ -338,7 +344,8 @@ def _validate(data, directory, *, project=False):
         for name in ("task_map_bytes", "deduplicate_reads", "stable_prefix"):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
-        for name in ("recover_output_limit", "recover_context_budget", "max_recovery_summaries", "check_source_paths", "syntax_guard"):
+        for name in ("recover_output_limit", "recover_context_budget", "max_recovery_summaries",
+                     "check_source_paths", "syntax_guard", *LIMIT_FIELDS):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)
         if "profile" in data:

@@ -62,6 +62,33 @@ class ConfigurationProfilesTests(unittest.TestCase):
     resolve = settings_fixtures.SettingsTests.resolve
     invoke = settings_fixtures.SettingsTests.invoke
 
+    def test_session_limits_are_local_policy_not_provider_or_project_settings(self):
+        self.write('provider="sample"\n[providers.sample]\nmodel="demo"\n'
+                   '[agent]\nmax_session_requests=9\nmax_session_request_bytes=400000\n'
+                   'stop_after_session_tokens=18000\n[profiles.short.agent]\nmax_session_requests=4\n')
+        settings = load_settings(self.path)
+        cfg, _ = self.resolve(settings, profile="short")
+        self.assertEqual(cfg.max_session_requests, 4)
+        self.assertEqual(cfg.max_session_request_bytes, 400000)
+        self.assertEqual(cfg.stop_after_session_tokens, 18000)
+        flags = ["--config", str(self.path), "--profile", "short", "--max-session-requests", "0",
+                 "--max-session-request-bytes", "12345", "--stop-after-session-tokens", "3000", "--show-config"]
+        status, output, _ = self.invoke(flags)
+        self.assertEqual(status, 0)
+        shown = json.loads(output)
+        self.assertEqual(shown["agent"]["max_session_requests"], 0)
+        self.assertEqual(shown["agent"]["max_session_request_bytes"], 12345)
+        self.assertEqual(shown["agent"]["stop_after_session_tokens"], 3000)
+        self.assertEqual(cfg.binding(), replace(cfg, max_session_requests=3).binding())
+        for field in ("max_session_requests", "max_session_request_bytes", "stop_after_session_tokens"):
+            self.assertEqual(shown["setting_sources"][field], "CLI")
+            for bad in (-1, True, "1", 0.5, 2**53):
+                with self.assertRaisesRegex(ValueError, field):
+                    replace(cfg, **{field: bad})
+            project = self.write(f"[agent]\n{field}=1000000", self.root / f"{field}.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set agent." + field):
+                self.resolve(settings.with_project(project))
+
     def test_instruction_language_and_sources_reach_actual_http(self):
         received = []
         (self.root / "guide.md").write_text("Use uv for this fixture.", encoding="utf-8")

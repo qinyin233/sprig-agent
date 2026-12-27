@@ -29,6 +29,35 @@ def chat_reply(*, text=None, calls=()):
 
 
 class ExplorationTests(unittest.TestCase):
+    def test_session_attempts_reserve_room_for_the_parent_and_do_not_authorize_extra_calls(self):
+        for cap in (2, 3, 4):
+            with self.subTest(cap=cap), tempfile.TemporaryDirectory() as directory:
+                captured = []
+                approve = Mock(return_value=True)
+                responses = [answer("messages", False, calls=[("ask", "explore", {"task": "Inspect", "requests": 3})])]
+                if cap == 4:
+                    responses.append(answer("messages", False, calls=[("read", "list_files", {})]))
+                    responses.append(answer("messages", False, text="Insufficient evidence"))
+                responses.append(answer("messages", False, text="No changes"))
+                with backend("messages", responses, captured) as url:
+                    cfg = Config(Path(directory), "fixture", base_url=url, proxy="direct", wire_api="messages",
+                                 max_steps=2, max_session_requests=cap, explore_enabled=True)
+                    with closing(Tools(cfg, approve)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Explore")
+                self.assertTrue(done)
+                expected = 2 if cap < 4 else 4
+                self.assertEqual(len(captured), expected)
+                self.assertEqual(agent.session_limits()["max_session_requests"]["remaining"], cap - expected)
+                if cap < 4:
+                    approve.assert_not_called()
+                    self.assertIn("session", report(history)["error"])
+                else:
+                    approve.assert_called_once()
+                    self.assertEqual(report(history)["model_calls"], 2)
+                    self.assertTrue(captured[1]["body"].get("tools"))
+                    self.assertFalse(captured[2]["body"].get("tools"))
+
     def test_no_space_for_parent_report_does_not_request_approval_or_spend_child_calls(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Config(Path(directory), "fixture", max_steps=2, explore_enabled=True)

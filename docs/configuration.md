@@ -47,6 +47,8 @@ thinking = false
 
 Sprig 不自动读取项目或父目录的配置；`--project-config PATH` 显式启用受限项目层。也不加载 `.env`、远程配置、配置脚本或动态环境替换。这样下载的仓库不能改变接收密钥和代码的服务地址。`--config` 是对该文件的显式信任，应先检查其内容。
 
+需要限制整个会话的消耗时，在个人配置的 `[agent]` 或可信 profile 中设置 `max_session_requests`、`max_session_request_bytes` 和 `stop_after_session_tokens`。可以单独启用任意一项。项目层无法更改。详情见[会话限额](request-usage.md#会话限额)。
+
 `[agent]` 支持 `max_steps`、`timeout`、`max_output`、`stream`、`request_usage`、`read_only`、`inherit_env`、`max_context_bytes`、`compact_context`、`project_instructions`、`max_tokens`、`thinking`、`checks`。均执行现有类型、范围和组合校验；未知设置报错，不能通过配置自动批准、关闭隐私检查或绕开只读。`checks` 是 argv 数组的数组，启动参数 `--check` 替换整组；恢复会话仍核对模型、地址、工作目录、固定验收和生成参数。
 
 ## 离线检查

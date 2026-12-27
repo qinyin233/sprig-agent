@@ -192,6 +192,16 @@ def explore(parent, arguments, *, wire_budget=None):
             or type(requests) is not int or not 1 <= requests <= MAX_REQUESTS):
         return {"error": "explore requires a nonempty task within 2048 UTF-8 bytes and 1–3 requests"}
     report_id = identity or uuid.uuid4().hex
+    limits = parent.session_limits()
+    if any(not row["remaining"] for row in limits.values()):
+        return {"error": "session limit reached or usage unavailable; no exploration request sent"}
+    if "max_session_requests" in limits:
+        # Keep one attempt for the parent to read the report. A multi-step
+        # investigation needs at least one tool turn and one reporting turn.
+        room = limits["max_session_requests"]["remaining"] - 1
+        if room < min(2, requests):
+            return {"error": "session requests insufficient for exploration and a parent response"}
+        requests = min(requests, room)
     if wire_budget is not None and tools._result_wire_size(_report("", requests, report_id, True)) >= wire_budget:
         return {"error": EXPLORE_BUDGET_ERROR}
     try:
@@ -316,7 +326,10 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(result, ensure_ascii=False)})
                 messages = omit_invalid_arguments(messages, check)
-    except (ProviderError, OSError, ToolError, ValueError):
+    except (ProviderError, OSError, ToolError, ValueError) as error:
+        if isinstance(error, ProviderError) and error.code == "session_limit":
+            return {"approved": True, "status": "incomplete", "model_calls": max(0, count - 1),
+                    "error": "session limit stopped the next exploration request"}
         return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration request or scope failed"}
     return {"approved": True, "status": "incomplete", "model_calls": count,
             "error": "exploration ended without a valid final report"}

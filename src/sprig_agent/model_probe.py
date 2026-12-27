@@ -6,6 +6,7 @@ import json
 from .config import redact, terminal_text
 from .native_protocols import PATHS
 from .provider import Provider, ProviderError
+from .usage_limits import configured_limits
 
 
 CHECKS = (("json_text", False, False), ("stream_text", True, False),
@@ -32,6 +33,8 @@ def probe_model(config, approve, *, check_cancelled=None):
               "Requests may be billed.\n"
               "Use fixed test prompts and configured request settings, including extra_body. "
               "Workspace files and conversation history stay local. Returned tool calls are never executed.")
+    if configured_limits(config):
+        notice += "\nThis separate diagnostic is outside the agent session limits and usage totals."
     if approve(terminal_text(notice)) is not True:
         return report
     report["approved"] = True

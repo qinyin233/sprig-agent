@@ -5,6 +5,7 @@ import copy
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -345,6 +346,158 @@ class UsageLedgerTests(unittest.TestCase):
         self.assertEqual(provider.measurements.report()['failures'], {'timeout': 1})
         self.assertEqual(agent.usage_ledger.snapshot()['counts']['failures'], {'timeout': 1})
 
+    def test_chat_reports_usage_limits_locally_and_counts_inherited_snapshots_once(self):
+        cfg = replace(self.config, max_session_requests=9, max_session_request_bytes=2048, stop_after_session_tokens=100)
+        agent, provider, _ = self.saved_agent(cfg)
+        settle(agent.usage_ledger)
+        agent.usage_ledger = agent.usage_ledger.fork()
+        settle(agent.usage_ledger)
+        agent.usage_ledger = agent.usage_ledger.fork()
+        settle(agent.usage_ledger)
+        provider.opener = Mock()
+        before = agent.usage_ledger.snapshot()
+        output = []
+        with patch('builtins.input', side_effect=['/usage limits', '/status', '/exit']):
+            self.assertEqual(cli.chat(agent, None, None, output.append, autostart=False), 0)
+        provider.opener.open.assert_not_called()
+        self.assertEqual(agent.usage_ledger.snapshot(), before)
+        self.assertEqual(sum('remaining 6' in line and 'remaining 1,748' in line
+                             and 'remaining 64' in line for line in output), 2)
+
+    def test_session_request_limit_precedes_the_wire_across_transports_and_restarts(self):
+        for protocol, stream in product(('chat_completions', 'messages', 'responses'), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                captured = []
+                with backend(protocol, [reply(protocol, stream)], captured, stream=stream) as url:
+                    config = replace(self.config, base_url=url, wire_api=protocol, stream=stream,
+                                     request_usage=stream, max_session_requests=1)
+                    name = protocol + str(int(stream))
+                    agent, _, store = self.saved_agent(config, name=name)
+                    history, done = agent.run('First')
+                    self.assertTrue(done)
+                    rows = store.load(name)
+                    self.assertEqual(rows, history)
+                    state = store.loaded_usage
+                    store.close()
+                    resumed, _, saved = self.saved_agent(config, name=name)
+                    resumed.restore_usage(state, rows)
+                    with self.assertRaises(ProviderError) as blocked:
+                        resumed.run('Second', rows)
+                    self.assertEqual(blocked.exception.code, 'session_limit')
+                    self.assertFalse(blocked.exception.retryable)
+                    self.assertEqual(len(captured), 1)
+                    self.assertNotIn('max_session_requests', repr(captured))
+                    self.assertFalse(resumed.usage_ledger.blocked)
+                    saved.load(name)
+                    counts = saved.loaded_usage['counts']
+                    self.assertEqual((counts['attempts'], counts['not_attempted']), (1, 1))
+                    self.assertEqual(counts['failures'], {'session_limit': 1})
+                    self.assertIsNone(saved.loaded_usage['pending'])
+                    limit = resumed.usage_report()['session_limits']['max_session_requests']
+                    self.assertEqual((limit['used'], limit['remaining']), (1, 0))
+
+    def test_retry_consumes_an_attempt_and_a_blocked_retry_never_reaches_http(self):
+        agent, provider, _ = self.saved_agent(replace(self.config, max_session_requests=1, retry_attempts=2))
+        provider.opener = Mock()
+        provider.opener.open.side_effect = urllib.error.HTTPError('http://localhost', 503, 'fixture', {}, io.BytesIO())
+        with patch.object(provider, '_wait_retry') as wait, self.assertRaises(ProviderError) as blocked:
+            agent.run('fixture')
+        self.assertEqual(blocked.exception.code, 'session_limit')
+        wait.assert_not_called()
+        provider.opener.open.assert_called_once()
+        report = agent.usage_report()['session_usage']
+        self.assertEqual(report['attempts'], 1)
+        self.assertEqual(report['not_attempted'], 1)
+        self.assertFalse(report['persistence_blocked'])
+
+    def test_summary_that_cannot_fit_a_session_limit_does_not_ask_for_approval(self):
+        from tests.test_summary import history
+        for name, config in (('none', replace(self.config, max_session_requests=0)),
+                             ('tiny', replace(self.config, max_session_request_bytes=256))):
+            agent, provider, _ = self.saved_agent(config, name=name)
+            provider.opener = Mock()
+            with self.assertRaises(ProviderError) as blocked:
+                agent.summarize(history())
+            self.assertEqual(blocked.exception.code, 'session_limit')
+            self.assertIsNone(agent.summary)
+            self.assertEqual(agent.usage_report()['session_usage']['attempts'], 0)
+            provider.opener.open.assert_not_called()
+
+    def test_wire_limit_allows_exact_fit_and_does_not_debit_a_local_rejection(self):
+        from sprig_agent.context import request_size
+        messages = [{'role': 'user', 'content': 'a\\b: "🤝"'}]
+        size = request_size(self.config, messages, [])
+        config = replace(self.config, max_session_request_bytes=size * 2)
+        agent, provider, _ = self.saved_agent(config)
+        provider.opener = Mock()
+
+        def success(request, **_):
+            self.assertEqual(len(request.data), size)
+            result = io.BytesIO(reply('chat_completions'))
+            result.status = 200
+            return result
+
+        def send(payload):
+            return provider.complete(payload, [], on_measurement=agent._usage_observer(self.history))
+
+        provider.opener.open.side_effect = success
+        send(messages)
+        with self.assertRaises(ProviderError) as blocked:
+            send(messages + messages)
+        self.assertEqual(blocked.exception.code, 'session_limit')
+        self.assertEqual(agent.usage_report()['session_limits']['max_session_request_bytes']['remaining'], size)
+        send(messages)
+        with self.assertRaises(ProviderError):
+            send(messages)
+        self.assertEqual(provider.opener.open.call_count, 2)
+        self.assertEqual(agent.usage_ledger.report()['request_bytes'], 2 * size)
+
+    def test_reported_token_threshold_uses_complete_counts_and_stops_on_unknown_usage(self):
+        for i, (usage, used) in enumerate(((USAGE, 12), ({**USAGE, 'total_tokens': None}, 12),
+                                          ({'prompt_tokens': None, 'completion_tokens': None, 'total_tokens': 12}, 12),
+                                          ({**USAGE, 'total_tokens': None, 'prompt_tokens': None}, None),
+                                          (None, None))):
+            with self.subTest(usage=usage):
+                agent, provider, _ = self.saved_agent(replace(self.config, stop_after_session_tokens=10), name=f't{i}')
+                settle(agent.usage_ledger, usage=usage)
+                provider.opener = Mock()
+                with self.assertRaises(ProviderError) as blocked:
+                    agent.run('fixture')
+                self.assertEqual(blocked.exception.code, 'session_limit')
+                row = agent.usage_report()['session_limits']['stop_after_session_tokens']
+                self.assertEqual(row['used'], used)
+                self.assertEqual(row['remaining'], 0 if used is not None else None)
+                provider.opener.open.assert_not_called()
+
+    def test_uncertain_attempts_and_inherited_totals_cannot_reopen_a_limit(self):
+        for i, (kind, limit) in enumerate((('max_session_requests', 2), ('max_session_request_bytes', 4096),
+                                           ('stop_after_session_tokens', 100))):
+            with self.subTest(kind=kind):
+                agent, provider, _ = self.saved_agent(replace(self.config, **{kind: limit}), name=f'inherit{i}')
+                settle(agent.usage_ledger)
+                agent.usage_ledger.begin({'streamed': False, 'request_bytes': 67})
+                agent.restore_usage(agent.usage_ledger.snapshot())
+                agent.usage_ledger = agent.usage_ledger.fork().fork()
+                provider.opener = Mock()
+                with self.assertRaises(ProviderError) as blocked:
+                    agent.run('fixture')
+                self.assertEqual(blocked.exception.code, 'session_limit')
+                provider.opener.open.assert_not_called()
+                self.assertEqual(agent.usage_report()['session_limits'][kind]['used'],
+                                 2 if kind == 'max_session_requests' else None)
+
+    def test_legacy_usage_gap_and_zero_limit_require_no_network(self):
+        for i, (limit, gap) in enumerate(((100, True), (0, False))):
+            agent, provider, _ = self.saved_agent(replace(self.config, max_session_requests=limit), name=f'gap{i}')
+            if gap:
+                agent.restore_usage(None, self.history)
+            provider.opener = Mock()
+            with self.assertRaises(ProviderError) as blocked:
+                agent.run('fixture')
+            self.assertEqual(blocked.exception.code, 'session_limit')
+            provider.opener.open.assert_not_called()
+            self.assertFalse(agent.usage_ledger.blocked)
+
     def test_retries_are_individual_settlements_and_missing_usage_stays_unknown(self):
         config = replace(self.config, retry_attempts=1)
         agent, provider, store = self.saved_agent(config)
@@ -505,6 +658,26 @@ class UsageLedgerTuiTests(unittest.IsolatedAsyncioTestCase):
     until = tui.TuiTests.until
     click = tui.TuiTests.click
     send_text = tui.TuiTests.send_text
+
+    async def test_session_limit_commands_are_local_and_the_next_task_cannot_reset_usage(self):
+        self.config = replace(self.config, max_session_requests=1)
+        provider = Provider(self.config)
+        provider.opener = Mock()
+        provider.opener.open.return_value = io.BytesIO(reply('chat_completions', True))
+        app = self.app(provider, save_session='limit')
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.send_text(pilot, '/usage limits')
+            await self.until(pilot, lambda: '剩余 1' in app.transcript)
+            provider.opener.open.assert_not_called()
+            await self.send_text(pilot, 'fixture task')
+            await self.until(pilot, lambda: not app.busy and app.messages is not None)
+            await self.send_text(pilot, '/status')
+            await self.until(pilot, lambda: '剩余 0' in app.transcript)
+            await self.send_text(pilot, 'another task')
+            await self.until(pilot, lambda: not app.busy and 'max_session_requests' in app.transcript)
+            provider.opener.open.assert_called_once()
+            self.assertNotIn('/usage limits', repr(app.messages))
+            self.assertEqual(app.agent.usage_report()['session_limits']['max_session_requests']['remaining'], 0)
 
     async def test_enter_save_resume_and_usage_are_local_with_draft_preserved(self):
         provider = Provider(self.config); provider.opener = Mock()

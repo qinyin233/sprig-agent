@@ -88,6 +88,14 @@ class ModelProbeTests(unittest.TestCase):
                                   else [value.removeprefix("Bearer ") for value in item["headers"].values()])
                 self.assertEqual(list(root.iterdir()), [])
 
+    def test_standalone_diagnostic_explains_session_boundary_before_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(Path(directory), "fixture", max_session_requests=0)
+            notices = []
+            result = probe_model(config, lambda message: notices.append(message) or False)
+            self.assertEqual(result["attempts"], 0)
+            self.assertIn("outside the agent session limits", notices[0])
+
     def test_decline_noninteractive_and_offline_doctor_never_send(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, captured = Path(temporary), []
