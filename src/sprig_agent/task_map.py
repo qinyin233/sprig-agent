@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from math import log2
 import re
 
+from .imported_calls import rank_imports
 from .syntax import IndexUnavailable
 
 
@@ -58,6 +59,7 @@ class TaskMap:
         self.sources = {}
         self.pending = set()
         self.call_sources = None
+        self.python_paths = ()
         self.related_only = related_only
         # An opt-in request hint always ranks a subset, even for a tiny project.
         self.overflow = related_only
@@ -126,12 +128,12 @@ class TaskMap:
             self.check()
             language, raw = self.sources[path]
             eligible = files > 0 and len(raw) <= budget
-            calls = None
+            calls, links = None, []
             if path in self.pending:
                 text = raw.decode("utf-8")
                 try:
                     if eligible:
-                        symbols, calls = index.ranked_python(text, self.check)
+                        symbols, calls = index.ranked_python(text, self.check, links)
                     else:
                         symbols = index.symbols(text, "python", self.check)
                 except IndexUnavailable:
@@ -145,9 +147,10 @@ class TaskMap:
             files -= 1
             if eligible:
                 budget -= len(raw)
-                self.call_sources[path] = (language, raw if calls is None else None, calls)
+                self.call_sources[path] = (language, raw if calls is None else None, calls, links)
         if len(self.sources) < 2:
             self.call_sources.clear()
+        self.python_paths = tuple(path for path, (language, _) in self.sources.items() if language == "python")
         self.sources.clear()
         self.pending.clear()
         return complete
@@ -158,14 +161,18 @@ class TaskMap:
         targets = {(row.path, row.target) for row in self.candidates if row.target}
         names = {key for _, key in targets}
         local = set()
+        imports = {}
         if names:
-            for path, (language, raw, sites) in self.call_sources.items():
+            for path, (language, raw, sites, links) in self.call_sources.items():
                 self.check()
                 if sites is None:
+                    links = []
                     try:
-                        sites = index.call_names(raw.decode("utf-8"), language, self.check)
+                        sites = index.call_names(raw.decode("utf-8"), language, self.check, None, links)
                     except IndexUnavailable:
                         continue
+                if links:
+                    imports[path] = links
                 for name in sites:
                     self.check()
                     key = language, name
@@ -173,14 +180,41 @@ class TaskMap:
                         counts[key] += 1
                         if (path, key) in targets:
                             local.add((path, key))
-        return {(path, key): counts[key] - int((path, key) in local) for path, key in targets}
+        return {(path, key): counts[key] - int((path, key) in local) for path, key in targets}, imports
+
+    def _disambiguate(self, ranked, imports, frequency):
+        """Only permute slots already assigned to equally relevant, same-name Python definitions."""
+        if not imports:
+            return
+        groups = {}
+        anchors = {path for path in self.python_paths if path.rsplit("/", 1)[-1].casefold() in self.qualified}
+        for i, row in enumerate(ranked):
+            self.check()
+            if not row.target or row.target[0] != "python":
+                continue
+            if frequency[row.target] == 1:
+                if row.exact >= 2:
+                    anchors.add(row.path)
+            elif row.item["name"] == row.target[1]:
+                groups.setdefault((row.target, row.exact, row.relevance), []).append(i)
+        if not groups:
+            return
+        weights = rank_imports(self.python_paths, imports, anchors, self.check)
+        for positions in groups.values():
+            self.check()
+            if len(positions) < 2:
+                continue
+            rows = sorted((ranked[i] for i in positions),
+                          key=lambda row: weights.get((row.path, row.item["name"]), (0, 0)), reverse=True)
+            for i, row in zip(positions, rows):
+                ranked[i] = row
 
     def result(self, index, limit, measure, wire_limit, wire_size):
         if self.call_sources is None:
             self.prepare(index)
         if len(self.candidates) > MAX_CANDIDATES:
             self._trim()
-        callers = self._callers(index)
+        callers, imports = self._callers(index)
         frequency = Counter(row.target for row in self.candidates if row.target)
 
         def order(row):
@@ -198,6 +232,7 @@ class TaskMap:
             return {"files": [], "truncated": True}
         by_path = {}
         ranked = sorted(self.candidates, key=order)
+        self._disambiguate(ranked, imports, frequency)
         # A single overloaded API should not consume the whole overview.
         seen, first, repeats = set(), [], []
         for row in ranked:

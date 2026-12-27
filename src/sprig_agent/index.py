@@ -8,6 +8,7 @@ import json
 from typing import NamedTuple
 import warnings
 
+from .imported_calls import ImportedCalls
 from .syntax import IndexUnavailable, MAX_NAME_BYTES, MAX_NODES, MAX_SYMBOLS, SyntaxParser, language_for
 
 MAX_CACHE_ENTRIES = 128
@@ -30,6 +31,30 @@ def _parse_python(text):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return ast.parse(text.removeprefix("\ufeff"))
+
+
+def _walk_calls(tree, check):
+    """Visit AST children without allocating one iterator per node or relying on call order."""
+    stack = [tree]
+    visited = 0
+    while stack:
+        if visited % 128 == 0:
+            check()
+        if visited + len(stack) > MAX_NODES:
+            raise IndexUnavailable("call traversal exceeds index limit")
+        node = stack.pop()
+        visited += 1
+        yield node
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, ast.AST):
+                stack.append(value)
+            elif type(value) is list:
+                if len(value) > MAX_NODES:
+                    raise IndexUnavailable("call traversal exceeds index limit")
+                for child in value:
+                    if isinstance(child, ast.AST):
+                        stack.append(child)
 
 
 class SymbolIndex:
@@ -93,7 +118,7 @@ class SymbolIndex:
                     else self.syntax.parse(text, language, check_cancelled))
         return self._cached(text, language, b"\0spans\0" if spans else b"\0", check_cancelled, parse)
 
-    def ranked_python(self, text, check_cancelled):
+    def ranked_python(self, text, check_cancelled, imports=None):
         """Walk a cold module's tree twice, discarding it before the next file."""
         tree = None
 
@@ -109,29 +134,35 @@ class SymbolIndex:
         if symbols is None:
             return None, ()
         try:
-            names = self.call_names(text, "python", check_cancelled, tree)
+            names = self.call_names(text, "python", check_cancelled, tree, imports)
         except IndexUnavailable:
             # Call traversal has a separate work limit. Declarations remain usable.
             names = ()
         return symbols, names
 
-    def call_names(self, text, language, check_cancelled, tree=None):
+    def call_names(self, text, language, check_cancelled, tree=None, imports=None):
         """Enrich resident declarations without evicting them during the ranking sweep."""
         check_cancelled()
         key = _key(text, language, b"\0")
         entry = self.entries.get(key)
         if entry is not None and entry.call_names is not None:
-            return json.loads(entry.call_names)
+            names, links = json.loads(entry.call_names)
+            if imports is not None:
+                imports.extend(tuple(link) for link in links)
+            return names
+        links = []
         if language == "python":
-            names = self._python_call_names(text, check_cancelled, tree)
+            names = self._python_call_names(text, check_cancelled, tree, links)
         else:
             # The task map needs only distinct names. Keep full locations in
             # their separate cache exclusively for explicit call-site queries.
             sites = self.syntax.parse(text, language, check_cancelled, calls=True)
             names = sorted({row["name"] for row in sites["calls"]}) if sites else []
         check_cancelled()
+        if imports is not None:
+            imports.extend(links)
         if entry is not None and self.entries.get(key) is entry:
-            encoded = json.dumps(names, ensure_ascii=False, separators=(",", ":"))
+            encoded = json.dumps([names, links], ensure_ascii=False, separators=(",", ":"))
             extra = len(encoded.encode("utf-8"))
             if self.bytes + extra <= MAX_CACHE_BYTES:
                 self.entries[key] = _CacheEntry(entry.encoded, entry.size + extra, encoded)
@@ -139,25 +170,29 @@ class SymbolIndex:
         return names
 
     @staticmethod
-    def _python_call_names(text, check_cancelled, tree):
+    def _python_call_names(text, check_cancelled, tree, links):
         if tree is None:
             try:
                 tree = _parse_python(text)
             except (SyntaxError, ValueError, RecursionError):
                 return []
         names = set()
-        for number, node in enumerate(ast.walk(tree)):
-            if number % 128 == 0:
-                check_cancelled()
-            if number >= MAX_NODES:
-                raise IndexUnavailable("call traversal exceeds index limit")
-            if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+        imported = ImportedCalls(tree, check_cancelled)
+        binders = imported.binders
+        for node in _walk_calls(tree, check_cancelled):
+            kind = type(node)
+            if kind is ast.Call and isinstance(node.func, (ast.Name, ast.Attribute)):
+                if imported.bindings:
+                    imported.call(node.func)
                 name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
                 if len(name.encode("utf-8")) > MAX_NAME_BYTES:
                     raise IndexUnavailable("call name exceeds index limit")
                 names.add(name)
                 if len(names) > MAX_SYMBOLS:
                     raise IndexUnavailable("call name count exceeds index limit")
+            elif imported.bindings and (kind in binders or (kind is ast.Name and type(node.ctx) is not ast.Load)):
+                imported.bind(node)
+        links.extend(imported.links())
         return sorted(names)
 
     def call_sites(self, text, language, check_cancelled=lambda: None):

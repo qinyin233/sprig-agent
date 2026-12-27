@@ -1,0 +1,445 @@
+{
+  "scope": "Offline fixed replies on Windows and CPython 3.13.0. Position and request measurements only. Other tests ran concurrently.",
+  "before_tree": "aba05a26be86061a2c24974aac988374bdad3317",
+  "after_code_tree": "f6c4645bfef03f5f0fd264b737e8bba0c3d8651b",
+  "driver_sha256_lf": {
+    "benchmark-import-links": "2b1985a8b60add01568baaffecbaf4eb9f47bb840912be6ae5a0c83d732189d5",
+    "benchmark-ranked-cache": "478c13b8981f92a51fba0f3c929dd2c4926b1f22cb1979410095445f662a172d",
+    "benchmark-task-map": "0db541596acb34fda50506771f2becdbbec8891921e63e5c880297d736cc243e"
+  },
+  "static_limits": {
+    "initial_map_bytes": 512,
+    "tool_output_bytes": 256,
+    "request_bytes": 16384
+  },
+  "cases": {
+    "chat_completions": {
+      "before": {
+        "initial": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6455
+        },
+        "tool": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6528
+        }
+      },
+      "after": {
+        "initial": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6456
+        },
+        "tool": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6528
+        }
+      }
+    },
+    "messages": {
+      "before": {
+        "initial": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6336
+        },
+        "tool": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6409
+        }
+      },
+      "after": {
+        "initial": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6337
+        },
+        "tool": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6409
+        }
+      }
+    },
+    "responses": {
+      "before": {
+        "initial": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6520
+        },
+        "tool": {
+          "rows": 8,
+          "first": 4,
+          "visible": 4,
+          "max_request_bytes": 6549
+        }
+      },
+      "after": {
+        "initial": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6521
+        },
+        "tool": {
+          "rows": 8,
+          "first": 8,
+          "visible": 8,
+          "max_request_bytes": 6549
+        }
+      }
+    }
+  },
+  "repository_map_2048_bytes": {
+    "click": {
+      "input_sha256": "d80bf04899a42ae223c97c56a431e2afb42e774b6bfcbeaa973e704c04c2ac07",
+      "files": 52,
+      "initial": {
+        "python_parses": [
+          49,
+          0,
+          0
+        ],
+        "entries": 48,
+        "encoded_bytes": [
+          125251,
+          135419
+        ],
+        "chat_completions": {
+          "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+          "request_bytes": 8923,
+          "before_ms": [
+            412,
+            87,
+            82
+          ],
+          "after_ms": [
+            348,
+            66,
+            56
+          ]
+        },
+        "messages": {
+          "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+          "request_bytes": 8804,
+          "before_ms": [
+            360,
+            66,
+            70
+          ],
+          "after_ms": [
+            332,
+            77,
+            61
+          ]
+        },
+        "responses": {
+          "map_sha256": "c7c424108b7c56e66ead3ab447990d2db0e4495d6ab038e6b377203250ea278e",
+          "request_bytes": 8988,
+          "before_ms": [
+            407,
+            67,
+            79
+          ],
+          "after_ms": [
+            375,
+            59,
+            60
+          ]
+        }
+      },
+      "overview": {
+        "python_parses": [
+          49,
+          0,
+          0
+        ],
+        "entries": 48,
+        "encoded_bytes": [
+          125251,
+          135419
+        ],
+        "chat_completions": {
+          "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+          "request_bytes": 9540,
+          "before_ms": [
+            579,
+            114,
+            141
+          ],
+          "after_ms": [
+            316,
+            107,
+            100
+          ]
+        },
+        "messages": {
+          "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+          "request_bytes": 9421,
+          "before_ms": [
+            371,
+            110,
+            98
+          ],
+          "after_ms": [
+            346,
+            104,
+            101
+          ]
+        },
+        "responses": {
+          "map_sha256": "6dc8825490cec0839c9400a082f67781e4291e6bbb1b9b98ab70c15b05438939",
+          "request_bytes": 9561,
+          "before_ms": [
+            397,
+            108,
+            112
+          ],
+          "after_ms": [
+            373,
+            91,
+            113
+          ]
+        }
+      }
+    },
+    "requests": {
+      "input_sha256": "1c99f86f04c7c50f4e6df4147680b3ff85e1517c72458477ee7cd6514f5cf97e",
+      "files": 40,
+      "initial": {
+        "python_parses": [
+          36,
+          0,
+          0
+        ],
+        "entries": 33,
+        "encoded_bytes": [
+          65009,
+          73861
+        ],
+        "chat_completions": {
+          "map_sha256": "cd33c740acc0b690d5919ff0b5c703f5fb517349a941901d72615b21dbe6df69",
+          "request_bytes": 8615,
+          "before_ms": [
+            208,
+            39,
+            43
+          ],
+          "after_ms": [
+            227,
+            46,
+            56
+          ]
+        },
+        "messages": {
+          "map_sha256": "f69f2c244aa2255432248a47c8cff3513121cc3cb1e655a309640bbd5b897521",
+          "request_bytes": 8498,
+          "before_ms": [
+            169,
+            40,
+            33
+          ],
+          "after_ms": [
+            176,
+            48,
+            42
+          ]
+        },
+        "responses": {
+          "map_sha256": "cd33c740acc0b690d5919ff0b5c703f5fb517349a941901d72615b21dbe6df69",
+          "request_bytes": 8680,
+          "before_ms": [
+            192,
+            38,
+            44
+          ],
+          "after_ms": [
+            180,
+            50,
+            43
+          ]
+        }
+      },
+      "overview": {
+        "python_parses": [
+          36,
+          0,
+          0
+        ],
+        "entries": 33,
+        "encoded_bytes": [
+          65009,
+          73861
+        ],
+        "chat_completions": {
+          "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+          "request_bytes": 9225,
+          "before_ms": [
+            189,
+            66,
+            56
+          ],
+          "after_ms": [
+            184,
+            65,
+            66
+          ]
+        },
+        "messages": {
+          "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+          "request_bytes": 9106,
+          "before_ms": [
+            171,
+            64,
+            60
+          ],
+          "after_ms": [
+            165,
+            64,
+            70
+          ]
+        },
+        "responses": {
+          "map_sha256": "58b75cd30b37408e5c950810bf702a5a5ad9dd7ba85d5199b79129be0b06f960",
+          "request_bytes": 9246,
+          "before_ms": [
+            192,
+            64,
+            61
+          ],
+          "after_ms": [
+            196,
+            80,
+            73
+          ]
+        }
+      }
+    },
+    "sprig": {
+      "input_sha256": "e7828bd4ec19ee488debe31435f099b899747e78bc60cf13cc3dee2312d83cd7",
+      "files": 121,
+      "initial": {
+        "python_parses": [
+          122,
+          0,
+          0
+        ],
+        "entries": 121,
+        "encoded_bytes": [
+          182797,
+          216132
+        ],
+        "chat_completions": {
+          "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+          "request_bytes": 8046,
+          "before_ms": [
+            1114,
+            169,
+            171
+          ],
+          "after_ms": [
+            1008,
+            143,
+            154
+          ]
+        },
+        "messages": {
+          "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+          "request_bytes": 7927,
+          "before_ms": [
+            1064,
+            137,
+            144
+          ],
+          "after_ms": [
+            1080,
+            135,
+            139
+          ]
+        },
+        "responses": {
+          "map_sha256": "9ed0c5d602c50217830be7b203c3148bf6ead1315606798cda2812afb1a9523d",
+          "request_bytes": 8111,
+          "before_ms": [
+            1094,
+            140,
+            148
+          ],
+          "after_ms": [
+            1084,
+            176,
+            183
+          ]
+        }
+      },
+      "overview": {
+        "python_parses": [
+          122,
+          0,
+          0
+        ],
+        "entries": 121,
+        "encoded_bytes": [
+          182797,
+          216132
+        ],
+        "chat_completions": {
+          "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+          "request_bytes": 8670,
+          "before_ms": [
+            1135,
+            196,
+            218
+          ],
+          "after_ms": [
+            1087,
+            208,
+            191
+          ]
+        },
+        "messages": {
+          "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+          "request_bytes": 8551,
+          "before_ms": [
+            1071,
+            213,
+            171
+          ],
+          "after_ms": [
+            1004,
+            222,
+            200
+          ]
+        },
+        "responses": {
+          "map_sha256": "75d79e08f600854ca14dc09394bc225d2b192ec2ecd0fc6a8349800345787da8",
+          "request_bytes": 8691,
+          "before_ms": [
+            944,
+            168,
+            189
+          ],
+          "after_ms": [
+            1264,
+            249,
+            277
+          ]
+        }
+      }
+    }
+  }
+}
