@@ -119,7 +119,7 @@ def main():
     modes.add_argument("--run", action="store_true")
     modes.add_argument("--fetch", action="store_true", help="download a verified Flask or Commander source pair")
     parser.add_argument("--repository", default="click", choices=(
-        "click", "flask-config", "flask-blueprint", "flask-routes",
+        "click", "flask-config", "flask-blueprint", "flask-routes", "flask-routes-v2",
         "commander", "commander-help", "commander-globals", "commander-unicode"))
     parser.add_argument("--fixture", type=Path, required=True, help="directory for the selected pinned source snapshots")
     parser.add_argument("--client", choices=("sprig", "mini", "pi"), default="sprig")

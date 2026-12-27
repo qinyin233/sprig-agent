@@ -41,6 +41,20 @@
       "751b1b1d9c18e967db657bbd697e01eb1ee025b3d4eb447087d7226d68eab595"
     ]
   },
+  "flask-routes-v2": {
+    "protocol": 2,
+    "count": 14,
+    "suite": "74694dd5e9c9db6e66381ab770b032ec96f196e8db82555daccb520440a23801",
+    "missing": [
+      "route_contract.py::test_domain_sort_and_column_values[False]",
+      "route_contract.py::test_domain_sort_and_column_values[True]",
+      "route_layout.py::test_default_subdomain_is_an_empty_cell_with_rule_sort",
+      "route_layout.py::test_domain_table_alignment[host]",
+      "route_layout.py::test_domain_table_alignment[subdomain]",
+      "tests/test_cli.py::TestRoutes::test_host",
+      "tests/test_cli.py::TestRoutes::test_subdomain"
+    ]
+  },
   "flask-routes": {
     "pr": 5063,
     "issue": 5004,

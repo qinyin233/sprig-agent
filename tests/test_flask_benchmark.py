@@ -101,6 +101,45 @@ class FlaskOracleTests(unittest.TestCase):
             target.write_bytes(b"x" * target.stat().st_size)
             self.assertFalse(intact())
 
+    def test_layout_protocol_keeps_the_same_task_and_a_separate_verified_inventory(self):
+        base = {"src/flask/cli.py": b"# original\n"}
+        fixed = {"src/flask/cli.py": b"# solution\n", "tests/test_cli.py": b"# pinned checks\n"}
+        metadata = []
+        for key, number, count in (("flask-routes", 1, 9), ("flask-routes-v2", 2, 14)):
+            with (tempfile.TemporaryDirectory() as temp, patch.object(task, "load", side_effect=[base, fixed]),
+                  patch.object(task, "version", return_value="fixture")):
+                adapter = task.FlaskTask(Path(temp), key, driver.task_module, oracle)
+                self.assertEqual(dict(adapter.files), base)
+                meta = adapter.metadata
+                self.assertEqual((meta["protocol"], meta["expected_checks"]), (number, count))
+                metadata.append(meta)
+                self.assertIn("upstream/route_contract.py", adapter.oracle)
+                self.assertNotIn("upstream/src/flask/cli.py", adapter.oracle)
+                argv, _, intact = adapter.bundle(Path(temp), adapter.case)
+                extra = Path(argv[-1]).parent / "upstream/route_layout.py"
+                self.assertEqual(extra.is_file(), number == 2)
+                self.assertTrue(intact())
+                if extra.exists():
+                    extra.write_bytes(b"x" * extra.stat().st_size)
+                    self.assertFalse(intact())
+        a, b = metadata
+        for key in ("base_sha256", "acceptance_snapshot_sha256", "task_sha256", "comparison_lock_sha256"):
+            self.assertEqual(a[key], b[key])
+        self.assertNotEqual(a["collection_sha256"], b["collection_sha256"])
+
+    def test_layout_protocol_reports_new_regressions_only_as_counts(self):
+        contract = task.CASES["flask-routes-v2"]
+        self.assertEqual(contract["count"], 14)
+        self.assertEqual(len(contract["missing"]), 7)
+        self.assertTrue(set(task.CASES["flask-routes"]["missing"]) < set(contract["missing"]))
+        self.assertFalse(any("test_plain_table_alignment" in name for name in contract["missing"]))
+        report = {"schema": 1, "passed": False, "collected": 14, "checks_passed": 9, "skipped": 0,
+                  "failed": [name for name in contract["missing"] if name.startswith("route_layout.py")],
+                  "other_failures": 2}
+        result = oracle.post_check(self.result(1, report), contract)
+        self.assertEqual((result["status"], result["checks_passed"], result["other_failures"]), ("failed", 9, 2))
+        self.assertEqual(oracle.post_check(self.result(1, report), task.CASES["flask-routes"])["status"], "incomplete")
+
     def test_no_credentials_or_client_access_for_fetch_prepare_or_self_test(self):
         base = ["repository-task", "--repository", "flask-config", "--fixture", "fixture"]
         for mode in (["--fetch"], ["--self-test"], ["--prepare", "fixture-copy"]):

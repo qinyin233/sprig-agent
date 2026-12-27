@@ -53,8 +53,9 @@ def worker(contract):
             raise ValueError("wrong candidate")
         args = ["-c", str(upstream / "pyproject.toml"), "--confcutdir", str(upstream),
                 "-p", "no:cacheprovider", "--import-mode=prepend", "-q", str(upstream / contract["tests"])]
-        if (upstream / "route_contract.py").is_file():
-            args.append(str(upstream / "route_contract.py"))
+        for additional in ("route_contract.py", "route_layout.py"):
+            if (upstream / additional).is_file():
+                args.append(str(upstream / additional))
         outcomes = Outcomes()
         code = int(pytest.main(args, plugins=[outcomes]))
     if not outcomes.valid or code not in (0, 1):

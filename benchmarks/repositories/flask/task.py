@@ -13,6 +13,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 CASES = json.loads((ROOT / "cases.json").read_text(encoding="utf-8"))
+CASES["flask-routes-v2"] = {**CASES["flask-routes"], **CASES["flask-routes-v2"]}
 MAX_ARCHIVE = 2 * 1024 * 1024
 MAX_FILE = 1024 * 1024
 MAX_EXPANDED = 8 * 1024 * 1024
@@ -102,8 +103,10 @@ class FlaskTask:
         # or the merged change log in a candidate or its verifier.
         bundle = {"upstream/" + name: data for name, data in reference.items()
                   if name.startswith("tests/") or name in ("pyproject.toml", "LICENSE.rst")}
-        if key == "flask-routes":
+        if key in ("flask-routes", "flask-routes-v2"):
             bundle["upstream/route_contract.py"] = (ROOT / "route_contract.py").read_bytes()
+        if key == "flask-routes-v2":
+            bundle["upstream/route_layout.py"] = (ROOT / "route_layout.py").read_bytes()
         contract = {field: spec[field] for field in ("tests", "count", "suite", "missing")}
         bundle["contract.json"] = json.dumps(contract, sort_keys=True).encode()
         bundle["oracle.py"] = (ROOT / "oracle.py").read_bytes()
@@ -113,7 +116,7 @@ class FlaskTask:
             bundle["runner/" + path.relative_to(REPO / "src").as_posix()] = path.read_bytes()
         self.oracle = MappingProxyType(bundle)
         self.metadata = {
-            "protocol": 1, "repository": "pallets/flask", "issue": spec["issue"], "reference_pr": spec["pr"],
+            "protocol": spec.get("protocol", 1), "repository": "pallets/flask", "issue": spec["issue"], "reference_pr": spec["pr"],
             "base_commit": spec["base"][0], "base_sha256": spec["base"][2],
             "acceptance_commit": spec["reference"][0], "acceptance_snapshot_sha256": spec["reference"][2],
             "task_sha256": hashlib.sha256(self.case["task"].encode()).hexdigest(),
@@ -130,6 +133,8 @@ class FlaskTask:
                    "benchmarks/coding/suite.py", "benchmarks/repositories/inventory.py", "pyproject.toml", "uv.lock"]
         drivers.extend("benchmarks/repositories/flask/" + name for name in
                        ("cases.json", "task.py", "route_contract.py", "oracle.py", "pyproject.toml", "uv.lock"))
+        if "upstream/route_layout.py" in self.oracle:
+            drivers.append("benchmarks/repositories/flask/route_layout.py")
         return self.common.verified_bundle(self, parent, case, drivers)
 
     def post_check(self, result):
