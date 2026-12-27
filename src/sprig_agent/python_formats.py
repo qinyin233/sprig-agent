@@ -12,12 +12,54 @@ MAX_CALLS = 256
 MAX_FIELDS = 128
 
 
+def _symbolic_format(call):
+    """Parse one template-building layer without calling format or evaluating values."""
+    source = call.func.value
+    if (not isinstance(source, ast.Constant) or not isinstance(source.value, str)
+            or len(source.value) > MAX_TEMPLATE or len(call.args) + len(call.keywords) > MAX_FIELDS
+            or any(item.arg is None for item in call.keywords)):
+        return None
+    named = {item.arg: item.value for item in call.keywords}
+    implicit, size, parts, manual = 0, 0, [], False
+    try:
+        for literal, field, spec, conversion in Formatter().parse(source.value):
+            if field is None:
+                part = literal
+            else:
+                if spec or conversion or len(parts) >= MAX_FIELDS:
+                    return None
+                if field == "":
+                    if manual:
+                        return None
+                    node = call.args[implicit]
+                    implicit += 1
+                elif len(field) <= 3 and field.isdecimal():
+                    if implicit:
+                        return None
+                    manual = True
+                    node = call.args[int(field)]
+                else:
+                    node = named.get(field)
+                if not isinstance(node, ast.Name):
+                    return None
+                part = literal + "$" + node.id
+            size += len(part)
+            if size > MAX_TEMPLATE:
+                return None
+            parts.append(part)
+    except (IndexError, ValueError):
+        return None
+    return "".join(parts)
+
+
 def _generated(value):
     """Recognize a repeated field name in one f-string or a join of those patterns."""
     if (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "join"
             and isinstance(value.func.value, ast.Constant) and isinstance(value.func.value.value, str)
             and len(value.args) == 1 and isinstance(value.args[0], (ast.GeneratorExp, ast.ListComp))):
         value = value.args[0].elt
+    if _format_call(value):
+        return _symbolic_format(value)
     if not isinstance(value, ast.JoinedStr) or len(value.values) > MAX_FIELDS:
         return None
     # Placeholders represent structure only. Never evaluate an f-string expression.
@@ -112,6 +154,9 @@ def _sites(node, check):
             call = statement.value
             if isinstance(call, ast.Call) and not _format_call(call) and len(call.args) == 1:
                 call = call.args[0]
+            if (isinstance(call, ast.Call) and not call.args and not call.keywords
+                    and isinstance(call.func, ast.Attribute) and call.func.attr in {"strip", "lstrip", "rstrip"}):
+                call = call.func.value
             if _format_call(call) and isinstance(call.func.value, ast.Name) and call.func.value.id == name:
                 yield previous.value, call
 

@@ -150,6 +150,27 @@ GIT_DIFF_SCHEMA = schema("git_diff", "Approved single-file patch. staged=true: H
                          {"path": STRING, "staged": {"type": "boolean"}, "side": {"type": "string", "enum": ["base", "ours", "theirs"]},
                           "offset": {"type": "integer", "minimum": 0},
                           "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}, ["path"])
+def _field_error(name):
+    """Explain rejected keyword binding with public fields only. Do not infer a call."""
+    advice = {
+        "grep": "Use context for surrounding lines and limit for matches.",
+        "read_file": "Use offset and limit, or ranges=[[start,end]].",
+        "edit_file": "Use a unique old/new pair or an edits array.",
+        "run": "Use argv as a list of strings. No shell.",
+        "run_check": "Use index for a configured check.",
+        "search": "Use query, path, context and limit.",
+    }
+    parameters = next((t["function"]["parameters"] for t in TOOL_SCHEMAS if t["function"]["name"] == name), None)
+    detail = advice.get(name, "")
+    if parameters:
+        required = parameters["required"]
+        missing = " Supply " + ", ".join(required) + "." if required else ""
+        fields = ", ".join(parameters["properties"])
+        detail = (f"Use {fields}.{missing} " + detail).strip()
+    error = f"Invalid {name} fields. " + (detail or "Check the offered schema and submit a new call.")
+    return {"error": error[:205], "argument_issue": "fields"}
+
+
 # A compact definition can refer to edit_lines because both are offered together.
 def _patch_files_schema(*, compact):
     if compact:
@@ -692,7 +713,12 @@ class Tools:
                       "git_diff": self.git_diff}.get(name)
             if method is None:
                 raise ToolError("unknown tool")
-            result = method(**arguments)
+            try:
+                result = method(**arguments)
+            except TypeError as exc:
+                if exc.__traceback__.tb_next is not None:
+                    raise  # A failure inside a tool is not a binding error.
+                result = _field_error(name)
             if name in DISCOVERY_RESULT_FIELDS:
                 budget = self._wire_budget_for(name)
                 if budget is not None:

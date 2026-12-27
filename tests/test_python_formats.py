@@ -61,6 +61,34 @@ class FormattingReviewTests(unittest.TestCase):
                  "    return columns.format(*labels)\n")
         self.assertIsNone(compare(old, fixed))
 
+    def test_generated_format_arguments_are_symbolic_and_line_numbered(self):
+        bodies = (("table = ' | '.join('{{{}:<{{{}}}}}'.format(i, i) for i in range(2))\n"
+                   "show(table.format(*items).strip())"),
+                  ("line = ' '.join(['{{{0}:>{{{0}}}}}'.format(n) for n in columns])\n"
+                   "rendered = line.format(*items)"),
+                  ("row = '{{{k}:<{{{k}}}}}'.format(k=index)\n"
+                   "value = row.format(*texts)"))
+        with patch('string.Formatter.vformat', side_effect=AssertionError("never format")):
+            for body in bodies:
+                with self.subTest(body=body):
+                    prefix = "show = print; items = columns = texts = (); index = 0\n"
+                    report = compare(prefix, prefix + body)
+                    entry, = report['changes']
+                    self.assertEqual((entry['change'], entry['line'], entry['use_line']),
+                                     ('format_field_reused', 2, 3))
+                    self.assertNotIn('index', repr(report))
+                    self.assertIsNone(compare(prefix + body, prefix + '\n' + body))
+
+    def test_nested_template_only_when_the_second_use_is_provable(self):
+        for inner in ("'{{{}:<{}}}'.format(i, width)", "'{{{0}:<{{{1}}}}}'.format(i, j)",
+                      "'{{{}:>12}}'.format(i)", "'{{{}:<{{{}}}}}'.format(i, compute())",
+                      "'{{{}:<{{{}}}}}'.format(*values)", "'{{{k}:<{{{k}}}}}'.format(**kw)"):
+            with self.subTest(inner=inner):
+                body = f"row = ' '.join({inner} for i in indexes)\nshow(row.format(*values))"
+                self.assertEqual(format_issues(ast.parse(body), lambda: None), {})
+        body = "row = '{{{}:<{{{}}}}}'.format(i, i)\nshow(other.format(*texts))"
+        self.assertEqual(format_issues(ast.parse(body), lambda: None), {})
+
     def test_unknown_inputs_escapes_and_valid_templates_are_left_alone(self):
         for expression in ("'{{key}}'.format()", "'{a} {0}'.format(2, a=1)", "'{} {:{}}'.format(1, 2, 3)",
                            "'{0!r} {1!s} {2!a}'.format(*items)", "'{missing}'.format(**options)",

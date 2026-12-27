@@ -29,6 +29,44 @@ class NavigationFeedbackTests(unittest.TestCase):
         self.outside = self.parent / "operator-environment"
         self.outside.mkdir()
 
+    def test_rejected_fields_have_bounded_schema_advice_without_echoing_input(self):
+        with closing(Tools(Config(self.root, "x", max_output=256), self.fail)) as tools:
+            for name, args, wanted in (
+                    ("grep", {"pattern": "private-text", "lines": 5}, ("context", "limit")),
+                    ("grep", {"query": "private-text"}, ("pattern",)),
+                    ("read_file", {"path": "not-read", "start_line": 2}, ("offset", "limit", "ranges")),
+                    ("run", {"shell": "private-text"}, ("argv",)),
+                    ("edit_file", {"path": "not-written", "oldString": "", "newString": "private-text"}, ("old", "new")),
+                    ("glob", {"private-key" * 999: "private-text"}, ("pattern",)),
+                    ("list_files", {"self": object()}, ("path",))):
+                with self.subTest(name=name):
+                    result = tools.execute(name, args)
+                    self.assertEqual(result['argument_issue'], 'fields')
+                    for field in wanted:
+                        self.assertIn(field, result["error"])
+                    for key in ("Tools.", "private", "not-read", "not-written"):
+                        self.assertNotIn(key, json.dumps(result))
+                    self.assertLessEqual(len(json.dumps(result).encode()), 256)
+            self.assertFalse((self.root / "not-written").exists())
+
+    def test_invalid_proposal_requires_a_new_call_and_respects_policy(self):
+        provider = Mock()
+        provider.complete.side_effect = [
+            call("bad", "grep", {"pattern": "needle", "lines": 8}),
+            call("ok", "grep", {"pattern": "needle", "context": 1}),
+            {"role": "assistant", "content": "done"}]
+        (self.root / 'a.txt').write_text('needle')
+        cfg = Config(self.root, "fixture")
+        with closing(Tools(cfg, self.fail)) as tools:
+            rows, done = Agent(cfg, provider, tools, lambda _: None).run("look")
+            self.assertTrue(done)
+            results = [json.loads(r["content"]) for r in rows if r["role"] == "tool"]
+            self.assertNotIn("matches", results[0])
+            self.assertIn("context", results[0]["error"])
+            self.assertIn("a.txt", str(results[1]))
+        with closing(Tools(replace(cfg, disabled_tools=("grep",)), self.fail)) as tools:
+            self.assertIn("disabled", tools.execute("grep", {"lines": 1})["error"])
+
     def test_actual_http_rejects_external_cwd_then_omission_runs_only_after_fresh_approval(self):
         checker = self.outside / "check.py"
         checker.write_text("from pathlib import Path\nprint(Path('marker.txt').read_text())\n")
