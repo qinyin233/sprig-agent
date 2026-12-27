@@ -1640,7 +1640,8 @@ class Agent:
                 if (row["content"] == original
                         and self._fit_tool_observations(messages, report, schemas, {index: candidate})):
                     changes = candidate.get("python_api_review", {}).get("changes", ())
-                    if any(item.get("change") in ("repeated_calls", "inside_docstring", "unresolved", "final_return_removed")
+                    if any(item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
+                                                  "unresolved", "final_return_removed")
                            or item.get("kind") == "import" for item in changes):
                         shown[row["tool_call_id"]] = original
                 if not pending:

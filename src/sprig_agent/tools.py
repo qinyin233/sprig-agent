@@ -2678,7 +2678,7 @@ class Tools:
             return None, None
 
         review = None
-        if (language == "python" and not self._edit_preview and self._api_reviews is not None
+        if (language == "python" and not self._edit_preview and (self._api_reviews is not None or self.config.syntax_guard)
                 and self.config.tool_enabled("read_file")):
             from .python_api import EditReview
             review = EditReview(self._check_cancelled, creating=before is None)
@@ -2844,6 +2844,9 @@ class Tools:
             operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
             if resolution is not None:
                 operation = "RESOLVE (text only, no staging)"
+            if guarded and review:
+                from .python_api import approval_warning
+                label += approval_warning(review)
             if not self.request_approval(f"{operation} {json.dumps(path)}{label}\n{diff or '(create empty file)'}"):
                 return {"approved": False, "changed": False}
             # Unless the user opted into preflight, parse only after approval.

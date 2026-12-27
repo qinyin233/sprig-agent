@@ -10,13 +10,13 @@ MAX_CALLS = 1024
 MAX_PAIR_DISTANCE = 32
 
 
-def _fingerprint(call):
+def expression_fingerprint(node):
     """Line numbers and formatting are irrelevant. Keep argument values significant."""
-    for count, _ in enumerate(ast.walk(call), 1):
+    for count, _ in enumerate(ast.walk(node), 1):
         if count > 96:
             return None
     try:
-        content = ast.dump(call).encode("utf-8", errors="surrogatepass")
+        content = ast.dump(node).encode("utf-8", errors="surrogatepass")
     except (RecursionError, ValueError, MemoryError):
         return None
     return sha256(content).digest()
@@ -47,7 +47,7 @@ def call_pairs(tree, check_cancelled):
                 total += 1
                 if total > MAX_CALLS:
                     return None
-                current = _fingerprint(stmt.value)
+                current = expression_fingerprint(stmt.value)
                 if previous and current and previous != current:
                     spans = pairs.setdefault((previous, current), [])
                     spans.append((suite, body[index - 1].lineno, stmt.end_lineno))
