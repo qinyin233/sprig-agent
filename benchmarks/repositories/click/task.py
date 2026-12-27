@@ -80,38 +80,44 @@ class ClickTask:
                          "task_sha256": hashlib.sha256(TASK.encode()).hexdigest()}
 
     def bundle(self, parent, case):
-        if case != self.case:
-            raise ValueError("repository task differs from the fixed contract")
-        directory = parent.resolve() / "verification"
-        directory.mkdir(exist_ok=False)
-        identity = directory.stat()
-        fixture.bench.suite.seed(directory, self.oracle)
-        directories = {part.as_posix() for name in self.oracle for part in Path(name).parents if str(part) != "."}
-        # Monitor the executed sources, not only unused copies of a driver.
-        paths = [REPO / name for name in (
+        drivers = (
             "scripts/benchmark-repository-task.py", "scripts/benchmark-tasks.py", "scripts/benchmark-edit-repo.py",
             "benchmarks/repositories/click/task.py", "benchmarks/repositories/click/oracle.py",
-            "benchmarks/repositories/click/uv.lock", "uv.lock")]
-        paths.append(REPO / "benchmarks/clients/request_pacing.py")
-        paths.append(REPO / "benchmarks/clients/tool_diagnostics.py")
-        paths.append(REPO / "benchmarks/repositories/supervised_worker.py")
-        paths.extend((REPO / "src").rglob("*.py"))
-        guards = {path: (path.resolve(), path.read_bytes()) for path in paths}
-        def intact():
-            try:
-                current = directory.lstat()
-                if (directory.resolve() != directory or not stat.S_ISDIR(current.st_mode)
-                        or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                        or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino)):
-                    return False
-                for path, (original, body) in guards.items():
-                    if path.is_symlink() or path.resolve() != original or path.stat().st_size != len(body):
-                        return False
-                    with path.open("rb") as reader:
-                        if reader.read(len(body) + 1) != body:
-                            return False
-                return snapshot_intact(directory, self.oracle, directories)
-            except (OSError, RuntimeError):
+            "benchmarks/repositories/click/uv.lock", "uv.lock")
+        return verified_bundle(self, parent, case, drivers)
+
+
+def verified_bundle(adapter, parent, case, drivers):
+    """Seed external acceptance inputs and recheck the executed files."""
+    if case != adapter.case:
+        raise ValueError("repository task differs from the fixed contract")
+    directory = parent.resolve() / "verification"
+    directory.mkdir(exist_ok=False)
+    identity = directory.stat()
+    fixture.bench.suite.seed(directory, adapter.oracle)
+    directories = {part.as_posix() for name in adapter.oracle for part in Path(name).parents if str(part) != "."}
+    # Monitor the executed sources, not only unused copies of a driver.
+    paths = [REPO / name for name in drivers]
+    paths.append(REPO / "benchmarks/clients/request_pacing.py")
+    paths.append(REPO / "benchmarks/clients/tool_diagnostics.py")
+    paths.append(REPO / "benchmarks/repositories/supervised_worker.py")
+    paths.extend((REPO / "src").rglob("*.py"))
+    guards = {path: (path.resolve(), path.read_bytes()) for path in paths}
+    def intact():
+        try:
+            current = directory.lstat()
+            if (directory.resolve() != directory or not stat.S_ISDIR(current.st_mode)
+                    or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino)):
                 return False
-        signature = fixture.bench.suite.digest(self.oracle)
-        return (sys.executable, "-I", "-B", str(directory / "oracle.py")), signature, intact
+            for path, (original, body) in guards.items():
+                if path.is_symlink() or path.resolve() != original or path.stat().st_size != len(body):
+                    return False
+                with path.open("rb") as reader:
+                    if reader.read(len(body) + 1) != body:
+                        return False
+            return snapshot_intact(directory, adapter.oracle, directories)
+        except (OSError, RuntimeError):
+            return False
+    signature = fixture.bench.suite.digest(adapter.oracle)
+    return (sys.executable, "-I", "-B", str(directory / "oracle.py")), signature, intact

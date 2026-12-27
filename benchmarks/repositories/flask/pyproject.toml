@@ -1,0 +1,25 @@
+[project]
+name = "sprig-flask-task-validation"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "sprig-agent",
+    "mini-swe-agent==2.4.6",
+    "litellm==1.103.2",
+    "pytest==8.4.2",
+    "Werkzeug==2.3.8",
+    "itsdangerous>=2.0",
+    "blinker>=1.6.2",
+    "Jinja2>=3.0",
+    "click>=8.1",
+    "python-dotenv>=1",
+    "asgiref>=3.2",
+    "colorama==0.4.6; sys_platform == 'win32'",
+]
+
+[tool.uv.sources]
+sprig-agent = { path = "../../..", editable = true }
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true

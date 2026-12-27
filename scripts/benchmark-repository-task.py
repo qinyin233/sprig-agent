@@ -1,4 +1,4 @@
-"""Pinned Click model-task entry; both clients keep their own approved action loops."""
+"""Pinned Click and Flask tasks. Each client keeps its own approved action loop."""
 
 import argparse
 from datetime import datetime, timezone
@@ -99,13 +99,23 @@ def load_mini():
     return module
 
 
+def flask_module(name):
+    path = REPO / "benchmarks/repositories/flask" / (name + ".py")
+    spec = importlib.util.spec_from_file_location("repository_flask_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--prepare", type=Path)
     modes.add_argument("--self-test", action="store_true")
     modes.add_argument("--run", action="store_true")
-    parser.add_argument("--fixture", type=Path, required=True, help="checksum-verified Click snapshots from benchmark-edit-repo.py --fetch")
+    modes.add_argument("--fetch", action="store_true", help="download one pair of verified Flask source snapshots")
+    parser.add_argument("--repository", choices=("click", "flask-config", "flask-blueprint", "flask-routes"), default="click")
+    parser.add_argument("--fixture", type=Path, required=True, help="directory for the selected pinned source snapshots")
     parser.add_argument("--client", choices=("sprig", "mini"), default="sprig")
     parser.add_argument("--model", default=os.environ.get("SPRIG_MODEL", "agnes-3.0-flash"))
     parser.add_argument("--base-url", default=os.environ.get("SPRIG_BASE_URL", "https://apihub.agnes-ai.com/v1"))
@@ -155,20 +165,29 @@ def main():
             parser.error("--request-usage requires --stream")
         if args.report and (args.report.exists() or args.report.is_symlink() or not args.report.parent.is_dir()):
             parser.error("--report must be new, with an existing parent")
+        flask = args.repository != "click"
+        if args.fetch and not flask:
+            parser.error("for Click fixtures use benchmark-edit-repo.py --fetch")
+        python = (3, 11) if flask else (3, 12)
+        if (args.run or (flask and args.self_test)) and sys.version_info[:2] != python:
+            parser.error("use the locked comparison environment for this repository")
         if args.run:
             key = environment_api_key(args.base_url, os.environ)
             if not key:
                 parser.error("live run requires a process environment API key")
             if not sys.stdin.isatty() or not sys.stdout.isatty():
                 parser.error("live run requires an interactive terminal for fresh approvals")
-            if sys.version_info[:2] != (3, 12):
-                parser.error("repository runs require the locked Python 3.12 comparison environment")
-        adapter = task_module.ClickTask(args.fixture.resolve())
+        if args.fetch:
+            report = flask_module("task").fetch(args.fixture, args.repository, bench.suite.digest)
+        elif flask:
+            adapter = flask_module("task").FlaskTask(args.fixture, args.repository, task_module, flask_module("oracle"))
+        else:
+            adapter = task_module.ClickTask(args.fixture.resolve())
         if args.prepare:
             report = prepare(args.prepare, adapter)
         elif args.self_test:
-            report = self_test(adapter, args.fixture.resolve())
-        else:
+            report = adapter.self_test() if flask else self_test(adapter, args.fixture.resolve())
+        elif args.run:
             from importlib.metadata import version
             if version("pytest") != "8.4.2":
                 raise ValueError("acceptance dependencies differ from the pin")
@@ -179,7 +198,9 @@ def main():
                        "request_timeout": args.request_timeout, "check_before_task": args.check_before_task}
             runtime = {}
             if args.independent_post_check:
-                runtime["post_check"] = click_post_check
+                runtime["post_check"] = adapter.post_check if flask else click_post_check
+            if flask and args.client == "mini":
+                runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
                 options.update(wire_api=args.wire_api, check_after_edit=args.check_after_edit,
                                stream=args.stream, request_usage=args.request_usage,

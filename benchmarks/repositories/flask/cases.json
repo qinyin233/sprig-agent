@@ -1,0 +1,68 @@
+{
+  "flask-config": {
+    "pr": 4992,
+    "issue": 4989,
+    "tests": "tests/test_config.py",
+    "count": 19,
+    "suite": "c78e4a1398b3e45e868406b74d1f7198d59f6cf2aecab2d1d8e49744665e95b6",
+    "missing": [
+      "tests/test_config.py::test_config_from_file_toml"
+    ],
+    "prompt": "Flask Config.from_file must support loaders that require a binary file, including Python's tomllib.load. Add a text keyword that defaults to True and selects binary mode when False. Keep existing positional arguments, text loaders, configuration filtering and silent handling of missing files working.",
+    "base": [
+      "4c288bc97ea371817199908d0d9b12de9dae327e",
+      "3643d985acd981e2787a937fe773d8912c95988a28e8ee79832f4c5530e29896",
+      "45fa9a981b4aa97d78e167be8209e2f81e140b588f102241585ede0c46e0aa94"
+    ],
+    "reference": [
+      "2ad4d8d717dfe1e15b8205a825a5d3a8cb106acc",
+      "81abba1071ded95174c317d786e79e609c7e2dabd26701358cb6bc0ab8fe2209",
+      "3190991e69f49d2a27f2ec1f5f2d1ebded7d06d7725cab0a9eb90cbcacb0271d"
+    ]
+  },
+  "flask-blueprint": {
+    "pr": 5014,
+    "issue": 5010,
+    "tests": "tests/test_blueprints.py",
+    "count": 60,
+    "suite": "fa66cc0739c8b4585b7224fa8f2a8b8f1aec7e75081a19fde95952f989b7c33e",
+    "missing": [
+      "tests/test_blueprints.py::test_empty_name_not_allowed"
+    ],
+    "prompt": "Flask accepts a Blueprint with an empty name and later fails during use. Reject the empty name with ValueError when constructing a Blueprint. Preserve the existing restrictions on dotted names and behavior of valid blueprints.",
+    "base": [
+      "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+      "b1a4c83b7d12981b81e5f8d2028a73eacfbd153f4e425504c254a6f177b99997",
+      "1ae41ba480b0b9a542fcd02e7a12363b4a18c9f819daa5ac5911f388f4fd5cd5"
+    ],
+    "reference": [
+      "7ed89d3f9d2207c9a607f5dcdce106c0278e1332",
+      "d8a589d10d9e8dd9732428ea42eee9d128bb9f5fd2181b5e92ace460c06b4e9e",
+      "751b1b1d9c18e967db657bbd697e01eb1ee025b3d4eb447087d7226d68eab595"
+    ]
+  },
+  "flask-routes": {
+    "pr": 5063,
+    "issue": 5004,
+    "tests": "tests/test_cli.py::TestRoutes",
+    "count": 9,
+    "suite": "197139eea24c8f239300f8fb1d5cc4e12d73495cee52b47e6e3a8727dc50dcbc",
+    "missing": [
+      "route_contract.py::test_domain_sort_and_column_values[False]",
+      "route_contract.py::test_domain_sort_and_column_values[True]",
+      "tests/test_cli.py::TestRoutes::test_host",
+      "tests/test_cli.py::TestRoutes::test_subdomain"
+    ],
+    "prompt": "Make the flask routes command show which domain each route belongs to. Display a Subdomain column when a route uses a subdomain, or Host for host matching. Show the corresponding values and support --sort domain. Keep plain tables unchanged when there are no domains. Preserve existing sorting, method filtering and empty app behavior.",
+    "base": [
+      "182ce3dd15dfa3537391c3efaf9c3ff407d134d4",
+      "65ad2f841eab91d6f8711f4ddcf5fdf972aad0a62f300b422af56a9628e4e2ed",
+      "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f"
+    ],
+    "reference": [
+      "6931b252935188744415b301ab2e3d3bd5ee5498",
+      "71ee4a8097c7fb3e20221c31860efb5a223d580092f3acf94375f545b86e8524",
+      "490faa4f0475445e3082a4d82a8a0d52264e8241ce8688a6e8a0b6a4d5f7b9a8"
+    ]
+  }
+}

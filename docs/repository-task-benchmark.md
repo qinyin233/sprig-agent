@@ -1,5 +1,7 @@
 # 固定 Click 仓库任务
 
+同一入口还支持[三个 Flask 任务](flask-task-benchmark.md)。省略 `--repository` 仍选择 Click，两套项目分别使用自己的 uv 环境和独立验收。
+
 同日[启用语法保护的复测](live-evaluation-click-guarded-20261226.md)用了 7 次请求，固定外部验收与独立复查均为 642/642。报告的 `repository_task.verifier_parts` 分列固定文件和随附运行代码的摘要、文件数。完整验收包仍须通过 `verifier_intact` 核对。
 
 12 月 26 日，`deepseek-flash-2` 在[启用首轮地图的一次真实运行](live-evaluation-click-task-map-20261226.md)中通过最终验收，独立复验 642/642，零跳过，公开异常接口通过。当天[另一次真实运行](live-evaluation-click-bindings-20261226.md)为 640/642。两次运行使用不同的客户端快照，单次成功无法估计稳定通过率。
