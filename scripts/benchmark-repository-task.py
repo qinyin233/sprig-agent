@@ -122,7 +122,7 @@ def main():
         "click", "flask-config", "flask-blueprint", "flask-routes", "flask-routes-v2",
         "commander", "commander-help", "commander-globals", "commander-unicode"))
     parser.add_argument("--fixture", type=Path, required=True, help="directory for the selected pinned source snapshots")
-    parser.add_argument("--client", choices=("sprig", "mini", "pi"), default="sprig")
+    parser.add_argument("--client", choices=("sprig", "mini", "pi", "opencode"), default="sprig")
     parser.add_argument("--model", default=os.environ.get("SPRIG_MODEL", "agnes-3.0-flash"))
     parser.add_argument("--base-url", default=os.environ.get("SPRIG_BASE_URL", "https://apihub.agnes-ai.com/v1"))
     parser.add_argument("--wire-api", choices=("chat_completions", "messages", "responses"), default="chat_completions")
@@ -161,11 +161,12 @@ def main():
             parser.error("--command-timeout must be finite and greater than 0, at most 120 seconds")
         if args.request_deadline is not None and not 0 < args.request_deadline <= 3600:
             parser.error("--request-deadline must be finite and greater than 0, at most 3600 seconds")
-        if args.client == "pi" and args.run and (args.thinking or args.check_before_task):
-            parser.error("Pi comparisons use streaming Chat Completions, thinking off and no baseline check")
+        streaming_client = args.client in ("pi", "opencode")
+        if streaming_client and args.run and (args.thinking or args.check_before_task):
+            parser.error("Pi and OpenCode use streaming Chat Completions, thinking off and no baseline check")
         if (args.client != "sprig" or not args.run) and (
                 args.request_deadline is not None or args.check_after_edit
-                or (args.stream and (args.client != "pi" or not args.run)) or args.request_usage
+                or (args.stream and (not streaming_client or not args.run)) or args.request_usage
                 or args.preserve_reasoning or args.compact_context or args.deduplicate_reads or args.stable_prefix
                 or args.task_map_bytes or args.recover_output_limit or args.model_commands is not None
                 or args.syntax_guard or args.wire_api != "chat_completions"):
@@ -233,6 +234,8 @@ def main():
                     runtime["emit_delta"] = lambda text: print(terminal_text(redact(text, key)), end="", file=sys.stderr, flush=True)
             if args.client == "pi":
                 from pi_task import run_case as entry
+            elif args.client == "opencode":
+                from opencode_task import run_case as entry
             else:
                 entry = load_mini().run_case if args.client == "mini" else bench.run_case
             report = entry(adapter.case, options, case_adapter=adapter,

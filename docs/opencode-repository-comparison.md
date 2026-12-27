@@ -1,0 +1,27 @@
+# 用 OpenCode 原生 CLI 跑同一份仓库任务
+
+沿用[客户端对照环境](client-comparison.md)和 npm 锁文件中的 OpenCode 1.18.34。Windows、macOS 和 Linux 的 x64 或 arm64 平台可使用锁定的原生包。安装依赖后，先在仓库根目录运行本地协议测试，不需要模型凭据。
+
+```shell
+uv run --locked python -I -B -m unittest discover -s benchmarks/clients/tests -p "test_opencode_task.py" -v
+```
+
+按[Flask 任务说明](flask-task-benchmark.md)准备固定夹具。实测需要在交互终端中使用已配置的服务地址、进程环境变量里的密钥和模型名，写入与测试命令都要逐项批准。以下示例使用已准备好的 `flask-fixture`。两个报告名必须尚不存在。
+
+```shell
+uv run --project benchmarks/repositories/flask --locked python -I -B scripts/benchmark-repository-task.py --run --repository flask-routes-v2 --fixture flask-fixture --client opencode --stream --max-steps 8 --max-tokens 4096 --max-context-bytes 524288 --request-timeout 120 --command-timeout 60 --independent-post-check --report opencode.json
+uv run --project benchmarks/repositories/flask --locked python -I -B scripts/benchmark-repository-task.py --run --repository flask-routes-v2 --fixture flask-fixture --client sprig --model-commands checks-only --stream --max-steps 8 --max-tokens 4096 --max-context-bytes 524288 --request-timeout 120 --command-timeout 60 --independent-post-check --report sprig.json
+```
+
+### 测量范围
+
+OpenCode 负责原生系统提示、模型循环、会话历史和 MCP 调度。Sprig 的对照脚本负责保留相同的起始文件、用户批准、真实请求字节限制和独立验收。原生 shell、外部目录、插件、自动更新、分享和后台索引均不属于本项对照。仅支持流式 Chat Completions，不要求供应商的额外思考开关，不在任务前运行固定检查。保留原生客户端发送的用量选项。模型名限无斜线的单段 ID。
+
+- 原生进程使用空工作目录、临时主目录和本地服务地址。代码只在父进程管理的副本中。真实密钥和服务地址不会通过配置或环境传给 OpenCode。配置禁用其他提供商和内置工具。此处是对照环境，不能作为通用操作系统沙箱。
+- 仅监听回环地址，每轮使用随机路径。自动标题请求由本地响应，记录在 `local_only`。模型菜单必须恰好是 `repo_list`、`repo_glob`、`repo_grep`、`repo_read`、`repo_edit`、`repo_write` 和 `repo_run_check`。发往服务的提示中使用 `/workspace` 代替本机临时路径。发送前核对字节预算与隐私限制。
+- 流式响应经过完整性校验后原样交给 CLI。MCP 调用名和参数必须与当次模型输出中的提案逐项匹配，仅能消费一次。读取上限 2000 行，结果最多 16000 字节。编辑和写入都需已读、未变的现有源文件，并完整审阅实际差异。无法修改测试、替换检查器或自定命令。固定检查不接收任何参数。
+- 真实请求次数、请求字节、HTTP 耗时、操作类型、批准等待与独立验收分别记录。保留失败、拒绝和用尽预算的记录。报告含模型标识和服务地址，原始报告仅供本机使用。比较时核对任务、夹具和检查器摘要。独立复验通过也不等于客户端已在预算内交付。
+
+### 源码依据
+
+本实现按版本 [v1.18.34](https://github.com/anomalyco/opencode/tree/aec0b9a6d8898f68f923aaf08b7306d931fd9d76) 阅读并验证。启动时由 [CLI](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/cli/cmd/run.ts#L416-L447) 处理输入，通过[临时配置](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/config/config.ts#L482-L489)接入兼容接口。[工具可见性](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/permission/index.ts#L204-L220)和 [MCP 客户端](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/mcp/index.ts)决定可调用的工具。[系统环境提示](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/session/system.ts#L69-L84)会写入工作目录，因此在发出前替换。对照只反映此受控配置，不能推断默认 OpenCode 在任意项目中的表现。

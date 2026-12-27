@@ -136,7 +136,7 @@ class CommanderTests(unittest.TestCase):
                 mini.assert_not_called()
 
     def test_clients_share_approved_independent_check_without_pytest_dependency(self):
-        for client in ("sprig", "mini", "pi"):
+        for client in ("sprig", "mini", "pi", "opencode"):
             args = ["bench", "--repository", "commander-help", "--fixture", "fixture", "--run",
                     "--model", "fixture", "--client", client, "--independent-post-check"]
             fake = {"acceptance_passed": True, "independent_post_check": {"node": "v22.22.1"}}
@@ -145,13 +145,14 @@ class CommanderTests(unittest.TestCase):
                   patch.object(sys.stdin, "isatty", return_value=True),
                   patch.object(driver.bench, "run_case", return_value=fake) as sprig,
                   patch("pi_task.run_case", return_value=fake) as pi,
+                  patch("opencode_task.run_case", return_value=fake) as opencode,
                   patch.object(driver, "load_mini") as mini,
                   patch("importlib.metadata.version", side_effect=AssertionError("unexpected Python pin")),
                   redirect_stdout(io.StringIO()) as output, patch.object(sys.stdout, "isatty", return_value=True)):
                 mini.return_value.run_case.return_value = fake
                 self.assertEqual(driver.main(), 0)
                 self.assertEqual(json.loads(output.getvalue())["node"], "v22.22.1")
-                entry = {"sprig": sprig, "mini": mini.return_value.run_case, "pi": pi}[client]
+                entry = {"sprig": sprig, "mini": mini.return_value.run_case, "pi": pi, "opencode": opencode}[client]
                 case = module.return_value.CommanderTask.return_value
                 self.assertIs(entry.call_args.kwargs["case_adapter"], case)
                 self.assertIs(entry.call_args.kwargs["post_check"], case.post_check)

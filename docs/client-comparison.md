@@ -56,3 +56,5 @@ CI 配置在 Windows、Ubuntu、macOS 分别安装并检查实际客户端；原
 `benchmark-tasks.py`、`benchmark-repository-task.py` 和 `benchmark-requests-task.py` 的 Sprig 实测支持 `--model-commands checks-only`。这会使用与日常运行相同的工具策略，只允许模型按编号提议固定检查，保留文件工具。每次写入和检查仍需批准。报告的 `model_commands` 字段记录本次策略。
 
 比较不同客户端时先核对该字段和各自能调用的工具。默认的 `ask` 允许模型提出任意命令，用户拒绝这些提案也会耗用轮次。与只有固定命令入口的客户端比较时，单独报告 `checks-only` 条件下的结果。其他客户端、离线校准和准备工作区时不接受这个参数。
+
+[OpenCode 原生 CLI 对照](opencode-repository-comparison.md)沿用相同夹具、批准和独立验收。CLI 通过本机 MCP 使用受限的仓库工具，标题请求不访问真实模型。与 Pi SDK 一样，客户端的完整默认工具集不在此次测量范围内。
