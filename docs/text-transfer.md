@@ -87,7 +87,7 @@ Chat Completions、Messages、Responses 各测流式和非流式，表中每行�
 | `range_complete=false`、`line_truncated=false` | 输出限额使部分请求行没有返回；已返回的完整行仍可拥有原有编辑读取标识 |
 | `range_complete=false`、`line_truncated=true` | 首个物理行只返回前缀，没有编辑读取标识；可改用字节分页 |
 
-窗口截至所请求的 `offset + limit - 1` 或更早的 EOF；只指定 `line_numbers=true` 时仍使用原有的 2000 行默认窗口。原始前缀、字节页不返回此字段，命名读取继续使用 `symbol_complete`。这不增加读取、输出或请求预算，也不是写入授权；隐私、只读、取消、版本绑定和逐次批准保持不变。旧成功正文压缩后保留完整性标记，完整保存历史不变。
+正向窗口截至所请求的 `offset + limit - 1` 或更早的 EOF；只指定 `line_numbers=true` 时仍使用原有的 2000 行默认窗口。原始前缀、字节页不返回此字段，命名读取继续使用 `symbol_complete`。这不增加读取、输出或请求预算，也不是写入授权；隐私、只读、取消、版本绑定和逐次批准保持不变。旧成功正文压缩后保留完整性标记，完整保存历史不变。
 
 | 入口 | 范围与限制 |
 | --- | --- |
@@ -123,6 +123,17 @@ Chat Completions、Messages、Responses 各测流式和非流式，表中每行�
 | 131,072 字节（默认） | 144 / 144 | 144 / 144 |
 
 每行覆盖 24 种顺序、三种协议和流式开关。计入成功的请求须在第二次发送时带齐四个完整结果，所有编辑标识都能解析到对应文件摘要，且两次请求均未超限。此对照衡量源码传输，模型完成 Click 任务的历史记录见[真实评测](live-evaluation-click-eight-20261222.md)。
+
+## 从文件末尾读取
+
+想找构建日志最后一个报错时，可以直接要求“先看 `build.log` 最后 30 行，再检查出错模块”。模型可用 `read_file(path="build.log", offset=-30)`。若文件只有 7 行，就返回这 7 行。结果给出实际行号，编辑使用这些正行号。用户指定的正偏移越界时仍会报错。
+
+- 负偏移可以是 `-2000` 至 `-1`。例如 100 行的文件中，`offset=-10, limit=3` 返回 91–93 行。CR、LF、CRLF 都是物理行分隔符，末尾分隔符不会多出一行。需要保留原文时指定 `line_numbers=false`。
+- 如果工具输出或下一次请求的预算放不下整个窗口，会优先保留窗口末尾的完整行，标记 `range_complete=false`。此时 `next_offset` 给出继续向下读取的起点，抵达文件末尾时为空。要补看被省略的开头，可以根据返回的 `offset` 再选前一段。最末行也放不下时会建议反向字节分页。
+- `cursor="end"` 从文件末尾开始读取，后续沿用 `next_cursor`。每页内容本身依旧正序，按 `byte_offset` 从小到大拼接可以恢复原文件。反向结果带有 `direction="backward"`。正反方向都不会拆开 UTF-8 码点。内容变化或路径不同会让游标失效。只有后续成功读到同版本、同方向、首尾相接的页，才可折叠已读页。
+- 这两个入口仍会校验整份文件，上限 8 MiB。未显示的部分含凭据、二进制数据或无效 UTF-8 时也会停止。字节页只能用于阅读。完整行仍受 512 KiB 编辑上限、版本复核和逐次差异批准约束。
+
+对照了 [OpenCode 计算负偏移和定位检查点的实现](https://github.com/anomalyco/opencode/blob/57e1f9a2ed4cb9c6c03c2f6e1eec20e9fa1d3862/packages/core/src/tool/read-filesystem.ts#L284-L331)和 [Pi 的分块选行](https://github.com/earendil-works/pi/blob/295ba95efc37a1096fe9aea1f6ee518447968008/packages/coding-agent/src/core/tools/read.ts#L142-L190)。Sprig 对倒序字节页使用路径和内容版本绑定，并按三种协议的实际请求体积调整页长。
 
 ## 超长单行与可续读字节页
 

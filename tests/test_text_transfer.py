@@ -105,6 +105,12 @@ class TextTransferTests(unittest.TestCase):
             self.assertTrue(whole["symbol_complete"])
 
     def test_explicit_byte_continuations_can_read_a_file_larger_than_free_request_space(self):
+        self.byte_continuations(backward=False)
+
+    def test_reverse_byte_continuations_keep_the_latest_page_and_fold_prior_spans(self):
+        self.byte_continuations(backward=True)
+
+    def byte_continuations(self, *, backward):
         raw = ("\ufeff" + '中文🙂 "路径\\文件"' * 620 + "\r\n").encode("utf-8")
         (self.root / "large.txt").write_bytes(raw)
         for protocol in ("chat_completions", "messages", "responses"):
@@ -120,16 +126,22 @@ class TextTransferTests(unittest.TestCase):
                     def next_page(body):
                         pages = [row for row in values(body) if "byte_offset" in row and "content" in row]
                         page = pages[-1]
-                        self.assertEqual(page["byte_offset"], len(observed))
-                        observed.extend(page["content"].encode("utf-8"))
-                        self.assertEqual(page["end_byte_offset"], len(observed))
+                        if backward:
+                            self.assertEqual(page["direction"], "backward")
+                            self.assertEqual(page["end_byte_offset"], len(raw) - len(observed))
+                            observed[:0] = page["content"].encode("utf-8")
+                            self.assertEqual(page["byte_offset"], len(raw) - len(observed))
+                        else:
+                            self.assertEqual(page["byte_offset"], len(observed))
+                            observed.extend(page["content"].encode("utf-8"))
+                            self.assertEqual(page["end_byte_offset"], len(observed))
                         self.assertNotIn("read_id", page)
                         if page["next_cursor"] is None:
                             return answer(protocol, streamed, text="Done")
                         return read(page["next_cursor"], len(captured))
 
                     max_steps = 12
-                    with backend(protocol, [read("start", 0)] + [next_page] * (max_steps - 1),
+                    with backend(protocol, [read("end" if backward else "start", 0)] + [next_page] * (max_steps - 1),
                                  captured, stream=streamed) as url:
                         config = replace(self.config, base_url=url, wire_api=protocol, stream=streamed,
                                          read_only=True, compact_context=True, max_steps=max_steps,
@@ -142,12 +154,23 @@ class TextTransferTests(unittest.TestCase):
                     self.assertTrue(all(item["bytes"] <= config.max_context_bytes for item in captured))
                     self.assertTrue(any(row.get("byte_pages", 0) > 1 for row in values(captured[-1]["body"])))
                     pages = [json.loads(row["content"]) for row in history if row["role"] == "tool"]
-                    self.assertEqual(b"".join(page["content"].encode("utf-8") for page in pages), raw)
+                    self.assertEqual(b"".join(page["content"].encode("utf-8")
+                                              for page in (reversed(pages) if backward else pages)), raw)
+                    if backward:
+                        folded = next(row for row in values(captured[-1]["body"]) if row.get("byte_pages", 0) > 1)
+                        self.assertEqual(folded["byte_offset"], pages[folded["byte_pages"] - 1]["byte_offset"])
+                        self.assertEqual(folded["end_byte_offset"], len(raw))
         self.approve.assert_not_called()
 
     def test_failed_or_unseen_byte_continuations_keep_the_source_page(self):
+        self.incomplete_pages("start")
+
+    def test_failed_reverse_continuations_do_not_fold_visible_evidence(self):
+        self.incomplete_pages("end")
+
+    def incomplete_pages(self, cursor):
         (self.root / "长行.txt").write_bytes(('中文🙂 "路径\\文件"' * 100).encode("utf-8"))
-        first = self.read(cursor="start")
+        first = self.read(cursor=cursor)
         second = self.read(cursor=first["next_cursor"])
         def assistant(*calls):
             return {"role": "assistant", "content": None, "tool_calls": [{"id": identity, "type": "function",
@@ -157,11 +180,15 @@ class TextTransferTests(unittest.TestCase):
             return {"role": "tool", "tool_call_id": identity, "content": json.dumps(body, ensure_ascii=False)}
 
         initial = [{"role": "system", "content": "system"}, {"role": "user", "content": "inspect"}]
-        first_call, second_call = ("first", "start"), ("next", first["next_cursor"])
+        first_call, second_call = ("first", cursor), ("next", first["next_cursor"])
         first_result, second_result = result("first", first), result("next", second)
         history = [*initial, assistant(first_call), first_result, assistant(second_call), second_result]
         cases = {
             "stale": ([*history[:-1], result("next", {"error": "file changed"})], True, None),
+            "different digest": ([*history[:-1], result("next", {**second, "sha256": "d" * 64})], True, None),
+            "invalid direction": ([*history[:-1], result("next", {**second, "direction": "unknown"})], True, None),
+            "wrong span": ([*history[:-1], result("next", {**second, "byte_offset": first["byte_offset"],
+                                                           "end_byte_offset": first["end_byte_offset"]})], True, None),
             "new input": ([*history[:4], {"role": "user", "content": "compare"}, *history[4:]], True, None),
             "same batch": ([*initial, assistant(first_call, second_call), first_result, second_result], True, "next"),
             "compaction disabled": (history, False, None),

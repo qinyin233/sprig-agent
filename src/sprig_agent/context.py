@@ -12,6 +12,7 @@ from .context_sharing import share_read_lines
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import recent_read_results, valid_read_id
+from .text_tail import MAX_TAIL_LINES
 from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof,
                      source_window_mode, source_window_rows)
 from .session import application_check
@@ -340,9 +341,11 @@ def _complete_read(result, arguments, *, mode=None):
                 and ("symbol" not in arguments or result["symbol"] == arguments["symbol"])
                 and type(start) is int and type(stop) is int and (start, stop) == (offset, end))
     limit = arguments.get("limit", 2000)
+    requested = arguments.get("offset", 1)
+    if type(requested) is int and -MAX_TAIL_LINES <= requested < 0:
+        requested = max(1, total + requested + 1)
     return (all(type(value) is int for value in (offset, end, total, limit))
-            and type(arguments.get("offset", 1)) is int
-            and offset == arguments.get("offset", 1) and offset >= 1 and total >= end >= offset
+            and type(requested) is int and offset == requested and offset >= 1 and total >= end >= offset
             and 1 <= limit <= 10000 and result.get("line_truncated") is False
             and result.get("range_complete", True) is True
             and end == min(total, offset + limit - 1))
@@ -478,7 +481,7 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
         if not isinstance(path, str):
             continue
         if isinstance(cursor, str):
-            if cursor != "start":
+            if cursor not in ("start", "end"):
                 latest[path] = call_index
         elif not _plain_file_read(arguments):
             continue
@@ -510,12 +513,16 @@ def _continued_byte_pages(messages, calls, results, ambiguous, pending_byte_call
         if (any(type(position) is not int for position in (start, end, total)) or not 0 <= start < end <= total
                 or not isinstance(digest, str) or len(digest) != 64):
             continue
-        if cursor is None and start != 0:
+        backward = page.get("direction") == "backward"
+        if "direction" in page and not backward:
             continue
-        if previous is not None and (start, total, digest) == previous[1:]:
+        if (cursor in (None, "start") and (backward or start != 0)
+                or cursor == "end" and (not backward or end != total)):
+            continue
+        if previous is not None and (end if backward else start, total, digest, backward) == previous[1:]:
             continued.add(previous[0])
-        if isinstance(next_cursor, str) and end < total:
-            pages[path, next_cursor] = (index, end, total, digest)
+        if isinstance(next_cursor, str) and (start > 0 if backward else end < total):
+            pages[path, next_cursor] = (index, start if backward else end, total, digest, backward)
     return continued
 
 

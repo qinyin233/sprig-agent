@@ -346,7 +346,7 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 知道报错文本时，可以用 `grep(pattern="No such command", literal=true, output_mode="symbols")` 一次搜索并读取相关实现。查看 `files[].hits[]` 中的 `symbol_complete` 确认是否读全。已经知道报错行时，用 [`read_file(path, symbol_line=行号)`](docs/named-reads.md#从行号定位实现) 读取该行所在的函数或类。也可以使用 [`match_symbols`](docs/grep.md#从命中行读到所在方法) 中的限定名。如果有重名，连同提示里的 `symbol_line` 一起传入。
 
-大文本使用[文件与传输说明](docs/text-transfer.md)：超长单行可用 `read_file(cursor="start")`，随后传回 `next_cursor` 续读；页面绑定路径与内容版本，按 UTF-8 码点边界截取。TUI 超限输入保留草稿，待处理引导有数量和字节限额，显示裁剪与模型历史分开。
+大文本使用[文件与传输说明](docs/text-transfer.md)：用 [`read_file(offset=-30)`](docs/text-transfer.md#从文件末尾读取) 查看末尾 30 行。超长单行可从 `cursor="start"` 正向或 `cursor="end"` 反向读取，随后传回 `next_cursor` 续读；页面绑定路径与内容版本，按 UTF-8 码点边界截取。TUI 超限输入保留草稿，待处理引导有数量和字节限额，显示裁剪与模型历史分开。
 
 需要随编辑刷新的文件，可设置 `[context].files = ["src/main.py"]` 或输入 `/ref src/main.py`。完整小文件只进入当前请求；大文件以路径和大小提示按需读取。引用元数据随启用保存的会话恢复；`/refs` 查看，`/unref PATH` 或 `/refs clear` 移除。Windows 终端可传工作区内的本机绝对路径。完整请求预检失败也保留 TUI 草稿；详见[实时文件引用](docs/live-file-references.md)。
 

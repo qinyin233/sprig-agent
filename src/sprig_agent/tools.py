@@ -48,6 +48,7 @@ from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import DuplicateBOM, LineEndingFailure, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
+from .text_tail import MAX_TAIL_LINES, tail_page
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, SharedSearchContext,
                      declarations_for_hits,
@@ -98,11 +99,11 @@ GREP_SYMBOL_HELP = ". symbols: enclosing code"
 TOOL_SCHEMAS = [
     schema("list_files", "One dir, no links/private paths.",
            {"path": STRING}),
-    schema("glob", "Case-sensitive in path. Basename any depth, ** dirs. Check flags.",
+    schema("glob", "Case-sensitive. Basename any depth, ** dirs. See flags.",
            {"pattern": STRING, "path": STRING,
             "hidden": {"type": "boolean"}, "limit": {"type": "integer"}}, ["pattern"]),
-    schema("read_file", "ranges=[[start,end]],clip_eof,range_complete. cursor=start",
-           {"path": STRING, "offset": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    schema("read_file", "offset=-N tail. ranges=[[a,b]],clip_eof,range_complete. cursor=start/end",
+           {"path": STRING, "offset": {"type": "integer", "minimum": -MAX_TAIL_LINES, "maximum": 1000000},
             "limit": {"type": "integer", "minimum": 1, "maximum": 10000}, "line_numbers": {"type": "boolean"},
             "ranges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
             "clip_eof": {"type": "boolean"},
@@ -984,8 +985,8 @@ class Tools:
                     or symbol_read or any(value is not _MISSING for value in (line_numbers, cursor, ranges))):
                 raise ToolError("image=true cannot be combined with text range, symbol or formatting options")
             return read_image(self, path)
-        if type(offset) is not int or not 1 <= offset <= 1000000:
-            raise ToolError("offset must be an integer from 1 to 1000000 (1-based line number)")
+        if type(offset) is not int or not offset or not -MAX_TAIL_LINES <= offset <= 1000000:
+            raise ToolError(f"offset must be 1 to 1000000 (1-based), or -{MAX_TAIL_LINES} to -1 from EOF")
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 10000):
             raise ToolError("limit must be an integer from 1 to 10000")
         if line_numbers is not _MISSING and type(line_numbers) is not bool:
@@ -1019,7 +1020,7 @@ class Tools:
             return self._read_bytes(path, parts, cursor)
         if ranged or numbered:
             result = self._read_page(path, offset, limit or 2000, line_numbers=numbered, measure=measure)
-            return result if measure else self._read_result(parts, result)
+            return result if measure else self._read_result(parts, result, tail=offset < 0)
         if measure:
             raw, text = self._measure_text(path, self.config.max_output)
             return {"path": path, "content": text, "truncated": False, "sha256": digest(raw)}
@@ -1079,7 +1080,7 @@ class Tools:
             result["edit_limit_bytes"] = MAX_FILE
         return self._read_result(parts, result)
 
-    def _read_result(self, parts, result):
+    def _read_result(self, parts, result, *, tail=False):
         def fit(value):
             if self._file_result_fits(value):
                 return value
@@ -1090,11 +1091,12 @@ class Tools:
             def page(count):
                 # Keep the requested line even when only one complete line fits.
                 center = value.get("symbol_line", value["offset"]) - value["offset"]
-                first = max(0, min(center - count // 2, len(lines) - count))
+                first = len(lines) - count if tail else max(0, min(center - count // 2, len(lines) - count))
                 offset = value["offset"] + first
                 end = offset + count - 1
                 return {**value, "content": "".join(lines[first:first + count]), "offset": offset, "end_line": end,
-                        "truncated": True, "next_offset": end + 1 if end < value["total_lines"] else None,
+                        "truncated": True,
+                        "next_offset": value["next_offset"] if tail else end + 1 if end < value["total_lines"] else None,
                         **{flag: False for flag in ("range_complete", "symbol_complete") if flag in value}}
 
             return self._fit_file_prefix(len(lines) - 1, page)
@@ -1310,16 +1312,18 @@ class Tools:
         return hashlib.sha256("\0".join((*parts, digest)).encode("utf-8")).hexdigest()
 
     def _read_bytes(self, path, parts, cursor):
+        invalid = "cursor must be 'start', 'end' or a returned next_cursor"
         if not isinstance(cursor, str) or len(cursor) > 80:
-            raise ToolError("cursor must be 'start' or a returned next_cursor")
-        offset, expected = 0, None
-        if cursor != "start":
+            raise ToolError(invalid)
+        offset, expected, backward = 0, None, cursor == "end"
+        if cursor not in ("start", "end"):
             version, separator, position = cursor.rpartition(":")
-            if (not separator or len(version) != 65 or not version.startswith("b")
+            if (not separator or len(version) != 65 or not version.startswith(("b", "p"))
                     or any(char not in "0123456789abcdef" for char in version[1:])
                     or not position.isascii() or not position.isdecimal()
                     or len(position) > 7 or not 0 <= int(position) <= MAX_READ):
-                raise ToolError("cursor must be 'start' or a returned next_cursor")
+                raise ToolError(invalid)
+            backward = version.startswith("p")
             expected = version[1:]
             offset = int(position)
         raw, text = self._read_validated(path)
@@ -1327,22 +1331,36 @@ class Tools:
         # across separately redacted pages. Never expose such pages or hashes.
         if any(secret in text for secret in self.config.secrets):
             raise ToolError("file contains configured credentials or protected values; byte paging refused")
-        return self._byte_page(path, parts, raw, offset, expected)
+        return self._byte_page(path, parts, raw, len(raw) if cursor == "end" else offset, expected,
+                               backward=backward)
 
-    def _byte_page(self, path, parts, raw, offset, expected=None):
+    def _byte_page(self, path, parts, raw, offset, expected=None, *, backward=False):
         digest = hashlib.sha256(raw).hexdigest()
         # Cursors are read-only content references, separate from edit read_ids.
         # Revalidate bytes and privacy even after a new run or restored session.
         version = self._byte_version(parts, digest)
         if expected is not None and version != expected:
-            raise ToolError("file changed or cursor belongs to another path; restart with cursor='start'")
+            restart = "end" if backward else "start"
+            raise ToolError(f"file changed or cursor belongs to another path; restart with cursor='{restart}'")
         if offset > len(raw) or (offset < len(raw) and (raw[offset] & 0xc0) == 0x80):
             raise ToolError("cursor must point to a UTF-8 character boundary within the file")
-        import codecs
-        end = min(len(raw), offset + self.config.max_output)
-        content = codecs.getincrementaldecoder("utf-8")().decode(raw[offset:end], final=end == len(raw))
+        if backward:
+            start = max(0, offset - self.config.max_output)
+            while start < offset and (raw[start] & 0xc0) == 0x80:
+                start += 1
+            content = raw[start:offset].decode("utf-8")
+        else:
+            import codecs
+            end = min(len(raw), offset + self.config.max_output)
+            content = codecs.getincrementaldecoder("utf-8")().decode(raw[offset:end], final=end == len(raw))
 
         def page(count):
+            if backward:
+                suffix = content[len(content) - count:]
+                begin = offset - len(suffix.encode("utf-8"))
+                return {"path": path, "content": suffix, "byte_offset": begin, "end_byte_offset": offset,
+                        "total_bytes": len(raw), "truncated": bool(begin), "sha256": digest, "direction": "backward",
+                        "next_cursor": f"p{version}:{begin}" if begin else None}
             prefix = content[:count]
             end_byte = offset + len(prefix.encode("utf-8"))
             more = end_byte < len(raw)
@@ -1356,6 +1374,13 @@ class Tools:
 
     def _read_page(self, path, offset, limit, *, line_numbers=False, measure=False):
         raw, text = self._measure_text(path) if measure else self._read_validated(path)
+        if offset < 0:
+            if any(secret in text for secret in self.config.secrets):
+                raise ToolError("file contains configured credentials or protected values; tail read refused")
+            result = tail_page(text, offset, limit, line_numbers, self.config.max_output, self._check_cancelled)
+            if len(raw) > MAX_FILE:
+                result["edit_limit_bytes"] = MAX_FILE
+            return {"path": path, **result, "sha256": hashlib.sha256(raw).hexdigest()}
         result = self._line_page(path, raw, text, offset, limit, line_numbers=line_numbers)
         requested_end = min(result["total_lines"], offset + limit - 1)
         result["range_complete"] = not result["line_truncated"] and result["end_line"] >= requested_end

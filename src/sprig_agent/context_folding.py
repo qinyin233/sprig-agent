@@ -61,15 +61,17 @@ def fold_byte_pages(messages, continued_ids, wire_size, check_cancelled=None, *,
             index += 1
             continue
         end, last = index + 2, first
+        backward = first.get("direction") == "backward"
+        near, far = ("end_byte_offset", "byte_offset") if backward else ("byte_offset", "end_byte_offset")
         while (following := page_at(end)) is not None and (
-                following["path"], following["sha256"], following["byte_offset"]) == (
-                first["path"], first["sha256"], last["end_byte_offset"]):
+                following["path"], following["sha256"], following.get("direction"), following[near]) == (
+                first["path"], first["sha256"], first.get("direction"), last[far]):
             if check_cancelled:
                 check_cancelled()
             end, last = end + 2, following
         count = (end - index) // 2
         receipt = redact({"context_folded": True, "path": first["path"], "byte_pages": count,
-                          "byte_offset": first["byte_offset"], "end_byte_offset": last["end_byte_offset"],
+                          near: first[near], far: last[far],
                           "note": "Earlier byte pages omitted after explicit continuation. Full pages retained in conversation history."}, secrets)
         row = {"role": "assistant", "content": json.dumps(receipt, **JSON_OPTIONS)}
         before = sum(wire_size(message) for message in messages[index:end]) + end - index - 1

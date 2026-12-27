@@ -9,6 +9,7 @@ from .config import redact
 from .context_folding import MAX_ARGUMENT_CHARS, historical_object
 from .json_budget import JSON_OPTIONS
 from .revisions import MAX_RESUME_RESULT_CHARS, recent_tool_results
+from .text_tail import MAX_TAIL_LINES
 
 _WHOLE = {"path", "sha256", "read_id", "content", "truncated"}
 _PAGE = _WHOLE | {"offset", "end_line", "total_lines", "line_truncated", "next_offset", "range_complete", "line_numbers"}
@@ -33,7 +34,8 @@ def _window(function, message, complete, remaining, check):
             or "[REDACTED]" in args["path"] or "[REDACTED]" in message["tool_call_id"]):
         return None
     page = "offset" in result
-    if type(args.get("offset", 1)) is not int or not 1 <= args.get("offset", 1) <= 1000000:
+    offset = args.get("offset", 1)
+    if type(offset) is not int or not offset or not -MAX_TAIL_LINES <= offset <= 1000000:
         return None
     numbered = args.get("line_numbers", args.get("offset", 1) != 1 or "limit" in args)
     if (type(numbered) is not bool or result.get("line_numbers", False) is not numbered
