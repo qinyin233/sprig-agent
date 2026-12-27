@@ -1,7 +1,7 @@
 """Bind visible failed checks to approved edits and their follow-up observations."""
 
 from .check_failures import complete_output
-from .context import failed_checks
+from .context import failed_checks, visible_read_ranges
 from .context_edits import MAX_ARGUMENT_CHARS, MAX_RECEIPT_CHARS, completed_paths
 from .context_folding import historical_object
 from .message_origin import application_origin
@@ -96,6 +96,42 @@ def reviewed_target(config, messages, failures, shown, check_cancelled):
     return _receipt_targets(call, original, check_cancelled)
 
 
+def visible_checkpoint_edits(config, history, projected, failures, check_cancelled):
+    """Join local edit links to unabridged tool calls immediately before a failed checkpoint."""
+    tail = history[-MAX_RESUME_MESSAGES:]
+    original = _failed_edits(config, tail, len(tail), failures)
+    if not original or {projected[i]["tool_call_id"] for i, _, _ in failed_checks(config, projected)} != failures:
+        return ()
+    last = original[-1][1]["tool_call_id"]
+    end = next((i + 1 for i in range(len(projected) - 1, max(-1, len(projected) - MAX_RESUME_MESSAGES - 1), -1)
+                if projected[i].get("tool_call_id") == last), None)
+    if end is None:
+        return ()
+    start, visible = _batch(projected, end)
+    if len(original) != len(visible):
+        return ()
+    matches = []
+    for i, ((call, receipt), (shown, result)) in enumerate(zip(original, visible), start + 1):
+        check_cancelled()
+        if call != shown or _completed(call, receipt.get("content"), check_cancelled) is None:
+            return ()
+        actual = historical_object(receipt["content"], MAX_RECEIPT_CHARS)
+        displayed = historical_object(result["content"], MAX_RECEIPT_CHARS)
+        if not displayed or not actual:
+            return ()
+        # Only the earlier request-local Python review can differ.
+        rows = displayed.get("files", [displayed])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            return ()
+        for old, new in zip(actual.get("files", [actual]), rows):
+            if "python_api_review" in new:
+                old["python_api_review"] = new["python_api_review"]
+        if actual != displayed:
+            return ()
+        matches.append((i, receipt, displayed))
+    return matches
+
+
 def _receipt_targets(call, original, check_cancelled):
     result = _completed(call, original, check_cancelled)
     if not result:
@@ -105,6 +141,46 @@ def _receipt_targets(call, original, check_cancelled):
                                            or not isinstance(row.get("sha256"), str) for row in rows):
         return ()
     return tuple((row["path"], row["sha256"], row["read_id"]) for row in rows)
+
+
+def _inspection_start(tail, end, check_cancelled):
+    """Step over consecutive completed source-only batches, never a command or a user."""
+    while end and tail[end - 1]["role"] == "tool":
+        end, reads = _batch(tail, end)
+        if not reads:
+            return None
+        for call, row in reads:
+            check_cancelled()
+            if call["function"]["name"] not in ("read_file", "search", "grep", "project_map"):
+                return None
+            data = historical_object(row["content"], MAX_RECEIPT_CHARS)
+            if not data or any(key in data for key in ("error", "skipped", "context_elided", "cancelled",
+                                                       "outcome", "interrupted", "approved", "partial")):
+                return None
+    return end
+
+
+def inspected_targets(config, messages, failures, check_cancelled):
+    """An unabridged failed check followed by complete new observations of the edited versions."""
+    tail = messages[-MAX_RESUME_MESSAGES:]
+    end = _inspection_start(tail, len(tail), check_cancelled)
+    if not end or end == len(tail):
+        return ()
+    group = _failed_edits(config, tail, end, failures)
+    if not group or any(not complete_output(row) for _, _, row in failed_checks(config, tail[:end])):
+        return ()
+    targets = []
+    for call, row in group:
+        check_cancelled()
+        if not (bound := _receipt_targets(call, row["content"], check_cancelled)):
+            return ()
+        targets.extend(bound)
+        if len(targets) > MAX_RESUME_READS:
+            return ()
+    windows = {version for version, spans in visible_read_ranges(tail[end:], check_cancelled) if spans}
+    if not windows or windows != set(targets):
+        return ()
+    return tuple(targets)
 
 
 def patch_retry_targets(config, messages, failures, check_cancelled):
@@ -139,18 +215,7 @@ def patch_retry_targets(config, messages, failures, check_cancelled):
         return ()
     if result.keys() - allowed:
         return ()
-    while end and tail[end - 1]["role"] == "tool":
-        end, reads = _batch(tail, end)
-        if not reads:
-            return ()
-        for call, row in reads:
-            check_cancelled()
-            if call["function"]["name"] not in ("read_file", "search", "grep", "project_map"):
-                return ()
-            data = historical_object(row["content"], MAX_RECEIPT_CHARS)
-            if not data or any(key in data for key in ("error", "skipped", "context_elided", "cancelled",
-                                                       "outcome", "interrupted", "approved", "partial")):
-                return ()
+    end = _inspection_start(tail, end, check_cancelled)
     edits = _failed_edits(config, tail, end, failures)
     if len(edits) != 1:
         return ()

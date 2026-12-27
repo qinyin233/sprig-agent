@@ -210,6 +210,27 @@ class RevisionRetryTests(unittest.TestCase):
             self.assertNotIn("revalidated_read", failed)
             self.assertEqual(self.tools.read_versions.snapshot(), ())
 
+    def test_invalid_shapes_get_specific_bounded_guidance_without_implicit_field_conversion(self):
+        base = {"path": self.path.name, "read_id": self.tools.read_file(self.path.name)["read_id"]}
+        for extra, shape, advice in (
+                ({"start_line": 1, "end_line": 1, "lines": ["private"]}, "nested_fields", "each edits item"),
+                ({"patches": ["private"]}, "patches", "singular"),
+                ({"patch": ["private"]}, "patch_text", "one string"),
+                ({"edits": "private"}, "edits_array", "JSON array"),
+                ({"patch": "private", "edits": []}, "both", "exactly one"),
+                ({"private" * 9999: 7}, "extra", "unknown"),
+                ({}, "neither", "exactly one")):
+            with self.subTest(shape=shape):
+                failure = self.tools.execute("edit_lines", {**base, **extra})
+                self.assertFalse(failure["changed"])
+                self.assertEqual(failure["argument_shape"], shape)
+                self.assertIn(advice, failure["error"])
+                self.assertNotIn("private", json.dumps(failure))
+                self.assertLessEqual(len(json.dumps(failure).encode()), 256)
+        self.assertEqual(self.tools.execute("edit_lines", {"edits": []})["argument_shape"], "path")
+        self.approve.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"old\r\n")
+
     def history(self, extra=None):
         read = {"path": self.path.name}
         observed = self.tools.read_file(**read)

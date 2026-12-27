@@ -21,7 +21,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
-from .probe_repair import checked_targets, consecutive_diagnostics, patch_retry_targets, reviewed_target
+from .probe_repair import checked_targets, consecutive_diagnostics, inspected_targets, patch_retry_targets, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .usage_limits import SessionLimitExceeded, check_limits, configured_limits, limit_report
 from .planning import TaskPlan
@@ -1233,6 +1233,12 @@ class Agent:
                 if focused:
                     report["focused_repair"] = report["patch_retry"] = True
                     return focused
+            targets = inspected_targets(self.config, messages, self._failed_edit.failures, self._check_cancelled)
+            if targets:
+                focused = self._focus_repair(messages, report, check_reads=targets, check_reason="inspected")
+                if focused:
+                    report["focused_repair"] = report["inspected_repair"] = True
+                    return focused
         if (step == self.config.max_steps and self._failed_edit and resumed_paths and not recovering_output
                 and not resume_reads and not self.had_rejected_action and self._failed_edit.current(self.tools)):
             targets = checked_targets(self.config, messages, self._failed_edit.failures,
@@ -1377,7 +1383,7 @@ class Agent:
         if not required.issubset(row["read_id"] for row in current):
             return None
         if check_reads or probe_reads:
-            batch = self._failed_edit if probe_reads or patch_retry else self._repair_batch
+            batch = self._failed_edit if probe_reads or check_reason in ("patch_retry", "inspected") else self._repair_batch
             if (not batch or batch.config is not self.config or not batch.current(self.tools)
                     or (batch.watched is not None and batch.watched != self._capture_verification())):
                 return None
@@ -1401,6 +1407,9 @@ class Agent:
                            "Review the failed check. Use separate edit_lines calls with edits arrays for supported "
                            "changes, one per path. For a whole-line replacement supply start_line, end_line and "
                            "lines (an array without line endings). No more tool feedback is available. ")
+            elif check_reason == "inspected":
+                opening = ("\nFinal response. Review the failed edit check against the lines read since it failed. "
+                           "Only the listed file versions were rechecked. No further tool feedback is available. ")
             elif check_reason == "review":
                 opening = ("\nFinal response. Review the failed edit check and the Python warning on the approved "
                            "change. The warning is a clue, not proof of the cause. Verify the changed lines and "
@@ -2123,6 +2132,10 @@ class Agent:
                 focus_reason = "check_repair"
                 self.emit("[budget] Last response after a failed check. Review the Python warning and propose "
                           "a supported correction or explain the missing evidence.")
+            elif report.get("inspected_repair"):
+                focus_reason = "check_repair"
+                self.emit("[budget] Last response after reading checked files. Propose a supported correction "
+                          "or explain the remaining gaps.")
             elif report.get("focused_repair"):
                 focus_reason = "check_repair"
                 self.emit("[budget] Last response after a failed check. Review the attached source and "
@@ -2147,6 +2160,12 @@ class Agent:
                 self.work_progress.prepared_task_maps += 1
                 self.work_progress.prepared_task_map_bytes += added
                 self.emit(f"[task map] Included {added} bytes of declaration locations for this request only")
+        if (self._failed_edit and not resume_reads and not recovering_output and not self.had_rejected_action
+                and self._failed_edit.current(self.tools)):
+            from .edit_spans import after_failed_check
+            updates = after_failed_check(self.tools, self._failed_edit, history, messages)
+            if updates and self._fit_tool_observations(messages, report, schemas, updates):
+                self.emit("[edit-check] Included verified changed line ranges for this request only.")
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations
@@ -2406,7 +2425,7 @@ class Agent:
             if ((baseline or after_edit or can_repair) and self._step + 1 == self.config.max_steps
                     and (self.config.check_source_paths or (after_edit and self._api_reviews))):
                 self._repair_batch = batch
-            elif after_edit and self._step + 1 < self.config.max_steps:
+            if after_edit and self._step < self.config.max_steps:
                 self._failed_edit = batch
         manual = phase == "acceptance" and self._step == 0
         notice = (

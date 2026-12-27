@@ -46,7 +46,7 @@ from .lsp import LanguageServers
 from .lsp_client import LspError
 from .edit_match import failure_details, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
-from .line_edits import DuplicateBOM, LineEndingFailure, replace_lines, validate_edits
+from .line_edits import DuplicateBOM, LineEndingFailure, argument_error as line_argument_error, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
 from .text_tail import MAX_TAIL_LINES, tail_page
 from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
@@ -2722,11 +2722,8 @@ class Tools:
             return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
         # Reject the entire proposal before looking up an ID. Never guess an
         # alias or echo a potentially long or sensitive keyword in a TypeError.
-        if (unsupported or path is _MISSING or (edits is _MISSING) == (patch is _MISSING)
-                or (patch is not _MISSING and not isinstance(patch, str))
-                or (edits is not _MISSING and not isinstance(edits, list))):
-            return {"error": "Use only path, read_id and either patch (one @@ string) or edits (array). Fresh approval required.",
-                    "changed": False, "edit_failure": {"reason": "edit_arguments"}}
+        if error := line_argument_error(path, edits, patch, unsupported, missing=_MISSING):
+            return error
         if read_id is _MISSING:
             return {"error": "edit_lines requires read_id from read_file", "changed": False,
                     "edit_failure": {"reason": "missing_revision", "source": "read_id"}}

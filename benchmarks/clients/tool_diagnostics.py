@@ -113,6 +113,11 @@ class ToolDiagnostics:
                     "stale_revision", "patch_ambiguous",
                     "patch_not_found", "patch_mismatch", "patch_counts", "patch_prefix", "patch_coordinates", "patch_format"}:
                 summary["edit_failure_reason"] = failure["reason"]
+            if (name == "edit_lines" and summary.get("edit_failure_reason") == "edit_arguments"
+                    and result.get("changed") is False and summary["error"]
+                    and isinstance(result.get("argument_shape"), str) and result["argument_shape"] in {
+                        "path", "both", "neither", "extra", "nested_fields", "patches", "patch_text", "edits_array"}):
+                summary["argument_shape"] = result["argument_shape"]
             if isinstance(failure.get("source"), str) and failure["source"] in {"sha256", "read_id"}:
                 summary["revision_source"] = failure["source"]
             if (summary.get("edit_failure_reason") == "unknown_read_id" and summary.get("revision_source") == "read_id"

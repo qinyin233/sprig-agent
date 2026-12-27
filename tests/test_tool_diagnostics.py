@@ -11,6 +11,17 @@ spec.loader.exec_module(module)
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_line_argument_issues_have_a_closed_vocabulary_and_never_include_argument_text(self):
+        for value in ("path", "both", "neither", "extra", "nested_fields", "patches", "patch_text",
+                      "edits_array", "private", ["private"], {"path": "private"}):
+            result = {"changed": False, "error": "private", "argument_shape": value,
+                      "edit_failure": {"reason": "edit_arguments"}}
+            record = module.ToolDiagnostics().record("edit_lines", {"path": "private"}, result)
+            expected = value if isinstance(value, str) and value != "private" else None
+            self.assertEqual(record.get("argument_shape"), expected)
+            self.assertNotIn("private", json.dumps(record))
+            self.assertNotIn("argument_shape", module.ToolDiagnostics().record("edit_file", {}, result))
+
     def test_read_id_history_is_bounded_and_does_not_serialize_identifiers_or_paths(self):
         tracker = module.ToolDiagnostics()
         tracker.limit = 2

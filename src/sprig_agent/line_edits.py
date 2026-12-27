@@ -5,6 +5,28 @@ import io
 _ENDING_LABELS = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}
 
 
+def argument_error(path, edits, patch, extra, *, missing):
+    """Explain an invalid outer shape without echoing fields or rewriting a proposal."""
+    if path is missing:
+        issue, hint = "path", "Supply the workspace path."
+    elif extra.keys() & {"start_line", "end_line", "new", "lines"}:
+        issue, hint = "nested_fields", "Put start_line/end_line and lines or new in each edits item."
+    elif "patches" in extra:
+        issue, hint = "patches", "Use singular patch with all hunks in one string."
+    elif extra:
+        issue, hint = "extra", "Remove unknown top-level fields."
+    elif (edits is missing) == (patch is missing):
+        issue, hint = ("neither" if edits is missing else "both"), "Choose exactly one form."
+    elif patch is not missing and not isinstance(patch, str):
+        issue, hint = "patch_text", "Put all hunks in one string."
+    elif edits is not missing and not isinstance(edits, list):
+        issue, hint = "edits_array", "Use a JSON array of objects, without extra quotes."
+    else:
+        return None
+    return {"error": f"Use path, read_id and either patch (@@) or edits (array). {hint} Needs new approval.",
+            "changed": False, "edit_failure": {"reason": "edit_arguments"}, "argument_shape": issue}
+
+
 class DuplicateBOM(ValueError):
     def __init__(self):
         self.details = {"reason": "duplicate_bom"}
