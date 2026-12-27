@@ -1,0 +1,879 @@
+{
+  "scope": "Independent verification on disposable repository snapshots. Phase counts and identical fixture hashes do not imply an overall ranking. Approval waiting is excluded from active_ms. HTTP elapsed_ms is measured separately.",
+  "provider": "USTC",
+  "wire_api": "chat_completions",
+  "host": "Windows",
+  "source_trees": {
+    "2d4be4bae9e5": {
+      "tree": "2d4be4bae9e519b8265e035656e0284c10a757e2",
+      "tar_sha256": "026a2a47610d6960083c9c22cf7acec71a1553e9a074aed94ef043a30cc6a050",
+      "commit": "47094d29848ad124b23326d48be202ff8e8cefe5"
+    },
+    "add9ce916cb6": {
+      "tree": "add9ce916cb69c03cd74d18cc16f487ed9a8b6d5",
+      "tar_sha256": "5475d75bdb1fc66374d8c767adc2abc4a910a8407e8680d605e3089d6cc9923a",
+      "commit": "a1ce0bd3a5cc7b7a169e533dfb1f382c5b00e002"
+    },
+    "ee6bd9b0d73b": {
+      "tree": "ee6bd9b0d73b6b9d3fe1819adcadfac35ad6e7ff",
+      "tar_sha256": "5f6a520f2d59dbad796aa03c85d1cfa6b74ba2541931d9f373c20619947a5b12",
+      "commit": "f72435cadfba05b07da168749e0611d60b54515e"
+    },
+    "e0dec42c6d60": {
+      "tree": "e0dec42c6d6015950aa41aa2734249421333510c",
+      "tar_sha256": "b25f59b9397252debba8f5353e40d3f39057e406d7ec65376f47d2af627ce3bc"
+    },
+    "57ce6423bd7b": {
+      "tree": "57ce6423bd7b0d971e98bbf5cd570df330b85cc4",
+      "tar_sha256": "0ae00bc83161a67a78a145fed6f066687c02ad709854ee53db22b39e45a6e149",
+      "commit": "9101a516abaa7d5e42545481379826fb37c7c2c2"
+    }
+  },
+  "tasks": {
+    "flask-config": {
+      "repository": "pallets/flask",
+      "protocol": 1,
+      "base_commit": "4c288bc97ea371817199908d0d9b12de9dae327e",
+      "base_sha256": "45fa9a981b4aa97d78e167be8209e2f81e140b588f102241585ede0c46e0aa94",
+      "acceptance_commit": "2ad4d8d717dfe1e15b8205a825a5d3a8cb106acc",
+      "acceptance_snapshot_sha256": "3190991e69f49d2a27f2ec1f5f2d1ebded7d06d7725cab0a9eb90cbcacb0271d",
+      "collection_sha256": "c78e4a1398b3e45e868406b74d1f7198d59f6cf2aecab2d1d8e49744665e95b6",
+      "comparison_lock_sha256": "b42d6e686e7300f39a8193da5db6b7d6bdabf06fff293c53930b66d6aa58d46c",
+      "task_sha256": "0e1156d01e1413ab601b24a077e616b18800eb1f97c4f93f95df1940c2955ce8",
+      "fixture_sha256": "45fa9a981b4aa97d78e167be8209e2f81e140b588f102241585ede0c46e0aa94",
+      "checks_sha256": "1d0e08e289a46f5e030450c91665e2fd144fb9c788d370d3465296f2a7f11a31",
+      "python": "3.11.14",
+      "trials": [
+        {
+          "trial": "sprigConfig1",
+          "candidate": "2d4be4bae9e5",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T05:48:05.317336+00:00",
+          "outcome": "acceptance_passed",
+          "client_accepted": true,
+          "post_check": {
+            "status": "passed",
+            "checks_passed": 19,
+            "collected": 19,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 3,
+            "request_bytes": 44838,
+            "response_bytes": 4084,
+            "elapsed_ms": 14570.34,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 17203,
+            "measured_tokens": {
+              "prompt_tokens": 11994,
+              "completion_tokens": 591,
+              "total_tokens": 12585
+            }
+          },
+          "active_ms": 27093.7,
+          "approvals": {
+            "requests": 4,
+            "accepted": 4,
+            "rejected": 0,
+            "wait_ms": 71529.683
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "edit_lines",
+            "run",
+            "run"
+          ],
+          "verifier_sha256": "ea47d6b423d4040b301e13e5b921576d443500cadf8698fe96b976bb6ec670d6",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "work": {
+            "inspection_rounds": 1,
+            "inspection_calls": 1,
+            "command_proposals": 0,
+            "approved_commands": 0,
+            "first_edit_step": 2,
+            "first_change_step": 2,
+            "edit_proposals": 1,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        },
+        {
+          "trial": "miniConfig1",
+          "candidate": "2d4be4bae9e5",
+          "client": "mini",
+          "recorded_at_utc": "2026-12-27T05:46:09.667822+00:00",
+          "outcome": "limits_exceeded",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 18,
+            "collected": 19,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 203432,
+            "response_bytes": 21172,
+            "elapsed_ms": 95048.617,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 59448,
+            "measured_tokens": {
+              "prompt_tokens": 55000,
+              "completion_tokens": 3771,
+              "total_tokens": 58771
+            }
+          },
+          "active_ms": 123966.015,
+          "approvals": {
+            "requests": 10,
+            "accepted": 10,
+            "rejected": 0,
+            "wait_ms": 247337.143
+          },
+          "tools": [
+            "baseline",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash"
+          ],
+          "verifier_sha256": "ea47d6b423d4040b301e13e5b921576d443500cadf8698fe96b976bb6ec670d6",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "mini_version": "2.4.6"
+        }
+      ]
+    },
+    "flask-blueprint": {
+      "repository": "pallets/flask",
+      "protocol": 1,
+      "base_commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+      "base_sha256": "1ae41ba480b0b9a542fcd02e7a12363b4a18c9f819daa5ac5911f388f4fd5cd5",
+      "acceptance_commit": "7ed89d3f9d2207c9a607f5dcdce106c0278e1332",
+      "acceptance_snapshot_sha256": "751b1b1d9c18e967db657bbd697e01eb1ee025b3d4eb447087d7226d68eab595",
+      "collection_sha256": "fa66cc0739c8b4585b7224fa8f2a8b8f1aec7e75081a19fde95952f989b7c33e",
+      "comparison_lock_sha256": "b42d6e686e7300f39a8193da5db6b7d6bdabf06fff293c53930b66d6aa58d46c",
+      "task_sha256": "2f439165a505979ed6c11f828cdd73e20d58f544d2b454f38baefdb7cbe3ddea",
+      "fixture_sha256": "1ae41ba480b0b9a542fcd02e7a12363b4a18c9f819daa5ac5911f388f4fd5cd5",
+      "checks_sha256": "a2fb33a0c124b606e08831efe686233a123de412906b4f8fb9521eadb415187f",
+      "python": "3.11.14",
+      "trials": [
+        {
+          "trial": "sprigBlueprint1",
+          "candidate": "2d4be4bae9e5",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T05:49:35.786095+00:00",
+          "outcome": "acceptance_passed",
+          "client_accepted": true,
+          "post_check": {
+            "status": "passed",
+            "checks_passed": 60,
+            "collected": 60,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 4,
+            "request_bytes": 62600,
+            "response_bytes": 4166,
+            "elapsed_ms": 10530.525,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 17901,
+            "measured_tokens": {
+              "prompt_tokens": 16765,
+              "completion_tokens": 454,
+              "total_tokens": 17219
+            }
+          },
+          "active_ms": 24520.634,
+          "approvals": {
+            "requests": 4,
+            "accepted": 4,
+            "rejected": 0,
+            "wait_ms": 43708.655
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "grep",
+            "edit_lines",
+            "run",
+            "run"
+          ],
+          "verifier_sha256": "8f23bc8ea6ab02a07b7714f0b42bb41864554a2c866dd97537036e5de66985ec",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "work": {
+            "inspection_rounds": 2,
+            "inspection_calls": 2,
+            "command_proposals": 0,
+            "approved_commands": 0,
+            "first_edit_step": 3,
+            "first_change_step": 3,
+            "edit_proposals": 1,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        },
+        {
+          "trial": "miniBlueprint1",
+          "candidate": "2d4be4bae9e5",
+          "client": "mini",
+          "recorded_at_utc": "2026-12-27T05:55:47.506632+00:00",
+          "outcome": "limits_exceeded",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 59,
+            "collected": 60,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 148380,
+            "response_bytes": 9257,
+            "elapsed_ms": 31311.644,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 30834,
+            "measured_tokens": {
+              "prompt_tokens": 40702,
+              "completion_tokens": 960,
+              "total_tokens": 41662
+            }
+          },
+          "active_ms": 55331.226,
+          "approvals": {
+            "requests": 9,
+            "accepted": 7,
+            "rejected": 2,
+            "wait_ms": 296032.151
+          },
+          "tools": [
+            "baseline",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash"
+          ],
+          "verifier_sha256": "8f23bc8ea6ab02a07b7714f0b42bb41864554a2c866dd97537036e5de66985ec",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "mini_version": "2.4.6"
+        },
+        {
+          "trial": "miniBlueprint2",
+          "candidate": "2d4be4bae9e5",
+          "client": "mini",
+          "recorded_at_utc": "2026-12-27T05:58:52.436661+00:00",
+          "outcome": "limits_exceeded",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 59,
+            "collected": 60,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 202285,
+            "response_bytes": 10880,
+            "elapsed_ms": 35796.045,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 37520,
+            "measured_tokens": {
+              "prompt_tokens": 54961,
+              "completion_tokens": 1363,
+              "total_tokens": 56324
+            }
+          },
+          "active_ms": 61057.492,
+          "approvals": {
+            "requests": 9,
+            "accepted": 7,
+            "rejected": 2,
+            "wait_ms": 93251.61
+          },
+          "tools": [
+            "baseline",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash"
+          ],
+          "verifier_sha256": "8f23bc8ea6ab02a07b7714f0b42bb41864554a2c866dd97537036e5de66985ec",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "mini_version": "2.4.6"
+        }
+      ]
+    },
+    "flask-routes": {
+      "repository": "pallets/flask",
+      "protocol": 1,
+      "base_commit": "182ce3dd15dfa3537391c3efaf9c3ff407d134d4",
+      "base_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+      "acceptance_commit": "6931b252935188744415b301ab2e3d3bd5ee5498",
+      "acceptance_snapshot_sha256": "490faa4f0475445e3082a4d82a8a0d52264e8241ce8688a6e8a0b6a4d5f7b9a8",
+      "collection_sha256": "197139eea24c8f239300f8fb1d5cc4e12d73495cee52b47e6e3a8727dc50dcbc",
+      "comparison_lock_sha256": "b42d6e686e7300f39a8193da5db6b7d6bdabf06fff293c53930b66d6aa58d46c",
+      "task_sha256": "c816dd9767d8c89289065f71a0220bd111e5e280995ddd2792e05f0640c9ffdb",
+      "fixture_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+      "checks_sha256": "3069330f65ad943b8984883e12375dd30499c4063ea6db42a9412b634ccbdc6c",
+      "python": "3.11.14",
+      "trials": [
+        {
+          "trial": "sprigRoutes1",
+          "candidate": "2d4be4bae9e5",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T05:33:35.352233+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 5,
+            "collected": 9,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 290206,
+            "response_bytes": 49483,
+            "elapsed_ms": 243516.407,
+            "output_limit_errors": 1,
+            "largest_request_bytes": 72309,
+            "measured_tokens": {
+              "prompt_tokens": 77105,
+              "completion_tokens": 10297,
+              "total_tokens": 87402
+            }
+          },
+          "active_ms": 262455.266,
+          "approvals": {
+            "requests": 3,
+            "accepted": 3,
+            "rejected": 0,
+            "wait_ms": 35936.941
+          },
+          "tools": [
+            "run",
+            "grep",
+            "grep",
+            "read_file",
+            "grep",
+            "read_file",
+            "glob",
+            "list_files",
+            "grep",
+            "glob",
+            "grep",
+            "run",
+            "run",
+            "read_file",
+            "grep"
+          ],
+          "verifier_sha256": "79c15f6a6fae186b96149a4e8055001fae9f5c9ec6dcd3df114e0808eed81687",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "work": {
+            "inspection_rounds": 6,
+            "inspection_calls": 11,
+            "command_proposals": 2,
+            "approved_commands": 2,
+            "first_edit_step": null,
+            "first_change_step": null,
+            "edit_proposals": 0,
+            "unoffered_calls": 0
+          },
+          "length_stops": 1
+        },
+        {
+          "trial": "miniRoutes1",
+          "candidate": "2d4be4bae9e5",
+          "client": "mini",
+          "recorded_at_utc": "2026-12-27T05:39:34.865881+00:00",
+          "outcome": "limits_exceeded",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 5,
+            "collected": 9,
+            "skipped": 0,
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 123477,
+            "response_bytes": 10304,
+            "elapsed_ms": 34694.616,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 25012,
+            "measured_tokens": {
+              "prompt_tokens": 34648,
+              "completion_tokens": 1333,
+              "total_tokens": 35981
+            }
+          },
+          "active_ms": 58463.548,
+          "approvals": {
+            "requests": 9,
+            "accepted": 7,
+            "rejected": 2,
+            "wait_ms": 236405.784
+          },
+          "tools": [
+            "baseline",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash"
+          ],
+          "verifier_sha256": "79c15f6a6fae186b96149a4e8055001fae9f5c9ec6dcd3df114e0808eed81687",
+          "runner_sha256": "f312343b4528da67655cc0ee13c729fbb4dcbec59780529ff94a64709af16ca4",
+          "mini_version": "2.4.6"
+        },
+        {
+          "trial": "sprigRoutes2",
+          "candidate": "add9ce916cb6",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T06:03:25.691553+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 2,
+            "collected": 9,
+            "skipped": 0,
+            "unlisted_failures": 3
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 278719,
+            "response_bytes": 30481,
+            "elapsed_ms": 139895.749,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 60850,
+            "measured_tokens": {
+              "prompt_tokens": 74412,
+              "completion_tokens": 6354,
+              "total_tokens": 80766
+            },
+            "token_subsets": {
+              "cache_read_input_tokens": 8320,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 4658
+            }
+          },
+          "active_ms": 159016.685,
+          "approvals": {
+            "requests": 7,
+            "accepted": 7,
+            "rejected": 0,
+            "wait_ms": 62945.918
+          },
+          "tools": [
+            "run",
+            "grep",
+            "grep",
+            "read_file",
+            "grep",
+            "grep",
+            "glob",
+            "grep",
+            "run",
+            "run",
+            "run",
+            "edit_lines",
+            "run",
+            "run",
+            "read_file"
+          ],
+          "verifier_sha256": "d87e6fb83e4850d3bf1e2239da8536d79cf510c079a9d2128c9bd318c09be77f",
+          "runner_sha256": "b9365bd7486192382b5a41563133c1d5d4dbcae77ee3384e2db867be4db0eab9",
+          "work": {
+            "inspection_rounds": 5,
+            "inspection_calls": 7,
+            "command_proposals": 4,
+            "approved_commands": 4,
+            "first_edit_step": 7,
+            "first_change_step": 7,
+            "edit_proposals": 1,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        },
+        {
+          "trial": "sprigRoutes3",
+          "candidate": "ee6bd9b0d73b",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T06:22:28.283623+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 2,
+            "collected": 9,
+            "skipped": 0,
+            "unlisted_failures": 3
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 337320,
+            "response_bytes": 36675,
+            "elapsed_ms": 178351.324,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 67766,
+            "measured_tokens": {
+              "prompt_tokens": 91129,
+              "completion_tokens": 7967,
+              "total_tokens": 99096
+            },
+            "token_subsets": {
+              "cache_read_input_tokens": 11136,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 6407
+            }
+          },
+          "active_ms": 202994.445,
+          "approvals": {
+            "requests": 5,
+            "accepted": 5,
+            "rejected": 0,
+            "wait_ms": 60525.092
+          },
+          "tools": [
+            "run",
+            "grep",
+            "grep",
+            "read_file",
+            "read_file",
+            "glob",
+            "grep",
+            "grep",
+            "read_file",
+            "edit_lines",
+            "edit_lines",
+            "run",
+            "read_file",
+            "edit_lines",
+            "run"
+          ],
+          "verifier_sha256": "946396650098ffa894783f6b755269cd886aee3ab4a560c1b45def7fba361ab8",
+          "runner_sha256": "6af41ffacac71b1df923dea2f44f2a218a7a05e069fbdac61df0628f88a19c69",
+          "work": {
+            "inspection_rounds": 5,
+            "inspection_calls": 9,
+            "command_proposals": 0,
+            "approved_commands": 0,
+            "first_edit_step": 5,
+            "first_change_step": 6,
+            "edit_proposals": 3,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        }
+      ]
+    },
+    "requests-json-error-pickling": {
+      "repository": "psf/requests",
+      "protocol": 2,
+      "base_commit": "96b22fa18c00831656ee4b286bf1c9062459b00a",
+      "base_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "acceptance_commit": "3ff3ff21dd45957c9e143cd500291959bb15f690",
+      "acceptance_snapshot_sha256": "8cf248a17d3c52edb0a25bc79f050cda83891a3fd3aa106089e122c6b16e707b",
+      "comparison_lock_sha256": "b01cb9ca626192355c0c586d1de9080f8cf6001501434b8581e5515417fdcc93",
+      "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+      "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "checks_sha256": "e49515555cd1b0583dd2f0bcda4c7c00516f9dca47c0af2092b1fccab1ae0402",
+      "python": "3.12.12",
+      "trials": [
+        {
+          "trial": "sprigRequests1",
+          "candidate": "e0dec42c6d60",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T06:43:45.335377+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 12,
+            "collected": 66,
+            "skipped": 0,
+            "backends": {
+              "stdlib": 6,
+              "simplejson": 6
+            }
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 311616,
+            "response_bytes": 21749,
+            "elapsed_ms": 97427.799,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 63583,
+            "measured_tokens": {
+              "prompt_tokens": 82109,
+              "completion_tokens": 4072,
+              "total_tokens": 86181
+            },
+            "token_subsets": {
+              "cache_read_input_tokens": 10624,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 3005
+            }
+          },
+          "active_ms": 106636.21,
+          "approvals": {
+            "requests": 5,
+            "accepted": 5,
+            "rejected": 0,
+            "wait_ms": 142589.735
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "read_file",
+            "read_file",
+            "grep",
+            "glob",
+            "glob",
+            "run",
+            "grep",
+            "run",
+            "run",
+            "run"
+          ],
+          "verifier_sha256": "9b9a8e75af051b1b0dfd24a0af5023ad2ad6e1a7a8e880e40b4fe87a233ed722",
+          "runner_sha256": "fe1fca336f7df1807d1055e4a124aa2effc992a5da08349837697ae81ad1594c",
+          "work": {
+            "inspection_rounds": 4,
+            "inspection_calls": 6,
+            "command_proposals": 4,
+            "approved_commands": 4,
+            "first_edit_step": null,
+            "first_change_step": null,
+            "edit_proposals": 0,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        },
+        {
+          "trial": "sprigRequests2",
+          "candidate": "57ce6423bd7b",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T06:54:08.621652+00:00",
+          "outcome": "acceptance_passed",
+          "client_accepted": true,
+          "post_check": {
+            "status": "passed",
+            "checks_passed": 66,
+            "collected": 66,
+            "skipped": 0,
+            "backends": {
+              "stdlib": 29,
+              "simplejson": 37
+            }
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 7,
+            "request_bytes": 194214,
+            "response_bytes": 14402,
+            "elapsed_ms": 72592.982,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 39559,
+            "measured_tokens": {
+              "prompt_tokens": 51318,
+              "completion_tokens": 2433,
+              "total_tokens": 53751
+            },
+            "token_subsets": {
+              "cache_read_input_tokens": 11904,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 1453
+            }
+          },
+          "active_ms": 82882.774,
+          "approvals": {
+            "requests": 7,
+            "accepted": 7,
+            "rejected": 0,
+            "wait_ms": 75153.082
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "read_file",
+            "read_file",
+            "run",
+            "run",
+            "run",
+            "edit_lines",
+            "run",
+            "run"
+          ],
+          "verifier_sha256": "90d414d8b997cbc0115010114cdccaf7478450be06e8c59db317e66ae9df6f04",
+          "runner_sha256": "075e45bba77b90d1a03aa2bb2b92f9d5a40e00c2969c037b9270a9e6a9440a4d",
+          "work": {
+            "inspection_rounds": 2,
+            "inspection_calls": 3,
+            "command_proposals": 3,
+            "approved_commands": 3,
+            "first_edit_step": 6,
+            "first_change_step": 6,
+            "edit_proposals": 1,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        }
+      ]
+    },
+    "click-command-suggestions": {
+      "repository": "pallets/click",
+      "protocol": 1,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2",
+      "python": "3.12.12",
+      "trials": [
+        {
+          "trial": "sprigClick1",
+          "candidate": "57ce6423bd7b",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T07:00:36.415242+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 640,
+            "collected": 642,
+            "skipped": 0,
+            "public_exception_contract": true
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 470149,
+            "response_bytes": 42173,
+            "elapsed_ms": 212796.943,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 101042,
+            "measured_tokens": {
+              "prompt_tokens": 123788,
+              "completion_tokens": 8917,
+              "total_tokens": 132705
+            },
+            "token_subsets": {
+              "cache_read_input_tokens": 11776,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 5783
+            }
+          },
+          "active_ms": 239855.927,
+          "approvals": {
+            "requests": 9,
+            "accepted": 9,
+            "rejected": 0,
+            "wait_ms": 116604.533
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "read_file",
+            "read_file",
+            "grep",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "grep",
+            "grep",
+            "read_file",
+            "read_file",
+            "edit_lines",
+            "edit_lines",
+            "edit_lines",
+            "edit_lines",
+            "run",
+            "grep",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "edit_lines",
+            "edit_lines",
+            "run"
+          ],
+          "verifier_sha256": "0b3fa7eced35a339bc773a1c5ababe11efa879d26f46568c72d358df4809d26f",
+          "runner_sha256": "075e45bba77b90d1a03aa2bb2b92f9d5a40e00c2969c037b9270a9e6a9440a4d",
+          "work": {
+            "inspection_rounds": 6,
+            "inspection_calls": 16,
+            "command_proposals": 0,
+            "approved_commands": 0,
+            "first_edit_step": 4,
+            "first_change_step": 4,
+            "edit_proposals": 6,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        }
+      ]
+    }
+  },
+  "common": {
+    "model": "deepseek-flash-2",
+    "stream": false,
+    "check_before_task": true,
+    "baseline_status": "failed",
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "max_steps": 8,
+    "max_context_bytes": 131072,
+    "request_timeout_seconds": 120.0,
+    "command_timeout_seconds": 60.0
+  },
+  "sprig": {
+    "check_after_edit": true,
+    "task_map_bytes": 2048,
+    "syntax_guard": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "preserve_reasoning": true,
+    "deduplicate_reads": false,
+    "stable_prefix": false
+  }
+}
