@@ -5,7 +5,7 @@ from inspect import Parameter, Signature
 from itertools import chain
 
 from .python_assertions import AssertionSnapshot, assertion_changes
-from .python_formats import format_issues, new_format_issues
+from .python_formats import changed_formats, format_issues
 from .python_imports import References, changed_references
 from .python_initializers import Initializers, collect_initializers, removed_initializers
 from .python_repeats import call_pairs, repeated_pairs
@@ -268,7 +268,7 @@ def _risks(old, new):
 class EditReview:
     """Consume the existing parses in order without retaining either syntax tree."""
 
-    def __init__(self, check_cancelled, *, creating):
+    def __init__(self, check_cancelled, *, creating, previous_formats=()):
         self.check = check_cancelled
         self.before = {} if creating else None
         self.references = References({}, {}) if creating else None
@@ -276,6 +276,8 @@ class EditReview:
         self.calls = None
         self.assertions = AssertionSnapshot() if creating else None
         self.formats = {} if creating else None
+        self.previous_formats = previous_formats
+        self.active_formats = ()
         self.report = None
 
     def observe(self, tree):
@@ -294,9 +296,11 @@ class EditReview:
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
                 repeated = repeated_pairs(self.calls, call_pairs(tree, self.check)) if self.calls else []
                 assertions = assertion_changes(self.assertions, AssertionSnapshot.collect(tree, self.check))
-                formats = new_format_issues(self.formats, format_issues(tree, self.check))
+                formats, active = changed_formats(self.formats, format_issues(tree, self.check), self.previous_formats)
                 self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated,
                                       assertions, formats)
+                if self.report:
+                    self.active_formats = active
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
@@ -352,6 +356,10 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
                       "The comparison cannot determine which style is intended.")
     if any(item["change"] != "parallel_punctuation" for item in formats):
         advice.append("Check format fields, escaped braces and arguments. Use numeric width values separate from display text.")
+    if any(item.get("persisting") for item in formats):
+        advice.append("An issue introduced earlier is still present at the updated lines. Check it against the failing input.")
+    if any(item["change"] == "format_field_reused" for item in formats):
+        advice.append("For example, '{0:<{1}}'.format(text, width) takes an independent integer width.")
     if missing_initializers:
         advice.append("Check whether the constructor still sets inherited state and forwards caller options.")
     if embedded:
@@ -380,7 +388,8 @@ def summary(review, *, allow_repair=True):
                            "parallel_punctuation": "parallel message punctuation differs",
                            "format_field_reused": "format field reused in its spec, check numeric width"}[item["change"]]
             relation = "compare" if item["change"] == "parallel_punctuation" else "used at"
-            labels.append(f"L{item['line']} {description} ({relation} L{item['use_line']})")
+            status = "still present, " if item.get("persisting") else ""
+            labels.append(f"{status}L{item['line']} {description} ({relation} L{item['use_line']})")
             continue
         if item["change"] == "always_truthy":
             labels.append(f"L{item['line']} assertion cannot fail if the condition finishes evaluating")

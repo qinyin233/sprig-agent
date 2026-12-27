@@ -193,11 +193,23 @@ def format_issues(tree, check):
     return found
 
 
-def new_format_issues(before, after):
+def changed_formats(before, after, previous):
+    """Follow issues introduced in this turn only while the exact preimage matches."""
     if before is None or not after:
-        return []
-    found = []
+        return [], frozenset()
+    found, active = [], set()
     for key, spans in after.items():
-        for line, use in sorted(spans)[len(before.get(key, ())):]:
-            found.append({"kind": "format", "change": key[2], "line": line, "use_line": use})
-    return sorted(found, key=lambda item: item["line"])
+        old = len(before.get(key, ()))
+        retained = old and key in previous
+        # Identical occurrences already in the original are ambiguous after
+        # movement. Report excess occurrences once but never carry them on.
+        if not old or retained:
+            active.add(key)
+        for index, (line, use) in enumerate(sorted(spans)):
+            if index < old and not retained:
+                continue
+            row = {"kind": "format", "change": key[2], "line": line, "use_line": use}
+            if index < old:
+                row["persisting"] = True
+            found.append(row)
+    return sorted(found, key=lambda item: item["line"]), frozenset(active)

@@ -246,6 +246,7 @@ class Tools:
         self._edit_batch = None
         self._action_observer = None
         self._api_reviews = None
+        self._format_history = None
         self._check_output = None
         self._patch_superseded = None
         self._page_wire_budget = (None, None)
@@ -387,13 +388,15 @@ class Tools:
             self._action_observer = previous
 
     @contextmanager
-    def collect_api_reviews(self):
+    def collect_api_reviews(self, format_history=None):
         """Return only the completed files from this one approved tool call."""
         previous, self._api_reviews = self._api_reviews, []
+        prior_formats, self._format_history = self._format_history, format_history
         try:
             yield self._api_reviews
         finally:
             self._api_reviews = previous
+            self._format_history = prior_formats
 
     @contextmanager
     def collect_check_output(self):
@@ -2695,7 +2698,7 @@ class Tools:
         if repair.sibling:
             return repair.sibling.edits()
         with self.collect_api_reviews():
-            _, review = self._edit_syntax(path, old, current, raw)
+            _, review, _ = self._edit_syntax(path, old, current, raw)
         edits = repair_edits(old, current, review)
         if not edits:
             raise ToolError("no unambiguous single-line repair for the latest edit")
@@ -2776,16 +2779,16 @@ class Tools:
             result["edit_failure"] = {**result["edit_failure"], "source": "read_id"}
         return result
 
-    def _edit_syntax(self, path, before, after, data):
+    def _edit_syntax(self, path, before, after, data, previous_formats=()):
         language = language_for(path)
         if language is None:
-            return None, None
+            return None, None, ()
 
         review = None
         if (language == "python" and not self._edit_preview and (self._api_reviews is not None or self.config.syntax_guard)
                 and self.config.tool_enabled("read_file")):
             from .python_api import EditReview
-            review = EditReview(self._check_cancelled, creating=before is None)
+            review = EditReview(self._check_cancelled, creating=before is None, previous_formats=previous_formats)
 
         def inspect(text):
             try:
@@ -2801,7 +2804,7 @@ class Tools:
                   "sha256": hashlib.sha256(data).hexdigest(), "not_acceptance": True}
         if language == "python":
             report["python_version"] = ".".join(map(str, sys.version_info[:3]))
-        return report, review.report if review else None
+        return report, review.report if review else None, review.active_formats if review else ()
 
     def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING, line_edits=_MISSING, line_patch=_MISSING):
         return self._edit_file(path, old, new, edits=edits, sha256=sha256, line_edits=line_edits, line_patch=line_patch)
@@ -2915,10 +2918,16 @@ class Tools:
             if any(secret in before or secret in after for secret in self.config.credential_secrets):
                 raise ToolError("configured API key must not appear in change backups")
             config, version = self.config, self._conversation_version
+            previous_formats = ()
+            if self._format_history and parts in self._format_history and before_stat is not None:
+                expected, prior = self._format_history[parts]
+                if digest(before_raw) == expected:
+                    previous_formats = prior
             guarded = (config.syntax_guard and self._edit_preview != "fragment"
                        and (before_stat is None or before != after))
             if guarded:
-                syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
+                syntax, review, active = self._edit_syntax(path, before if before_stat else None, after, data,
+                                                           previous_formats)
                 self._check_cancelled()
                 issue = first_parse_error(syntax)
                 if issue and issue["before"] in {"parsed", "absent"}:
@@ -2959,7 +2968,8 @@ class Tools:
                 return {"approved": False, "changed": False}
             # Unless the user opted into preflight, parse only after approval.
             if not guarded:
-                syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
+                syntax, review, active = self._edit_syntax(path, before if before_stat else None, after, data,
+                                                           previous_formats)
             if repair:
                 if (self.config is not config or self._conversation_version != version or self.jobs.unsettled()
                         or self.jobs.revision != repair.jobs):
@@ -2993,9 +3003,15 @@ class Tools:
             self.history.complete(self._revision(fd.stat(name)))
         result = {"approved": True, "changed": True, "path": path}
         written_digest = digest(data)
-        if (review and self._api_reviews is not None and self.config is config
-                and self._conversation_version == version):
-            self._api_reviews.append((path, written_digest, review))
+        if self._api_reviews is not None and self.config is config and self._conversation_version == version:
+            if self._format_history is not None:
+                self._format_history.pop(parts, None)
+                if active:
+                    if len(self._format_history) >= 8:
+                        self._format_history.pop(next(iter(self._format_history)))
+                    self._format_history[parts] = written_digest, active
+            if review:
+                self._api_reviews.append((path, written_digest, review))
         if by_line:
             result["sha256"] = written_digest
         if syntax is not None:

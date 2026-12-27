@@ -270,6 +270,7 @@ class Agent:
         self._repair_batch = None
         self._failed_edit = None
         self._api_reviews = {}
+        self._format_history = {}
 
     def runtime_snapshot(self):
         return self.runtime_state.snapshot() if self.runtime_state else None
@@ -1032,6 +1033,7 @@ class Agent:
         self._repair_batch = None
         self._failed_edit = None
         self._api_reviews.clear()
+        self._format_history.clear()
         self._clear_resumed_reads()
         self.work_progress.reset_inspections()
         self._checkpoint(messages)
@@ -2576,6 +2578,7 @@ class Agent:
             self._repair_batch = None
             self._failed_edit = None
             self._api_reviews.clear()
+            self._format_history.clear()
             self._tool_images = []
             self._prepared_reference_context = None
             self._clear_resumed_reads()
@@ -2973,7 +2976,7 @@ class Agent:
                     if name not in INSPECTIONS and name not in {"run", "run_check", "update_plan"}:
                         self._command_reads = None
                     patch_guidance = []
-                    capture = (self.tools.collect_api_reviews()
+                    capture = (self.tools.collect_api_reviews(self._format_history)
                                if isinstance(self.tools, Tools) and name in {"edit_file", "edit_lines", "patch_files"}
                                else nullcontext(()))
                     journal_clear = isinstance(self.tools, Tools) and self.tools.history.state["pending"] is None

@@ -178,6 +178,103 @@ class FormattingReviewTests(unittest.TestCase):
                 self.assertEqual("missing_format_argument" in json.dumps(provider.calls), approved)
                 self.assertEqual(any("[Python API review]" in item for item in output), approved)
 
+    def test_only_a_new_format_issue_follows_verified_writes_until_fixed(self):
+        hazard = "line = '{private}'.format(other=1)"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "render.py").write_bytes(b"line = 0\nold = '{other}'.format(x=1)\n")
+            provider = fixture.ScriptedProvider([
+                edit("introduce", "render.py", "line = 0", hazard),
+                edit("move", "render.py", "line =", "prefix = 0\nline ="),
+                edit("fix", "render.py", hazard, "line = 1"),
+                edit("follow", "render.py", "prefix = 0", "prefix = 1"), fixture.response()])
+            prompts = []
+            cfg = Config(root, "fixture", syntax_guard=True)
+            with closing(Tools(cfg, lambda prompt: prompts.append(prompt) or True)) as tools:
+                history, _ = Agent(cfg, provider, tools, lambda _: None).run("Change the report")
+            self.assertEqual(len(prompts), 4)
+            self.assertIn("L2 missing format argument", prompts[1])
+            self.assertNotIn("L3 missing format argument", prompts[1])
+            self.assertNotIn("[Python review]", "".join(prompts[2:]))
+            result = next(json.loads(row["content"]) for row in provider.calls[2] if row.get("tool_call_id") == "move")
+            change, = result["python_api_review"]["changes"]
+            self.assertEqual(change, {"kind": "format", "change": "missing_format_argument", "line": 2,
+                                      "use_line": 2, "persisting": True})
+            self.assertNotIn("private", repr(result["python_api_review"]))
+            self.assertNotIn("python_api_review", json.dumps(history))
+            self.assertNotIn("missing_format_argument", repr(provider.calls[3:]))
+
+    def test_tracking_stops_on_new_guidance_external_edit_or_turn_end(self):
+        for boundary in ("guide", "editor", "turn"):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                path = root / "render.py"
+                path.write_bytes(b"value = 1\n")
+                requests = [edit("initial", "render.py", "1", "'{private}'.format(other=1)")]
+                if boundary == "turn":
+                    requests.append(fixture.response())
+                requests.extend([edit("after", "render.py", "value =", "value2 ="), fixture.response()])
+                provider = fixture.ScriptedProvider(requests)
+                cfg = Config(root, "fixture", syntax_guard=True)
+                prompts, pending = [], [boundary]
+
+                def guide():
+                    if len(prompts) == 1 and path.read_bytes().startswith(b"value = '") and pending:
+                        if pending.pop() == "guide":
+                            return ["Rename only"]
+                        if boundary == "editor":
+                            path.write_bytes(path.read_bytes() + b"# editor\n")
+                    return []
+
+                with closing(Tools(cfg, lambda prompt: prompts.append(prompt) or True)) as tools:
+                    agent = Agent(cfg, provider, tools, lambda _: None, receive_input=guide)
+                    history, _ = agent.run("Update")
+                    if boundary == "turn":
+                        agent.run("Rename", history)
+                    self.assertFalse(agent._format_history)
+                    self.assertIsNone(tools._format_history)
+                self.assertEqual(len(prompts), 2)
+                self.assertIn("[Python review]", prompts[0])
+                self.assertNotIn("[Python review]", prompts[1])
+                self.assertNotIn("persisting", repr(provider.calls))
+
+    def test_rejection_does_not_erase_a_still_active_observation_or_advance_its_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "m.py").write_bytes(b"x = 0\n")
+            answers = iter([True, False, True])
+            cfg = Config(root, "fixture")
+            track = {}
+            with closing(Tools(cfg, lambda _: next(answers))) as tools:
+                with tools.collect_api_reviews(track):
+                    tools.edit_file("m.py", "0", "'{private}'.format()")
+                self.assertNotIn("private", repr(track))
+                with tools.collect_api_reviews(track) as rejected:
+                    self.assertFalse(tools.edit_file("m.py", "'{private}'.format()", "42")["approved"])
+                self.assertFalse(rejected)
+                with tools.collect_api_reviews(track) as approved:
+                    tools.edit_file("m.py", "x =", "x = 0\ny =")
+                self.assertTrue(approved[0][2]["changes"][0]["persisting"])
+
+    def test_tracking_is_bounded_and_does_not_claim_identical_preexisting_occurrences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            track = {}
+            with closing(Tools(Config(root, "fixture"), lambda _: True)) as tools:
+                with tools.collect_api_reviews(track):
+                    for i in range(9):
+                        tools.edit_file(f"{i}.py", "", "x = '{name}'.format()\n")
+                self.assertEqual(len(track), 8)
+                with tools.collect_api_reviews(track) as updates:
+                    tools.edit_file("0.py", "x =", "y =")
+                    tools.edit_file("1.py", "x =", "y =")
+                self.assertEqual([name for name, *_ in updates], ["1.py"])
+                with tools.collect_api_reviews(track):
+                    tools.edit_file("0.py", "y =", "x = '{name}'.format()\ny =")
+                with tools.collect_api_reviews(track) as moved:
+                    tools.edit_file("0.py", "y =", "z =")
+                self.assertFalse(moved)
+
     def test_failed_check_repair_on_real_http_preserves_fresh_approvals(self):
         from sprig_agent.provider import Provider
         from tests.test_glob_protocols import answer
@@ -192,7 +289,8 @@ class FormattingReviewTests(unittest.TestCase):
             for stream in (False, True):
                 calls, approvals = [], []
                 steps = [answer(api, stream, calls=[("read", "read_file", {"path": "card.py"})])]
-                for identity, old, new in (("edit", "    return ''", broken), ("fix", broken, fixed)):
+                for identity, old, new in (("edit", "    return ''", broken), ("move", "def title", "\ndef title"),
+                                           ("fix", broken, fixed)):
                     steps.append(answer(api, stream, calls=[(identity, "edit_file", {
                         "path": "card.py", "old": old, "new": new})]))
                 with self.subTest(api=api, stream=stream), tempfile.TemporaryDirectory() as tmp:
@@ -201,11 +299,13 @@ class FormattingReviewTests(unittest.TestCase):
                     with backend(api, steps, calls, stream=stream) as url:
                         cfg = Config(root, "fixture", base_url=url, wire_api=api, stream=stream, proxy="direct",
                                      checks=((sys.executable, "-I", "-B", "card.py"),), check_before_task=True,
-                                     check_after_edit=True, max_steps=3, max_context_bytes=32768, syntax_guard=True)
+                                     check_after_edit=True, max_steps=4, max_context_bytes=32768, syntax_guard=True)
                         with closing(Tools(cfg, lambda prompt: approvals.append(prompt.split()[0]) or True)) as tools:
                             history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Fix the title")
                     self.assertIn("format_field_reused", repr(calls[-1]["body"]))
+                    self.assertIn("persisting", repr(calls[-1]["body"]))
+                    self.assertIn("independent integer width", repr(calls[-1]["body"]))
                     self.assertEqual(offered(calls[-1]["body"]), {"edit_lines", "edit_file"})
                     self.assertTrue(done)
-                    self.assertEqual(approvals, ["RUN", "WRITE", "RUN", "WRITE", "RUN"])
+                    self.assertEqual(approvals, ["RUN", "WRITE", "RUN", "WRITE", "RUN", "WRITE", "RUN"])
                     self.assertNotIn("python_api_review", json.dumps(history))
