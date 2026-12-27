@@ -27,6 +27,7 @@ from .check_repro import (OBSERVATION_KEY, absolute_check_paths, check_command, 
 from .multi_patch import patch_set
 from .requirement_edits import EDIT_SCOPE
 from .change_receipts import EDIT_IDS
+from .goals import GOAL_KEY, local_record
 
 MAX_READ_METADATA_CHARS = 32768
 MAX_WINDOW_RESULT_CHARS = 65536
@@ -35,7 +36,8 @@ CHECK_REPAIR_RESERVE = 1024
 LOG_READ_RESERVE = 4096
 _OMITTED_READ = "Past read omitted; reread source. Full history saved."
 RUN_NOTICE = "sprig_run_notice"
-_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE, EDIT_IDS}
+_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE,
+                 EDIT_IDS, GOAL_KEY}
 
 
 def provider_messages(config, messages, *, check_cancelled=None):
@@ -52,6 +54,9 @@ def provider_messages(config, messages, *, check_cancelled=None):
                 raise ValueError("invalid runtime budget notice")
             notice = message[RUN_NOTICE]
         application_origin(message)  # Validate before dropping delivery identities/metadata.
+        if local_record(message):
+            index += 1
+            continue
         if IMAGE_KEY in message and any(key in message for key in (INPUT_ID, "sprig_check")):
             raise ValueError("image snapshots cannot carry input or fixed-check identities; no request sent")
         if "sprig_check" in message:

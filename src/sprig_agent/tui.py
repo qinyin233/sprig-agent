@@ -24,7 +24,7 @@ from .input_inbox import (InputInbox, UserInput, InputChanged, input_state, inpu
                           change_inputs, check_input_growth, input_change_prompt, input_page, input_revision, pending_command)
 from .input_inbox import delivered_inputs, queue_command
 from .investigation_controls import lines as investigation_lines
-from .changes import ChangeHistory
+from .changes import ChangeError, ChangeHistory
 from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
 from .attachments import attachment_argument, attachment_query, selection as file_selection
@@ -49,6 +49,7 @@ from .lsp_calls import display as lsp_display
 from .tools import Tools
 from .edit_batch import EditPreview
 from .requirements import command as requirement_command, display as requirement_display, work_prefix
+from . import goals
 from .requirement_checks import command as verification_command
 from .json_budget import JSON_OPTIONS
 from . import check_repro
@@ -193,7 +194,7 @@ class TaskInput(TextArea):
         queue_mode = self._queue_paste_mode
         scope_prefix = self._work_paste_prefix
         if not self.verbatim_paste:
-            scope_prefix = work_prefix(self.text[:left])
+            scope_prefix = work_prefix(self.text[:left]) or goals.work_prefix(self.text[:left])
         if scope_prefix is not None and left < len(scope_prefix):
             scope_prefix = None
         prefix = self.text[:left].lstrip()
@@ -393,6 +394,7 @@ class SprigApp(App[int]):
         self.store = None
         self.messages = None
         self.busy = False
+        self.goal_busy = False
         self.task_status = 2 if resume else None
         self.task_message = "已恢复历史，未重新验收" if resume else "尚未运行任务"
         self.last_operation_status = 0
@@ -525,6 +527,7 @@ class SprigApp(App[int]):
                             yield Button("继续当前对话", id="continue")
                             yield Button("管理待处理要求", id="pending")
                             yield Button("需求面板", id="requirement-board")
+                            yield Button("查看目标 /goal", id="goal")
                             yield Button("新建对话", id="new")
                             yield Button("切换模型", id="model", disabled=self.model_selection is None)
                             yield Button("刷新模型目录", id="reload-models", disabled=self.model_selection is None)
@@ -1053,7 +1056,7 @@ class SprigApp(App[int]):
         self.check_cancelled()
         return answers[0]
 
-    def start(self, task=None, local=None, *, context_files=(), preflight=False, requirement=None, retry=False):
+    def start(self, task=None, local=None, *, context_files=(), preflight=False, requirement=None, retry=False, goal=None):
         if self.busy:
             return
         if (self.recovered_inputs["pending"] or self._input_retry or self._input_inbox.blocked) and (
@@ -1074,6 +1077,7 @@ class SprigApp(App[int]):
         self.cancel_event.clear()
         self.streaming = False
         self.local_action = local[0] if local else None
+        self.goal_busy = bool(goal or (retry and self.agent.retry_goal))
         self.local_command_approved = False
         if not local:
             self.set_task_result(2, "任务进行中，等待本轮结果")
@@ -1088,12 +1092,14 @@ class SprigApp(App[int]):
         if task:
             self.append("\n你> " + task + "\n")
         options = {"requirement": requirement} if requirement is not None else {}
+        if goal:
+            options["goal"] = goal
         if retry:
             options["retry"] = True
         self.execute(task, local, context_files, preflight, **options)
 
     @work(thread=True, group="agent", exclusive=True, exit_on_error=False)
-    def execute(self, task, local, context_files=(), preflight=False, requirement=None, retry=False):
+    def execute(self, task, local, context_files=(), preflight=False, requirement=None, retry=False, goal=None):
         # Finishing and submission are serialized on the UI thread. A late
         # request keeps this worker alive instead of racing a second worker.
         with self._lifecycle_lock:
@@ -1107,6 +1113,8 @@ class SprigApp(App[int]):
                     options["requirement"] = requirement
                 if retry:
                     options["retry"] = True
+                if goal:
+                    options["goal"] = goal
                 status, message = self.execute_turn(task, local, **options)
                 try:
                     again = self.ui_call(self.finished, status, message)
@@ -1119,8 +1127,9 @@ class SprigApp(App[int]):
                 preflight = False
                 requirement = None
                 retry = False
+                goal = None
 
-    def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None, retry=False):
+    def execute_turn(self, task, local, context_files=(), preflight=False, requirement=None, retry=False, goal=None):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
             "conversation-revise", "model-catalog-refresh", "change-review", "conflict-review", "requirement-board",
@@ -1396,6 +1405,8 @@ class SprigApp(App[int]):
                     options["requirement"] = requirement
                 if retry:
                     options["retry"] = True
+                if goal:
+                    options["goal"] = goal
                 self.messages, complete = self.agent.run(task, self.messages, **options)
                 status = 0 if complete else 2
                 message = "验收通过" if complete and self.config.checks else ("本轮结束" if complete else "未完成 / 未验收")
@@ -1405,6 +1416,9 @@ class SprigApp(App[int]):
                     message = "跟踪的文件已变更或不可读，请运行 /verify"
                 elif self.agent._stop_reason == "step_limit":
                     message = "本次模型轮次已用尽；点击继续开始下一轮"
+                if self.goal_busy:
+                    self.emit(goals.describe(self.messages, self.config.max_output, zh=True))
+                    message = "目标待你确认，/goal 查看" if complete else "目标已暂停，/goal 查看，/goal resume 继续"
         except KeyboardInterrupt:
             status, message = 130, "已取消；待定操作不会重放"
             if preserve_history:
@@ -1488,8 +1502,9 @@ class SprigApp(App[int]):
             self.last_operation_status = status
         if status != 0 or self.agent.had_rejected_action or self.cancel_event.is_set() or self._input_retry or self._input_inbox.blocked:
             self._queue_running = False
+        goal_finished, self.goal_busy = self.goal_busy, False
         budget_exhausted = self.local_action is None and self.agent._stop_reason == "step_limit"
-        if (not local_only and not budget_exhausted and self._input_inbox.batch(delivery="steer")
+        if (not local_only and not goal_finished and not budget_exhausted and self._input_inbox.batch(delivery="steer")
                 and not self._input_retry and not self._input_inbox.blocked and status in (0, 2) and not self.cancel_event.is_set()):
             self.local_action = None
             self.set_task_result(2, "新要求待处理，等待更新后的结果")
@@ -1818,7 +1833,7 @@ class SprigApp(App[int]):
             self.screen.focus_next()
             return
         cursor = event.editor.document.get_index_from_location(event.editor.cursor_location)
-        scoped = work_prefix(text)
+        scoped = work_prefix(text) or goals.work_prefix(text)
         mentions_allowed = not text.startswith("/") or (
             scoped is not None and cursor >= len(scoped)
             and (not event.editor.literal_paste or event.editor._work_paste_prefix is not None))
@@ -1907,6 +1922,9 @@ class SprigApp(App[int]):
             return
         if not event.literal and command.startswith("//"):
             task = command[1:]  # A literal task starting with a slash.
+        elif (not event.literal or event.scoped_work) and command_name == ["/goal"]:
+            self.slash_command(command, submission=event)
+            return
         elif (not event.literal or event.scoped_work) and command_name in (["/requirements"], ["/verify"], ["/checks"], ["/probe-model"], ["/repro"]):
             if command.split(None, 2)[:2] == ["/requirements", "work"]:
                 self.slash_command(task.lstrip(), submission=event)
@@ -2255,9 +2273,48 @@ class SprigApp(App[int]):
         self._editor_approval=ApprovalScreen(self.safe(proposal.description()),allow_steering=False)
         self.push_screen(self._editor_approval,approved)
 
+    def goal_command(self, argument, submission=None):
+        try:
+            action, text = goals.command(argument)
+            files = submission.files if submission else ()
+            if files and action not in goals.START:
+                raise ValueError("本地目标指令不接收文件，请在开始、调整或继续目标时附加。")
+            if action == "pause":
+                if self.busy and self.goal_busy:
+                    self.action_cancel()
+                else:
+                    self.append("\n没有正在执行的目标。\n")
+            elif action == "show":
+                current = self.agent._step if self.goal_busy and self.agent._goal_run else None
+                self.append("\n" + goals.describe(self.messages, self.config.max_output, zh=True, running=current) + "\n")
+            elif self.busy or self.has_pending_requirements():
+                raise ValueError("请先处理当前任务和待处理输入。执行中可直接输入引导，或 /goal pause 暂停。")
+            elif action in goals.START:
+                task, _ = goals.begin(self.messages, action, text, self.config.max_steps)
+                if submission is not None:
+                    self._draft_submission = (submission.editor.id, submission.draft, task)
+                self.start(text, context_files=files, goal=action)
+                return True
+            else:
+                prior = self.messages
+                try:
+                    self.agent.goal_control(prior, action)
+                except (OSError, ValueError, SessionError, ChangeError):
+                    self.messages = prior
+                    raise
+                self.append("\n" + goals.describe(self.messages, self.config.max_output, zh=True) + "\n")
+            if submission is not None and submission.editor.text == submission.draft:
+                submission.editor.load_text("")
+            return True
+        except (OSError, ValueError, SessionError, ChangeError) as error:
+            self.reject_input(self.safe(error))
+            return False
+
     def slash_command(self, text, *, submission=None):
         command, _, argument = text.partition(" ")
         argument = argument.strip()
+        if text.split(None, 1)[:1] == ["/goal"]:
+            return self.goal_command(text[len("/goal"):], submission)
         if text.split(None, 1)[:1] == ["/investigations"]:
             self.investigation_command(text)
             return
@@ -2319,6 +2376,8 @@ class SprigApp(App[int]):
         if command == "/help":
             self.append("\n本地命令（不发送给模型）：\n"
                         "/help /keys /plan /status /config /models /context /usage /usage limits /cancel /exit\n"
+                        "/goal 目标内容 立即开始，/goal 查看，/goal edit 新目标 调整，/goal pause 暂停\n"
+                        "/goal resume 继续，/goal done 由你确认完成，/goal clear 解除目标。输入普通文字可中途引导。\n"
                         "/investigations 查看进行中的只读调查，/investigations stop ID 只停止一项\n"
                         "空闲时 /investigations [list [OFFSET] | show ID | verify ID] 本地列出、查看或复核历史文件版本\n"
                         "/editor 或 Ctrl+G（可信配置的外部编辑器；返回草稿，不自动发送）\n"
@@ -2789,6 +2848,8 @@ class SprigApp(App[int]):
             self.action_cancel()
         elif identity == "pending":
             self.manage_pending()
+        elif identity == "goal":
+            self.goal_command("")
         elif not self.busy:
             if identity == "continue":
                 self.start()

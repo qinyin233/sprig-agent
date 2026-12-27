@@ -25,6 +25,7 @@ from .probe_repair import checked_targets, consecutive_diagnostics, inspected_ta
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .usage_limits import SessionLimitExceeded, check_limits, configured_limits, limit_report
 from .planning import TaskPlan
+from . import goals
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
                         latest_revision_failure, recent_visible_reads, rechecked_source_results)
 from .references import (FileReferences, merge_reference_paths, reference_message, reference_metadata,
@@ -89,8 +90,8 @@ def _output_notice(row):
 def _request_row(row):
     if _output_notice(row):
         return application_message(_OUTPUT_LIMIT)
-    if INPUT_ID in row:
-        return {key: value for key, value in row.items() if key != INPUT_ID}
+    if INPUT_ID in row or goals.GOAL_KEY in row:
+        return {key: value for key, value in row.items() if key not in (INPUT_ID, goals.GOAL_KEY)}
     return row
 
 
@@ -140,6 +141,7 @@ class _InterruptedRequest:
     recovered_output: bool
     request_ceiling: int | None
     scope: dict | None
+    goal: goals.GoalRun | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +192,7 @@ class Agent:
         self._verification_stamp = None
         self._requirement_stamps = {}
         self._edit_scope = None
+        self._goal_run = None
         self.verification_state = "unverified"
         self._running = False
         self._context_files = []
@@ -1016,6 +1019,10 @@ class Agent:
                 "approved": False, "skipped": True,
                 "error": "Not executed: superseded by new user guidance. Inspect current state and follow the updated request."})})
         messages.extend(rows)
+        if self._goal_run:
+            self._goal_run.guided = True
+            self._goal_run.open_plan = False
+            self._goal_run.repeats = 0
         self._set_edit_scope(None)
         self._tool_images = []  # New human guidance ends previous pixel-send consent.
         self._check_locations.clear()
@@ -1124,7 +1131,8 @@ class Agent:
         # A retry instruction belongs to one request, including manual /continue.
         # Normalize older checkpoints only in the projection, after summary validation.
         recovering_output = _output_notice(messages[-1])
-        messages = [dict(messages[0]), *(_request_row(row) for row in messages[1:] if REQUIREMENT_KEY not in row)]
+        messages = [dict(messages[0]), *(_request_row(row) for row in messages[1:]
+                                         if REQUIREMENT_KEY not in row and not goals.local_record(row))]
         if recovering_output:
             direction = ("Give concise findings or identify the missing evidence." if self.config.read_only else
                          "Propose a single focused next action or answer briefly.")
@@ -1151,6 +1159,8 @@ class Agent:
             f"Current run: model request {step} of {self.config.max_steps}; "
             f"{self.config.max_steps - step} further model requests remain. "
             f"{request_guidance(self.config, step, recovering_output=recovering_output)}")
+        if self._goal_run:
+            status += " " + goals.FRAME
         status_field = "content"
         if self.config.stable_prefix and redact(RUN_NOTICE, self.config.secrets) == RUN_NOTICE:
             status_field = RUN_NOTICE
@@ -2464,6 +2474,10 @@ class Agent:
     def retry_steps(self):
         return max(0, self.config.max_steps - self._interrupted.step) if self._interrupted else 0
 
+    @property
+    def retry_goal(self):
+        return bool(self._interrupted and self._interrupted.goal)
+
     def _retry_context(self, messages):
         # The system prompt and live file bodies are prepared again at send time.
         cfg = self.config
@@ -2485,7 +2499,7 @@ class Agent:
         context = self._retry_context(messages)
         if context:
             self._interrupted = _InterruptedRequest(context, self._step, recovery_count,
-                                                    recovered_output, ceiling, self._edit_scope)
+                                                    recovered_output, ceiling, self._edit_scope, self._goal_run)
 
     def _retry_blocked(self):
         return (self.usage_ledger is not None and self.usage_ledger.blocked
@@ -2512,6 +2526,7 @@ class Agent:
         else:
             self._step = retry.step
             self._set_edit_scope(retry.scope)
+            self._goal_run = retry.goal
         self._tool_images = []
         self._running = True
         try:
@@ -2520,6 +2535,15 @@ class Agent:
         except BaseException as error:
             if isinstance(error, KeyboardInterrupt) and isinstance(self.tools, Tools):
                 self.tools.jobs.request_cancel_all()
+            if (isinstance(error, KeyboardInterrupt) and self._goal_run and self._current_history
+                    and self._stop_reason != "checkpoint"):
+                # Only close a settled boundary. A saved intent without a result
+                # stays interrupted and is never executed to fill in the gap.
+                try:
+                    if len(validate_history(self._current_history)) == len(self._current_history):
+                        self._save_goal(self._current_history, self._goal_run.stop("cancelled", self._step))
+                except Exception:
+                    pass  # Preserve cancellation and any already durable snapshot.
             outcome = "cancelled" if isinstance(error, KeyboardInterrupt) else "failed"
             reason = self._stop_reason or ("cancelled" if outcome == "cancelled" else
                                            "provider" if isinstance(error, ProviderError) else "error")
@@ -2544,6 +2568,7 @@ class Agent:
             self._clear_resumed_reads()
             self._current_history = None
             self._set_edit_scope(None)
+            self._goal_run = None
             self._running = False
 
     def _set_edit_scope(self, scope):
@@ -2565,9 +2590,26 @@ class Agent:
         row = {"role": "user", "content": redact(task, self.config.secrets)}
         if self._edit_scope is not None:
             row[EDIT_SCOPE] = dict(self._edit_scope)
+        if self._goal_run:
+            row[goals.GOAL_KEY] = self._goal_run.marker()
         return row
 
-    def run(self, task=None, messages=None, *, context_files=(), preflight=False, requirement=None, retry=False):
+    def _save_goal(self, messages, record):
+        if len(messages) >= MAX_HISTORY_MESSAGES:
+            raise ValueError("session history is full. No goal record added")
+        candidate = [*messages, record]
+        goals.goal_state(candidate)
+        self._checkpoint(candidate)
+        messages.append(record)
+
+    def goal_control(self, messages, action):
+        if self._running:
+            raise ValueError("wait for the current operation before changing the goal")
+        self._save_goal(messages, goals.control(messages, action))
+
+    def run(self, task=None, messages=None, *, context_files=(), preflight=False, requirement=None, retry=False, goal=None):
+        if goal is not None and (retry or requirement is not None):
+            raise ValueError("a goal must be submitted separately")
         interrupted = self._interrupted if retry else None
         if retry:
             if self._running or task is not None or context_files or preflight or requirement is not None:
@@ -2579,6 +2621,11 @@ class Agent:
         with self._execution(retry=interrupted):
             if self.usage_ledger is not None and self.usage_ledger.blocked:
                 raise UsagePersistenceError('Usage checkpoint is uncertain; restore the saved session before continuing.')
+            if goal is not None:
+                if len(messages or []) + 3 >= MAX_HISTORY_MESSAGES:
+                    raise ValueError("session history is full. Start a new session before submitting a goal")
+                task, self._goal_run = goals.begin(messages, goal, redact(task, self.config.secrets), self.config.max_steps)
+                preflight = True
             if requirement is not None:
                 selected = requirement_state(messages).get(requirement)
                 if selected is None or selected["text"] is None or not isinstance(task, str) or not task.strip():
@@ -2596,6 +2643,8 @@ class Agent:
                 candidate = validate_history(messages) if messages else [{"role": "system", "content": self._prompt()}]
                 if task:
                     candidate.append(self._task_row(task))
+                if self._goal_run:
+                    goals.goal_state(candidate)
                 self._refresh_instructions(candidate)
                 _, budget = self.project_context(self._request_messages(candidate, 1))
                 if not budget["within_budget"]:
@@ -2603,6 +2652,10 @@ class Agent:
                                         + f" the request context budget ({budget['after_bytes']} of {budget['budget_bytes']} bytes); "
                                         "no request sent", code="request_budget")
             history, complete = self._run(task, messages, retry=interrupted)
+            if self._goal_run:
+                checks = len(self.config.checks) if complete else 0
+                reason = ("checks_passed" if checks else "answer" if complete else self._stop_reason or "incomplete")
+                self._save_goal(history, self._goal_run.stop(reason, self._step, checks))
             outcome = "passed" if complete and self.config.checks else "unverified" if complete else "incomplete"
             self._event("finished", outcome, reason=self._stop_reason)
             return history, complete
@@ -2818,6 +2871,17 @@ class Agent:
                     self._stop_reason = "background"
                     self.emit("[background] Commands are still active or cleanup is uncertain; task remains unverified. Use /jobs and wait/cancel; no automatic model request.")
                     return messages, False
+                if (goal := self._goal_run) and goal.open_plan and not goal.guided:
+                    if not goal.reviewed and step < goal.limit:
+                        goal.reviewed = True
+                        messages.append(application_message(
+                            "Your plan for this goal still has unfinished steps. Continue within the remaining "
+                            "budget and update the plan, or explain any blocker. No new approval."))
+                        self._checkpoint(messages)
+                        self.emit("[goal] Reviewing unfinished plan within this run's step limit")
+                        continue
+                    self._stop_reason = "open_plan"
+                    return messages, False
                 if self.config.checks:
                     status = self._verify(messages, seen_ids)
                     if status in {"failed", "steered"}:
@@ -2973,6 +3037,9 @@ class Agent:
                     if reviews:
                         self._record_api_reviews(call["id"], visible, content, reviews)
                     outcome = tool_outcome(result)
+                    if self._goal_run and name == "update_plan" and outcome == "completed":
+                        self._goal_run.open_plan = any(item["status"] != "completed"
+                                                       for item in self.plan_snapshot()["plan"])
                     # Keep an earlier foreground command's pending refresh
                     # across a local plan or a reliably finished fixed check.
                     if ((name == "run_check" and not command_settled(result))
@@ -3013,6 +3080,20 @@ class Agent:
                     if patch_guidance and self._steer(messages, calls[index + 1:], tasks=patch_guidance):
                         batch_steered = True
                         break
+                    if self._goal_run and self._declined_action is not None and investigations is None:
+                        if index + 1 < len(calls):
+                            self._skip_batch(messages, calls[index + 1:], "Skipped after a declined action.",
+                                             requests[index + 1:], unavailable=True)
+                        break
+            if self._goal_run:
+                if self._declined_action is not None:
+                    self._stop_reason = "declined"
+                    return messages, False
+                repeated = self.work_progress.repetition(step + 1)
+                self._goal_run.repeats = self._goal_run.repeats + 1 if repeated and not batch_steered else 0
+                if self._goal_run.repeats >= 3:
+                    self._stop_reason = "stalled"
+                    return messages, False
             if edited and not batch_steered:
                 last_edit_end = len(messages)
             if step == self.config.max_steps and self.config.checks and batch_completed and not batch_steered:

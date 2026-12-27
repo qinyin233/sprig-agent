@@ -115,7 +115,9 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
         else:
             emit(notice + " Use /continue or enter a new request when ready.")
 
-    def run(task, *, requirement=None, retry=False):
+    from . import goals
+
+    def run(task, *, requirement=None, retry=False, goal=None):
         nonlocal messages, status
         if pending():
             status = 2
@@ -135,9 +137,13 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
         try:
             with feedback_scope(terminal_inputs):
                 options = {"requirement": requirement} if requirement is not None else {}
+                if goal:
+                    options["goal"] = goal
                 if retry:
                     options["retry"] = True
                 messages, complete = agent.run(task, messages, **options)
+                if goal or (retry and goals.local_record(messages[-1])):
+                    emit(goals.describe(messages, agent.config.max_output))
             status = 0 if complete else 2
         except KeyboardInterrupt:
             recover(True)
@@ -209,6 +215,21 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
         try:
             if queued_or_pending() and (task.startswith("/model ") or task.startswith("/fork ") or task.startswith("/revise") or task.startswith("/summary create")):
                 emit("Resolve /pending apply or /pending discard first; no model request sent.")
+                continue
+            if task.split(None, 1)[:1] == ["/goal"]:
+                action, text = goals.command(task[len("/goal"):])
+                if action == "show":
+                    emit(goals.describe(messages, agent.config.max_output))
+                elif action == "pause":
+                    emit("No running goal. During a task press Ctrl+C to pause.")
+                elif queued_or_pending() or not history_ready:
+                    emit("Resolve pending inputs, queued tasks or invalid history before changing the goal.")
+                elif action in goals.START:
+                    goals.begin(messages, action, text, agent.config.max_steps)
+                    run(text, goal=action)
+                else:
+                    agent.goal_control(messages, action)
+                    emit(goals.describe(messages, agent.config.max_output))
                 continue
             if task.split(None, 1)[:1] == ["/requirements"]:
                 request = requirement_command(task[len("/requirements"):])
@@ -324,6 +345,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("Enter a task to continue. /continue resumes with a fresh step budget. "
                      "/retry uses the remaining steps after a network failure. /status shows local context. "
                      "/plan shows model-reported progress. /context previews the request budget. "
+                     "/goal TEXT starts a goal. /goal shows status. /goal edit TEXT revises it. "
+                     "Use Ctrl+C to pause, /goal resume to continue, /goal done to confirm, /goal clear to release it. "
                      "/usage shows measurements. /usage limits shows remaining session limits. "
                      "/compact previews request-only compaction. /compact edits also handles oversized completed edits. "
                      "/changes lists edit backups. /undo and /redo require diff approval. /undo-batch and /redo-batch "

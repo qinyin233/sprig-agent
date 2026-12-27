@@ -28,6 +28,7 @@ from .requirement_checks import CHECK_KEY, marker as check_marker
 from .check_repro import OBSERVATION_KEY, validate_observation
 from .requirement_edits import EDIT_SCOPE, scoped_tasks, validate_scope
 from .change_receipts import EDIT_IDS, EDIT_TOOLS, edit_ids
+from .goals import GOAL_KEY, goal_state
 from .usage_ledger import UsageLedger, usage_state
 
 _PRESERVE_INPUTS = object()
@@ -100,6 +101,14 @@ def _validated_edit_scope(row):
     return validate_scope(row[EDIT_SCOPE])
 
 
+def _validate_goals(messages):
+    try:
+        if isinstance(messages, list) and any(isinstance(r, dict) and GOAL_KEY in r for r in messages):
+            goal_state(messages)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        raise SessionError("invalid or redaction-conflicting goal history") from None
+
+
 def validate_history(messages):
     if not isinstance(messages, list) or not messages or len(messages) > MAX_HISTORY_MESSAGES:
         raise SessionError("invalid session history")
@@ -119,6 +128,8 @@ def validate_history(messages):
             raise SessionError("invalid session role")
         if EDIT_IDS in message and role != "tool":
             raise SessionError("local edit receipt requires a tool result")
+        if GOAL_KEY in message and (role != "user" or set(message) - {"role", "content", ORIGIN, GOAL_KEY}):
+            raise SessionError("invalid goal record")
         if OBSERVATION_KEY in message and (role != "tool" or not clean or "sprig_check" not in clean[-1]):
             raise SessionError("check observation metadata requires an application fixed check result")
         receipt = None
@@ -184,6 +195,8 @@ def validate_history(messages):
             row = {"role": role, "content": content}
             if is_application:
                 row[ORIGIN] = "application"
+            if GOAL_KEY in message:
+                row[GOAL_KEY] = message[GOAL_KEY]
             if receipt is not None:
                 row[CHECK_KEY] = receipt
             if scope is not None:
@@ -207,6 +220,7 @@ def validate_history(messages):
         delivered_inputs(clean)
     except (ValueError, UnicodeError):
         raise SessionError("invalid or duplicate delivered user input identity") from None
+    _validate_goals(clean)
     if has_scope:
         try:
             scoped_tasks(clean)
@@ -393,6 +407,7 @@ class SessionStore:
                     raise SessionError("configured credentials cannot appear in saved file reference paths")
                 payload["file_references"] = selected
         payload = redact(payload, self.config.secrets)
+        _validate_goals(payload["messages"])
         if selected_usage is not None:
             payload['request_usage'] = selected_usage
         for row in payload["messages"] if isinstance(payload.get("messages"), list) else ():
@@ -531,6 +546,7 @@ class SessionStore:
     def _load(self, filename):
         saved = self._read_document(filename)
         history = redact(validate_history(saved.get("messages")), self.config.secrets)
+        _validate_goals(history)
         for row in history:
             try:
                 application_origin(row)

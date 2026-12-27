@@ -6,6 +6,7 @@ COMMANDS = {
     "queue": "正文仅收存；run 顺序启动，每项独立预算；pause 暂停后续任务",
     "pending": "待处理要求：manage 管理，show 分页；edit/drop/move/delivery 逐次确认，apply 递送引导",
     "requirements": "跟踪需求；board 打开需求面板，work 发送关联任务，revert 按版本撤回",
+    "goal": "目标与进度，正文开始，edit 调整，pause 暂停，resume 继续，done 由你确认，clear 解除",
     "help": "本地帮助", "keys": "快捷键", "status": "任务与运行状态", "plan": "模型报告的计划",
     "checks": "查看项目测试建议和固定检查数量",
     "verify": "逐次批准后仅运行固定检查；可指定需求名称和已配置的检查编号",
