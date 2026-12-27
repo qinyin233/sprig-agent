@@ -312,6 +312,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
                 emit("/repair proposes a missing import, base initializer or final return from the latest Python edit. Check the diff, then use /verify.")
+                emit("/changes repair-import looks for one missing Python sibling import in the latest edit batch. Check the diff before approval.")
                 emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
                 emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
@@ -513,7 +514,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     agent.compact_context = True
                     agent.compact_recent_edits = recent
                     emit("Compaction enabled. Use /continue when ready to resume.")
-            elif task.startswith("/changes "):
+            elif task.startswith("/changes ") and task != "/changes repair-import":
                 from .change_review import command as review_command
                 try:
                     identity, offset, snapshot = review_command(task[len('/changes '):])
@@ -522,9 +523,11 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     emit("Change review cancelled; conversation and workspace retained. No model request sent.")
                 except ValueError as error:
                     emit(redact(str(error), agent.config.secrets))
-            elif (task in {"/changes", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
+            elif (task in {"/changes", "/changes repair-import", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
                   or task.split(None, 1)[0] in {"/undo-to", "/redo-to", "/resolve"}):
                 command, *target = task.split(None, 1)
+                if task == "/changes repair-import":
+                    command, target = "/repair", ["import"]
                 result = agent.tools.change_action(command[1:], **({"target": target[0]} if target else {}))
                 if result.get("changed") or result.get("outcome") == "uncertain" or getattr(result, "uncertain", False):
                     status = 2

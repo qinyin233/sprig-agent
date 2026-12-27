@@ -1608,6 +1608,13 @@ class Agent:
 
     def _record_api_reviews(self, identity, visible, content, reviews):
         from .python_api import annotate, summary
+        if "files" in visible:
+            from .changes import ChangeError
+            from .sibling_imports import annotate as annotate_import
+            try:
+                reviews = annotate_import(self.tools, visible, reviews)
+            except (ChangeError, OSError, ToolError, ValueError):
+                pass  # Revoked access or unavailable backups cannot invalidate an existing receipt.
         remaining = self.config.max_output
         safe = []
         for path, digest, review in reviews:

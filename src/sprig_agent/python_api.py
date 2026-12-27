@@ -382,6 +382,9 @@ def summary(review, *, allow_repair=True):
             continue
         if item["change"] == "unresolved":
             labels.append(f"L{item['line']}:{item['column']} unresolved {item['kind']} (possible NameError)")
+            if hint := item.get("sibling_import"):
+                labels.append(f"possible definition in patch file {hint['file']} L{hint['definition_line']}, "
+                              f"related import L{hint['related_import_line']}. Review with /changes repair-import")
             continue
         if item["kind"] == "import":
             labels.append(f"L{item['line']} uses import removed from old L{item['before_line']}")
@@ -405,7 +408,8 @@ def summary(review, *, allow_repair=True):
 
 def approval_warning(review):
     """Line-only observations. Never replace or abbreviate the proposed diff."""
-    issues = [row for row in review["changes"] if row["change"] in ("always_truthy", "empty_test", "base_init_removed")]
+    issues = [row for row in review["changes"] if row["change"] in (
+        "always_truthy", "empty_test", "base_init_removed", "unresolved")]
     return "\n[Python review] " + summary({"changes": issues, "omitted": 0}, allow_repair=False) if issues else ""
 
 

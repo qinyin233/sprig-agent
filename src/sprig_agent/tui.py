@@ -2231,6 +2231,7 @@ class SprigApp(App[int]):
                         "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
                         "/repair 从最近一次 Python 编辑恢复误删的导入、父类初始化调用或末尾返回行。逐次批准，用 /verify 复验。\n"
+                        "/changes repair-import 检查最后一批 Python 编辑，审阅同目录模块的缺失导入。\n"
                         "/resolve 文件路径 逐块审阅文本冲突。数字键选择，Ctrl+Enter 查看差异，批准后写入，不暂存。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
                         "/changes review 打开只读差异；/changes show ID|latest [字符偏移 快照] 分页，不请求模型或重新验收。\n"
@@ -2394,6 +2395,12 @@ class SprigApp(App[int]):
             self.append("\n[配置中的模型；未联网]\n" + json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
             return
         if command == "/changes" and argument:
+            if argument == "repair-import":
+                if self.busy or self.config.read_only:
+                    self.notify("请在空闲且可写时申请修复导入", severity="warning")
+                else:
+                    self.start(local=("repair", {"target": "import"}))
+                return
             try:
                 self.choose_change_review(*review_command(argument))
             except ValueError as error:

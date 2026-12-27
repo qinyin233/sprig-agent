@@ -1,6 +1,19 @@
-"""Suggest only single-line insertions from the user's latest exact edit backup."""
+"""Local, separately approved insertions from the latest exact edit backups."""
 import ast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 import warnings
+
+if TYPE_CHECKING:
+    from .sibling_imports import ImportPlan
+
+
+@dataclass(frozen=True, repr=False)
+class Repair:
+    record: dict
+    revision: tuple
+    jobs: int
+    sibling: "ImportPlan | None" = None
 
 
 def _physical_lines(text):

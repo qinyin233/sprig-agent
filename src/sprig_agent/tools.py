@@ -2534,7 +2534,7 @@ class Tools:
                 from .conflicts import resolve
                 result = resolve(self, target)
             elif action == "repair":
-                result = self._repair_latest()
+                result = self._repair_latest(target)
             elif action == "discard-history":
                 description = "DISCARD exact edit backups (workspace files unchanged). Undo/redo will no longer be available.\n" + json.dumps(self.history.summary(), ensure_ascii=False)
                 if not self.request_approval(description):
@@ -2552,15 +2552,28 @@ class Tools:
         except (OSError, ToolError, ChangeError, ValueError) as exc:
             return {"error": redact(str(exc), self.config.secrets)}
 
-    def _repair_latest(self):
-        """Local command only. Create a new, undoable edit from the latest backup."""
+    def _repair_latest(self, target=None):
+        """Local command only. Create a new, undoable edit from the latest backup or batch."""
+        from .python_repair import Repair
+        if target not in (None, "import"):
+            raise ToolError("use /repair or /changes repair-import")
         for tool in ("read_file", "edit_file", "edit_lines"):
             self._require_tool(tool)
         if self.config.read_only:
             return {"approved": False, "changed": False, "error": "read-only mode blocks repairs"}
         if self.jobs.unsettled() or self._edit_batch or self._edit_preview or getattr(self, "_restoring_batch", False):
             raise ToolError("wait for other operations before requesting a repair")
-        record, revision = self.history.plan("undo")
+        sibling = None
+        if target == "import":
+            from .sibling_imports import propose
+            sibling = propose(self)
+            if sibling is None:
+                raise ToolError("no single supported sibling import in the latest batch")
+            sibling.verify(self)
+            record = next(row for row in sibling.records if row["path"] == sibling.caller)
+            revision = sibling.revisions[sibling.caller]
+        else:
+            record, revision = self.history.plan("undo")
         path = record["path"]
         if self.history.state["cursor"] != len(self.history.state["records"]):
             raise ToolError("repair would discard redo history; review /changes first")
@@ -2568,7 +2581,7 @@ class Tools:
                 or record["before"] is None or record["after"] is None):
             raise ToolError("repair needs an edit of an existing Python file at the top of /changes")
         try:
-            result = self._edit_file(path, repair=(record, revision, self.jobs.revision))
+            result = self._edit_file(path, repair=Repair(record, revision, self.jobs.revision, sibling))
         except (ChangeError, OSError) as exc:
             if not self.history.state["pending"]:
                 raise
@@ -2581,12 +2594,14 @@ class Tools:
 
     def _repair_lines(self, path, repair, raw, info):
         from .python_repair import repair_edits
-        record, revision, _ = repair
-        if info is None or self._revision(info) != revision or raw != unpack(record["after"]):
+        record = repair.record
+        if info is None or self._revision(info) != repair.revision or raw != unpack(record["after"]):
             raise ToolError("file changed outside the recorded edit; repair blocked")
         old, current = self._decode(unpack(record["before"])), self._decode(raw)
         if any(secret in old or secret in current for secret in self.config.secrets):
             raise ToolError("repair unavailable for protected content")
+        if repair.sibling:
+            return repair.sibling.edits()
         with self.collect_api_reviews():
             _, review = self._edit_syntax(path, old, current, raw)
         edits = repair_edits(old, current, review)
@@ -2842,6 +2857,10 @@ class Tools:
                 indices = ", ".join(map(str, adjustment["edits"]))
                 label += f"\nPreview adds {ending} after {noun} {indices} to keep the following text on a separate line."
             operation = "REPAIR (unverified Python insertions)" if repair else "WRITE"
+            if repair and repair.sibling:
+                hint = repair.sibling
+                label += (f"\nUnbound call L{hint.call_line}. Possible definition in {json.dumps(hint.source)} "
+                          f"L{hint.definition_line}. Check the import and possible cycles.")
             if resolution is not None:
                 operation = "RESOLVE (text only, no staging)"
             if guarded and review:
@@ -2854,7 +2873,11 @@ class Tools:
                 syntax, review = self._edit_syntax(path, before if before_stat else None, after, data)
             if repair:
                 if (self.config is not config or self._conversation_version != version or self.jobs.unsettled()
-                        or self.jobs.revision != repair[2] or self.history.plan("undo") != repair[:2]):
+                        or self.jobs.revision != repair.jobs):
+                    raise ToolError("repair context changed; request a new diff")
+                if repair.sibling:
+                    repair.sibling.verify(self)
+                elif self.history.plan("undo") != (repair.record, repair.revision):
                     raise ToolError("repair context changed; request a new diff")
                 if not syntax or syntax["after"]["status"] != "parsed":
                     raise ToolError("could not validate Python syntax; repair was not written")

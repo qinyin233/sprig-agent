@@ -50,6 +50,46 @@ class ClickRepositoryTests(unittest.TestCase):
         self.assertEqual([(row["collected"], row["checks_passed"], row["skipped"]) for row in report["results"]],
                          [(642, 635, 0), (642, 642, 0)])
 
+    def test_reference_minus_one_import_is_detected_and_repaired_by_a_separate_diff(self):
+        fixture = driver.task_module.fixture
+        reference = fixture.load(self.fixture, "reference")
+        path = "src/click/core.py"
+        omitted = b"from .exceptions import NoSuchCommand\n"
+        self.assertEqual(reference[path].count(omitted), 1)
+        incomplete = {**reference, path: reference[path].replace(omitted, b"")}
+        changes = fixture.line_replacements(self.adapter.files, incomplete)
+        with driver.bench.disposable() as parent:
+            root = parent / "workspace"
+            driver.bench.suite.seed(root, self.adapter.files)
+            argv, _, intact = self.adapter.bundle(parent, self.adapter.case)
+            approvals = []
+            config = driver.Config(root, "offline", syntax_guard=True, max_output=65536)
+            tools = driver.Tools(config, lambda text: approvals.append(text) is None and intact())
+            try:
+                files = [{"path": name, "read_id": tools.read_file(name, limit=2)["read_id"], "edits": edits}
+                         for name, edits in changes.items()]
+                receipt = tools.execute("patch_files", {"files": files})
+                self.assertEqual(receipt.get("changed_files"), len(changes), receipt)
+                self.assertEqual((root / path).read_bytes(), incomplete[path])
+                before = json.loads(tools.run(list(argv))["output"])
+                self.assertTrue(intact())
+                self.assertFalse(before["passed"])
+                self.assertEqual((before["collected"], before["skipped"]), (642, 0))
+                self.assertEqual(before["checks_passed"], 639)
+                self.assertTrue(before["public_exception_contract"])
+                result = tools.change_action("repair", target="import")
+                self.assertTrue(result.get("changed"), result)
+                self.assertIn("+" + omitted.decode().strip(), approvals[-1])
+                self.assertEqual(len(approvals), len(changes) + 2)
+                for name in changes:
+                    self.assertEqual((root / name).read_bytes(), reference[name])
+                after = json.loads(tools.run(list(argv))["output"])
+                self.assertTrue(intact())
+                self.assertTrue(after["passed"] and after["public_exception_contract"])
+                self.assertEqual((after["collected"], after["checks_passed"], after["skipped"]), (642, 642, 0))
+            finally:
+                tools.close()
+
     def test_missing_paths_for_every_source_module(self):
         from benchmarks.repositories.navigation_checks import check_missing_paths
         self.assertEqual(check_missing_paths(self, driver.bench, self.adapter.files), 34)
