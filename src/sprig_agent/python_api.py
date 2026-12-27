@@ -5,6 +5,7 @@ from inspect import Parameter, Signature
 from itertools import chain
 
 from .python_assertions import AssertionSnapshot, assertion_changes
+from .python_formats import format_issues, new_format_issues
 from .python_imports import References, changed_references
 from .python_initializers import Initializers, collect_initializers, removed_initializers
 from .python_repeats import call_pairs, repeated_pairs
@@ -274,6 +275,7 @@ class EditReview:
         self.docs = {}
         self.calls = None
         self.assertions = AssertionSnapshot() if creating else None
+        self.formats = {} if creating else None
         self.report = None
 
     def observe(self, tree):
@@ -285,18 +287,21 @@ class EditReview:
                 self.docs = _documented_scopes(tree, self.check)
                 self.calls = call_pairs(tree, self.check)
                 self.assertions = AssertionSnapshot.collect(tree, self.check)
+                self.formats = format_issues(tree, self.check)
             else:
                 references = References.collect(tree, self.check)
                 removed, unresolved = changed_references(self.references, references, self.check)
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
                 repeated = repeated_pairs(self.calls, call_pairs(tree, self.check)) if self.calls else []
                 assertions = assertion_changes(self.assertions, AssertionSnapshot.collect(tree, self.check))
-                self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated, assertions)
+                formats = new_format_issues(self.formats, format_issues(tree, self.check))
+                self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated,
+                                      assertions, formats)
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
 
-def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=(), assertions=()):
+def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=(), assertions=(), formats=()):
     if before is None or after is None:
         return None
     changes = []
@@ -331,17 +336,22 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns or unresolved or embedded or repeated or assertions or missing_initializers):
+    if not (changes or removed or returns or unresolved or embedded or repeated or assertions or missing_initializers or formats):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Prefer a mix of regression types even during a broad cleanup.
-    changes = [*assertions[:1], *missing_initializers[:1], *embedded[:1], *removed[:1], *returns[:1],
+    changes = [*assertions[:1], *formats[:1], *missing_initializers[:1], *embedded[:1], *removed[:1], *returns[:1],
                *unresolved[:1], *repeated[:1], *changes, *assertions[1:], *missing_initializers[1:],
-               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:]]
+               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:], *formats[1:]]
     advice = []
     if assertions:
         advice.append("Check whether the test can still fail for the wrong behavior.")
+    if any(item["change"] == "parallel_punctuation" for item in formats):
+        advice.append("Parallel messages differ in punctuation beside a field. Check the requested wording and tests. "
+                      "The comparison cannot determine which style is intended.")
+    if any(item["change"] != "parallel_punctuation" for item in formats):
+        advice.append("Check format fields, escaped braces and arguments. Use numeric width values separate from display text.")
     if missing_initializers:
         advice.append("Check whether the constructor still sets inherited state and forwards caller options.")
     if embedded:
@@ -364,6 +374,14 @@ def summary(review, *, allow_repair=True):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["kind"] == "format":
+            description = {"missing_format_argument": "missing format argument",
+                           "invalid_format_template": "invalid format string or field numbering",
+                           "parallel_punctuation": "parallel message punctuation differs",
+                           "format_field_reused": "format field reused in its spec, check numeric width"}[item["change"]]
+            relation = "compare" if item["change"] == "parallel_punctuation" else "used at"
+            labels.append(f"L{item['line']} {description} ({relation} L{item['use_line']})")
+            continue
         if item["change"] == "always_truthy":
             labels.append(f"L{item['line']} assertion cannot fail if the condition finishes evaluating")
             continue
@@ -408,7 +426,7 @@ def summary(review, *, allow_repair=True):
 
 def approval_warning(review):
     """Line-only observations. Never replace or abbreviate the proposed diff."""
-    issues = [row for row in review["changes"] if row["change"] in (
+    issues = [row for row in review["changes"] if row["kind"] == "format" or row["change"] in (
         "always_truthy", "empty_test", "base_init_removed", "unresolved")]
     return "\n[Python review] " + summary({"changes": issues, "omitted": 0}, allow_repair=False) if issues else ""
 

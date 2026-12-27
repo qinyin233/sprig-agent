@@ -1708,7 +1708,7 @@ class Agent:
                                for item in entry.get("python_api_review", {}).get("changes", ()))
                     if any(item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
                                                   "unresolved", "final_return_removed", "base_init_removed")
-                           or item.get("kind") == "import" for item in changes):
+                           or item.get("kind") in {"import", "format"} for item in changes):
                         shown[row["tool_call_id"]] = original
                 if not pending:
                     break
