@@ -131,6 +131,8 @@ TUI 内也可输入 `/add src/main.py`；路径有空格时整段作为一个相
 
 `[context].task_map_bytes` 控制[首轮代码地图](task-map.md#首轮地图)。默认 0，启用范围为 512–16384，单位为整次模型请求增加的 JSON 字节数。新任务和中途引导可能向提供商发送相关路径、声明名和行号。个人配置、可信 profile 或 `--task-map-bytes` 可以设置这一选项，项目配置不能设置。非零值属于会话绑定。恢复已保存的会话时应使用相同设置。
 
+反复读取长文件时，可以在 `[context]` 里开启 `deduplicate_reads`。希望让相邻请求尽量保留相同前缀时，可单独开启 `stable_prefix`。这两项默认关闭，只允许个人配置、可信 profile 或命令行设置。切换时可沿用原会话。详见[重复读取与请求前缀](request-efficiency.md)。
+
 `[context].keep_read_bytes` 默认 8192（0–262144），只在压缩触发时，在完整请求硬限额内额外保留少量完整读取快照。额度包含结果的 JSON 转义和元数据；不足时继续省略，不截断或增加请求。0 关闭保留，CLI 为 `--context-keep-read-bytes`；profile、显式项目层和生效来源同步支持。旧快照不含当前 `read_id`，编辑仍需重新读取与新批准。详见[源码窗口保留](read-retention.md)。
 
 `[context].reference_budget_fallback = true` 或 `--reference-budget-fallback` 允许实时文件引用在空间不足时只发送路径和大小。默认关闭。保留完整正文时优先选择较早加入的引用，模型可按需读取其他文件。详见[实时文件引用](live-file-references.md)。

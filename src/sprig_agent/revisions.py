@@ -172,7 +172,7 @@ def latest_revision_failure(messages):
         return index, path, result
 
 
-def _recent_tool_results(messages, check_cancelled):
+def recent_tool_results(messages, check_cancelled):
     """Walk only closed groups after the last user request, newest observation first."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     for index in range(len(tail) - 1, -1, -1):
@@ -195,7 +195,7 @@ def _recent_tool_results(messages, check_cancelled):
 
 def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_results=False):
     """Yield versions with optional read windows from closed groups after the last user request."""
-    for _, function, message in _recent_tool_results(messages, check_cancelled):
+    for _, function, message in recent_tool_results(messages, check_cancelled):
         if function.get("name") in _READ_TOOLS:
             result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)
             for version, window, _ in _visible_reads(function, result, message["tool_call_id"] in retained):
@@ -208,7 +208,7 @@ def recent_read_results(messages, check_cancelled, *, retained=(), include_edit_
 def rechecked_source_results(messages, current, check_cancelled):
     """Copy renewed handles into matching source metadata, never text or past proposals."""
     updates = {}
-    for index, function, message in _recent_tool_results(messages, check_cancelled):
+    for index, function, message in recent_tool_results(messages, check_cancelled):
         if function.get("name") not in _READ_TOOLS:
             continue
         result = _object(message.get("content"), MAX_RESUME_RESULT_CHARS)

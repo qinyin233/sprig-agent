@@ -58,6 +58,8 @@ files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 # response_language = "English"
 
 [context]
+deduplicate_reads = false # refer to identical lines in a later complete read
+stable_prefix = false # send the changing step budget as a trailing application notice
 task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
 files = [] # initial live references; small complete files refresh before requests
 
@@ -138,7 +140,7 @@ GROUP_FIELDS = {
                                          "background", "background_timeout", "model_commands", "command_sandbox", "sandbox_read_dirs", "explore"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
-                "keep_read_bytes", "task_map_bytes", "files", "reference_budget_fallback"},
+                "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "files", "reference_budget_fallback"},
     "tui": {"theme", "sidebar", "editor_height", "steering_mode", "metrics", "keybindings"},
     "instructions": {"files", "response_language"},
     "skills": {"dirs"},
@@ -152,6 +154,7 @@ TUI_FIELDS = {"theme": "tui_theme", "sidebar": "tui_sidebar", "editor_height": "
               "steering_mode": "steering_mode", "metrics": "show_metrics", "keybindings": "tui_keybindings"}
 TRANSPORT_FIELDS = {"request_timeout", "request_deadline", "retry_attempts", "proxy", "api_key_header", "api_key_scheme", "preserve_reasoning", "check_history_format", "wire_api"}
 CONTEXT_FIELDS = {"max_bytes": "max_context_bytes", "compact": "compact_context",
+                  "deduplicate_reads": "deduplicate_reads", "stable_prefix": "stable_prefix",
                   "compact_recent_edits": "compact_recent_edits",
                   "trigger_ratio": "context_trigger_ratio", "keep_recent_messages": "context_keep_recent_messages",
                   "keep_read_bytes": "context_keep_read_bytes", "task_map_bytes": "task_map_bytes", "files": "reference_files",
@@ -332,8 +335,9 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot inherit environment or add commands")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
-        if "task_map_bytes" in data.get("context", {}):
-            raise ValueError("project configuration cannot set context.task_map_bytes")
+        for name in ("task_map_bytes", "deduplicate_reads", "stable_prefix"):
+            if name in data.get("context", {}):
+                raise ValueError("project configuration cannot set context." + name)
         for name in ("recover_output_limit", "recover_context_budget", "max_recovery_summaries", "check_source_paths", "syntax_guard"):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)

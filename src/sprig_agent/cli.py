@@ -611,6 +611,10 @@ def main(argv=None):
     parser.add_argument("--context-trigger-ratio", type=float, help="compact at this fraction of the request byte cap (default 0.8; 0 is eager), only when compaction is enabled")
     parser.add_argument("--context-keep-recent-messages", type=int, help="protect 6..1000 recent messages from compaction")
     parser.add_argument("--context-keep-read-bytes", type=int, help="retain up to 0..262144 encoded bytes of historical complete reads within the request cap; 0 disables retention")
+    parser.add_argument("--deduplicate-reads", action=argparse.BooleanOptionalAction, default=None,
+                        help="reference duplicate lines in a later complete read outside the protected tail")
+    parser.add_argument("--stable-prefix", action=argparse.BooleanOptionalAction, default=None,
+                        help="send the step budget as a trailing application notice for providers with prefix caching")
     parser.add_argument("--task-map-bytes", type=int, help="share related workspace paths, declaration names and lines on each new human request (512..16384 bytes, 0 disables)")
     parser.add_argument("--project-instructions", action=argparse.BooleanOptionalAction, default=None, help="load workspace AGENTS.md guidance; never reads parent/home directories")
     parser.add_argument("--instruction-file", dest="instruction_files", action="append", help="additional workspace-relative guidance file; repeatable, replaces configured files")

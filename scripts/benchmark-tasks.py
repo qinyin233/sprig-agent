@@ -268,6 +268,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "check_after_edit": config.check_after_edit, "preserve_reasoning": config.preserve_reasoning,
                   "recover_output_limit": config.recover_output_limit,
                   "task_map_bytes": config.task_map_bytes,
+                  "deduplicate_reads": config.deduplicate_reads, "stable_prefix": config.stable_prefix,
                   "syntax_guard": config.syntax_guard,
                   "max_context_bytes": config.max_context_bytes, "compact_context": config.compact_context,
                   "synthetic_history": bool(case.get("history_reads")),
@@ -305,6 +306,8 @@ def main():
     parser.add_argument("--request-timeout", type=float, default=30)
     parser.add_argument("--max-context-bytes", type=int, default=131072)
     parser.add_argument("--compact-context", action="store_true")
+    parser.add_argument("--deduplicate-reads", action="store_true")
+    parser.add_argument("--stable-prefix", action="store_true")
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--report", type=Path, help="explicitly write numeric JSON to a new file; existing files are never overwritten")
@@ -337,6 +340,7 @@ def main():
                                          "max_steps": args.max_steps, "stream": args.stream, "request_usage": args.request_usage,
                                          "max_tokens": args.max_tokens, "thinking": args.thinking,
                                          "timeout": args.request_timeout, "check_before_task": args.check_before_task,
+                                         "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                                          "max_context_bytes": args.max_context_bytes, "compact_context": args.compact_context},
                                   request_interval=args.request_interval,
                                   emit=lambda text: print(terminal_text(redact(text, key)), file=sys.stderr, flush=True),

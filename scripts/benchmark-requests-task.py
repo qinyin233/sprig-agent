@@ -128,6 +128,8 @@ def main():
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--compact-context", action="store_true")
+    parser.add_argument("--deduplicate-reads", action="store_true")
+    parser.add_argument("--stable-prefix", action="store_true")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
@@ -144,6 +146,8 @@ def main():
             parser.error("--recover-output-limit requires --run --client sprig")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
             parser.error("--task-map-bytes requires --run --client sprig")
+        if (args.deduplicate_reads or args.stable_prefix) and (not args.run or args.client != "sprig"):
+            parser.error("request projection options require --run --client sprig")
         if args.syntax_guard and (not args.run or args.client != "sprig"):
             parser.error("--syntax-guard requires --run --client sprig")
         if args.fetch:
@@ -160,6 +164,7 @@ def main():
                 "preserve_reasoning": args.preserve_reasoning, "check_history_format": args.check_history_format,
                 "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
                 "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
+                "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard}
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)
             bench.RequestPacer(args.request_interval)

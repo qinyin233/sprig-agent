@@ -1,0 +1,50 @@
+# 重复读取与请求前缀
+
+当模型先读第 1 到 90 行，再读第 25 到 104 行，前后重复了 66 行。Sprig 可以在旧结果中保留第 1 到 24 行，并注明第 25 到 90 行在哪条后续结果里。后一次读取仍完整发送。对话和磁盘会话保存两份原始记录。
+
+## 选择设置
+
+在个人配置或可信 profile 的 `[context]` 中设置，默认都关闭。项目配置无权改变这两项。命令行可以用 `--deduplicate-reads`、`--stable-prefix` 或相应的 `--no-…` 覆盖。恢复原会话时可切换。
+
+```toml
+[context]
+deduplicate_reads = true
+stable_prefix = false
+```
+
+- **接近上下文上限**时优先试 `deduplicate_reads`。它按请求重新计算，独立于 `compact`。只有重复较多才会缩短旧结果。
+- **服务支持前缀缓存**时先单独试 `stable_prefix`。它把每轮步数和可选进度提醒放到末尾的应用提示。内容明确标明没有新任务或批准。对 Chat Completions 和 Responses，这是末尾的用户角色文本。Messages 会按协议将相邻用户内容合并，工具结果仍在提醒前。若供应商不接受这种消息排列，请关闭此项。
+- **两个开关一起用**也能缩短请求，但一旦更改早先的读取，前缀会从那里分叉。固定规则、用户指引、工具列表、版本复核、后台状态、摘要和历史压缩都可能改变前缀。具体效果取决于请求与供应商。可对照 [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) 和 [DeepSeek](https://api-docs.deepseek.com/guides/kv_cache) 的缓存说明。
+
+在终端运行 `/context`，启用任一项后可以查看 `trailing_budget`、`shared_reads` 和 `shared_read_bytes_saved`。最后一项只计算重复读取节省的编码字节。预览按下一次提交计算，后续工具和引导仍会改变请求。两项开关都不会修改执行权限、增加请求轮数或更换模型。
+
+## 去重的边界
+
+1. 只检查最近 48 条消息中本次用户输入之后已闭合的工具组，保护最近 `keep_recent_messages` 条。可以穿过列目录、文件匹配、检索和项目地图。遇到执行命令、编辑等其他操作或无法验证的读取时停止。
+2. 只处理带有效读取标识的完整文本或完整连续行窗口。路径、文件 SHA-256、读取标识、行号显示方式、总行数和重叠区文本必须相同。保留 CR、LF、CRLF 和 Unicode。跳过字节分页、符号窗口、多段读取、截断、错误和已脱敏的内容。每条结果最多检查 65536 个字符，累计保留至多 32768 行作比较。
+3. 每条替换至少节省 128 个编码字节。旧结果用 `shared_lines` 指向一条完整的后续结果，独有行按原坐标保存在 `unique_lines` 中。缩短的结果没有可用的 `read_id`，不会成为其他引用的目标。提交编辑仍要核对当前版本并重新申请批准。
+4. 若去重后仍越过压缩触发点或硬上限，会用原始历史走已有的预算流程。强制压缩、分页预估和待续字节页不应用这一步。每次发送都计算实际协议的请求大小，修改模型工具菜单后也遵守上限。
+
+## 离线回放
+
+使用已验证的 [Click](repository-task-benchmark.md) 和 [Requests](requests-task-benchmark.md) 基础快照。分别只取 `src/click/core.py` 和 `src/requests/models.py`，在只读临时目录内让固定脚本通过 Sprig 工具执行六次编号读取，偏移与长度为 `(1,90) (110,50) (170,30) (25,80) (110,50) (215,30)`，第七轮结束。三个协议各用流式和非流式配置。每种设置共 12 次回放，84 个实际序列化请求。没有网络、模型推理、写入目标仓库或执行仓库代码。
+
+```shell
+uv run --locked python scripts/benchmark-request-efficiency.py click PATH_TO_CLICK_FIXTURE
+uv run --locked python scripts/benchmark-request-efficiency.py requests PATH_TO_REQUESTS_FIXTURE
+```
+
+| 设置 | 全部请求字节 | 末轮请求字节合计 | 相邻请求共同历史字节合计 |
+| --- | ---: | ---: | ---: |
+| 默认 | 1,347,264 | 294,054 | 0 |
+| 仅去重 | 1,207,914 | 238,284 | 0 |
+| 仅稳定前缀 | 1,354,656 | 295,110 | 726,044 |
+| 同时启用 | 1,215,306 | 239,340 | 469,970 |
+
+相邻请求的工具与其他外层字段完全相同时，从第一条开始逐项比较序列化后的完整消息，Messages 的系统块整体算一项。首个不同项及其后内容都计零，未统计半条消息或工具定义的共用字节。因此默认列的零也可能包含部分相同的系统文本。这个指标只用于对照请求结构，不能证明服务端实际命中缓存、节约费用或提高解题成功率。
+
+## 源码对照
+
+- [OpenCode 的压缩时机](https://github.com/anomalyco/opencode/blob/87cd485637992196b3d4f6aafb283a675b739f9b/packages/core/src/session/compaction.ts#L350-L362)考虑到应用后台压缩成果会影响已有前缀。上表将发送体积与前缀分开计算。
+- [Aider 的历史切分](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/history.py#L33-L66)为近期消息保留预算。Sprig 沿用已有的近期窗口，只替换更早的读取。
+- [Codex 的历史处理](https://github.com/openai/codex/blob/4a2641cb7a1a42dadcddac2aee7302df5d2f9d69/codex-rs/core/src/context_manager/history.rs#L806-L831)区分当前模型可见历史和持久化记录。Sprig 同样保留原始记录，复核时可以检查原文。

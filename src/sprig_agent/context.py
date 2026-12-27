@@ -8,6 +8,7 @@ from .command_logs import IDENTIFIER as LOG_IDENTIFIER
 from .config import redact
 from .context_edits import combined_edit_path, edit_path, fit_edit_bodies, omit_invalid_arguments
 from .context_folding import fold_byte_pages, fold_inspections
+from .context_sharing import share_read_lines
 from .json_budget import JSON_OPTIONS, encoded_size
 from .planning import plan_result, validate_plan
 from .revisions import recent_read_results, valid_read_id
@@ -30,16 +31,23 @@ CHECK_DIAGNOSTIC_TAIL = 128
 CHECK_REPAIR_RESERVE = 1024
 LOG_READ_RESERVE = 4096
 _OMITTED_READ = "Past read omitted; reread source. Full history saved."
-_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY}
+RUN_NOTICE = "sprig_run_notice"
+_LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE}
 
 
 def provider_messages(config, messages, *, check_cancelled=None):
     """Project provider-specific history without changing saved actions/results."""
     selected, index = [], 0
+    notice = None
     while index < len(messages):
         if check_cancelled:
             check_cancelled()
         message = messages[index]
+        if RUN_NOTICE in message:
+            if (index != 0 or message.get("role") != "system" or not config.stable_prefix
+                    or not isinstance(message[RUN_NOTICE], str) or not message[RUN_NOTICE]):
+                raise ValueError("invalid runtime budget notice")
+            notice = message[RUN_NOTICE]
         application_origin(message)  # Validate before dropping delivery identities/metadata.
         if IMAGE_KEY in message and any(key in message for key in (INPUT_ID, "sprig_check")):
             raise ValueError("image snapshots cannot carry input or fixed-check identities; no request sent")
@@ -69,6 +77,10 @@ def provider_messages(config, messages, *, check_cancelled=None):
                        and (key != "reasoning_content" or not drop_reasoning)}
         selected.append(message)
         index += 1
+    if notice is not None:
+        # Project only here so no new user turn, tool pair, tail index or
+        # persisted message is created by the changing per-request budget.
+        selected.append({"role": "user", "content": notice})
     return selected
 
 
@@ -784,6 +796,17 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
     retained_bytes = 0
     def wire_size(value):
         return encoded_size(redact(value, config.secrets), check_cancelled=check_cancelled)
+    threshold = config.max_context_bytes * config.context_trigger_ratio
+    triggered = compact and (force or sizing_page or before >= threshold)
+    if config.deduplicate_reads and not force and not sizing_page and not pending_byte_call:
+        shared, details = share_read_lines(selected, config, _complete_read, wire_size, check_cancelled)
+        if details:
+            reduced = request_size(config, shared, tools, check_cancelled=check_cancelled)
+            # Never run another shortening pass over a reference or its target.
+            if (reduced < size and reduced <= config.max_context_bytes
+                    and (not compact or reduced < threshold)):
+                selected, size, changes = shared, reduced, details
+                triggered = False
     def replace_string(container, field, value, index, identity, fields, *, min_savings=128):
         old_bytes, new_bytes = wire_size(container[field]), wire_size(value)
         if old_bytes - new_bytes < min_savings:
@@ -822,7 +845,6 @@ def prepare_context(config, messages, tools, compact=False, *, force=False, chec
     # the trigger even when the page itself would cross the hard limit. Measure
     # what fits after compaction, without spending space on optional snapshots.
     # The actual request still uses the configured trigger and restores what fits.
-    triggered = compact and (force or sizing_page or before >= config.max_context_bytes * config.context_trigger_ratio)
     if triggered or size > config.max_context_bytes:
         calls, results, ambiguous = {}, {}, set()
         # Correlate each historical intent with one completed result. Duplicate

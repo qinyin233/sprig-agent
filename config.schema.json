@@ -500,6 +500,16 @@
           "minimum": 0,
           "maximum": 262144
         },
+        "deduplicate_reads": {
+          "type": "boolean",
+          "default": false,
+          "description": "Reference identical lines from older reads in a later complete result. Keeps saved history intact."
+        },
+        "stable_prefix": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send the step budget and progress reminder as a trailing application notice."
+        },
         "task_map_bytes": {
           "oneOf": [
             {
@@ -1864,6 +1874,16 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 262144
+              },
+              "deduplicate_reads": {
+                "type": "boolean",
+                "default": false,
+                "description": "Reference identical lines from older reads in a later complete result. Keeps saved history intact."
+              },
+              "stable_prefix": {
+                "type": "boolean",
+                "default": false,
+                "description": "Send the step budget and progress reminder as a trailing application notice."
               },
               "task_map_bytes": {
                 "oneOf": [

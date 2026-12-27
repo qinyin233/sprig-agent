@@ -267,6 +267,27 @@ edit_lines=true
         with self.assertRaisesRegex(ValueError, "cannot enable a disabled tool"):
             self.resolve(settings.with_project(project))
 
+    def test_request_projection_flags_are_trusted_reversible_and_typed(self):
+        self.write('provider="x"\n[providers.x]\nmodel="fixture"\n[context]\ndeduplicate_reads=true\n'
+                   '[profiles.work.context]\nstable_prefix=true\n')
+        settings = load_settings(self.path)
+        cfg, meta = self.resolve(settings, profile="work")
+        disabled, _ = self.resolve(settings, profile="work", deduplicate_reads=False, stable_prefix=False)
+        self.assertEqual(cfg.binding(), disabled.binding())
+        for field in ("deduplicate_reads", "stable_prefix"):
+            self.assertTrue(public_config(cfg, meta)["context"][field])
+            self.assertFalse(getattr(disabled, field))
+            with self.assertRaises(ValueError):
+                replace(cfg, **{field: 1})
+            project = self.write(f'[context]\n{field}=false\n', self.root / f"{field}.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set context"):
+                settings.with_project(project)
+        code, output, error = self.invoke(["--config", str(self.path), "--profile", "work", "--show-config",
+                                           "--no-deduplicate-reads", "--no-stable-prefix"])
+        self.assertEqual(code, 0, error)
+        self.assertFalse(json.loads(output)["context"]["deduplicate_reads"])
+        self.assertFalse(json.loads(output)["context"]["stable_prefix"])
+
     def test_context_and_retention_groups_resolve_sources_profiles_project_and_cli(self):
         self.write('''provider="x"
 [providers.x]

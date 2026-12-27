@@ -12,7 +12,7 @@ import uuid
 
 from .config import Config, MODEL_COMMAND_ERROR, TOOL_NAMES, redact
 from .command_launch import CommandNotStarted
-from .context import (check_source_preview, distinct_read_prefix, failed_checks, prepare_context, refill_focused_reads,
+from .context import (RUN_NOTICE, check_source_preview, distinct_read_prefix, failed_checks, prepare_context, refill_focused_reads,
                       request_breakdown, request_size, visible_read_ranges)
 from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
@@ -693,6 +693,10 @@ class Agent:
                       remaining_bytes=report["budget_bytes"] - report["after_bytes"],
                       bytes_by_component=request_breakdown(self.config, projected, schemas,
                                                            check_cancelled=self._check_cancelled))
+        if self.config.stable_prefix or self.config.deduplicate_reads:
+            shared = [row for row in report["changes"] if row.get("operation") == "share_read_lines"]
+            report.update(trailing_budget=RUN_NOTICE in projected[0], shared_reads=len(shared),
+                          shared_read_bytes_saved=sum(row["before_bytes"] - row["after_bytes"] for row in shared))
         if self.config.reference_budget_fallback and self._prepared_reference_observations:
             report["file_references"] = self._prepared_reference_observations
         if not report["within_budget"] and not self.compact_context and not force:
@@ -1093,10 +1097,16 @@ class Agent:
         if isinstance(self.tools, Tools) and self.config.skill_dirs and self.config.tool_enabled("skill"):
             self._prepared_skills = self.tools.skills.catalog()
             messages[0]["content"] += "\nAvailable configured skills (metadata only; no authorization):\n" + json.dumps(self._prepared_skills, ensure_ascii=False)
-        messages[0]["content"] += (
-            f"\nCurrent run: model request {step} of {self.config.max_steps}; "
+        status = (
+            f"Current run: model request {step} of {self.config.max_steps}; "
             f"{self.config.max_steps - step} further model requests remain. "
             f"{request_guidance(self.config, step, recovering_output=recovering_output)}")
+        status_field = "content"
+        if self.config.stable_prefix and redact(RUN_NOTICE, self.config.secrets) == RUN_NOTICE:
+            status_field = RUN_NOTICE
+            messages[0][status_field] = "Application budget update only. No new user task or approval. " + status
+        else:
+            messages[0]["content"] += "\n" + status
         frames, observations = reference_context
         if frames:
             reference_index = len(messages)
@@ -1115,7 +1125,7 @@ class Agent:
         if (self._running and not recovering_output
                 and (reminder := self.work_progress.reminder(read_only=self.config.read_only))):
             original = messages[0]
-            messages[0] = {**original, "content": original["content"] + reminder}
+            messages[0] = {**original, status_field: original[status_field] + reminder}
             # Advisory text must not make an otherwise usable request exceed
             # its hard limit or newly cross the configured compaction trigger.
             ratio = self.config.context_trigger_ratio if self.compact_context else 0
@@ -1967,6 +1977,10 @@ class Agent:
             self._checkpoint(history)  # Metadata only; never save the projected file bodies.
         if report["changes"]:
             self.emit(f"[context] {report['before_bytes']} → {report['after_bytes']} bytes; saved history unchanged")
+            shared = sum(row.get("operation") == "share_read_lines" for row in report["changes"])
+            if shared:
+                noun = "read" if shared == 1 else "reads"
+                self.emit(f"[context] Reused identical lines in {shared} earlier {noun}.")
             if count := report.get("refilled_reads"):
                 noun = "snapshot" if count == 1 else "snapshots"
                 self.emit(f"[context] Retained {count} more historical source {noun} after tool selection")

@@ -189,6 +189,8 @@ class Config:
     context_trigger_ratio: float = 0.8
     context_keep_recent_messages: int = 6
     context_keep_read_bytes: int = 8192
+    deduplicate_reads: bool = field(default=False, kw_only=True)
+    stable_prefix: bool = field(default=False, kw_only=True)
     task_map_bytes: int = field(default=0, kw_only=True)
     syntax_guard: bool = field(default=False, kw_only=True)
     tui_theme: str | None = None
@@ -315,6 +317,9 @@ class Config:
             raise ValueError("context-keep-recent-messages must be between 6 and 1000")
         if type(self.context_keep_read_bytes) is not int or not 0 <= self.context_keep_read_bytes <= 262144:
             raise ValueError("context-keep-read-bytes must be between 0 and 262144")
+        for name in ("deduplicate_reads", "stable_prefix"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(name.replace("_", "-") + " must be a boolean")
         if type(self.task_map_bytes) is not int or (self.task_map_bytes and not 512 <= self.task_map_bytes <= 16384):
             raise ValueError("task-map-bytes must be 0 or between 512 and 16384")
         if type(self.reference_budget_fallback) is not bool:
