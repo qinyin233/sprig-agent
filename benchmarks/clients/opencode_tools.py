@@ -12,6 +12,16 @@ STRING = {"type": "string"}
 POSITIVE = {"type": "integer", "minimum": 1}
 
 
+class EditIssue(ValueError):
+    advice = {
+        "unread": "Read the file before proposing a change.",
+        "stale": "The file has changed. Read its current contents first.",
+        "not_found": "No exact match. Read the current source and include the original indentation.",
+        "ambiguous": "Multiple matches. Include unique surrounding context.",
+        "unchanged": "The requested replacement changes nothing.",
+    }
+
+
 class Tool(NamedTuple):
     description: str
     properties: dict
@@ -62,16 +72,24 @@ def _source(broker, name, args):
         selected = (f"{i+offset}: {line}" for i, line in enumerate(lines[offset-1:offset-1+limit]))
         return f"{len(lines)} lines\n" + "\n".join(selected)
     if path not in broker.versions:
-        raise ValueError
+        raise EditIssue("unread")
     raw, before = broker.tools._read_validated(path, scan_limit=MAX_FILE)
     if hashlib.sha256(raw).digest() != broker.versions[path]:
-        raise ValueError
+        raise EditIssue("stale")
     if name == "edit":
         old, new = args["oldString"], args["newString"]
         every = args.get("replaceAll", False)
-        if (not isinstance(old, str) or not old or not isinstance(new, str) or type(every) is not bool
-                or old not in before or not every and before.find(old) != before.rfind(old)
-                or len(before) + before.count(old) * (len(new) - len(old)) > MAX_FILE):
+        if not isinstance(old, str) or not old or not isinstance(new, str) or type(every) is not bool:
+            raise ValueError
+        ending = "\r\n" if "\r\n" in before else "\n"
+        old, new = (part.replace("\r\n", "\n").replace("\n", ending) for part in (old, new))
+        if old == new:
+            raise EditIssue("unchanged")
+        if old not in before:
+            raise EditIssue("not_found")
+        if not every and before.find(old) != before.rfind(old):
+            raise EditIssue("ambiguous")
+        if len(before) + before.count(old) * (len(new) - len(old)) > MAX_FILE:
             raise ValueError
         text = before.replace(old, new)
     else:
@@ -115,6 +133,10 @@ def execute(broker, name, args):
             text = data[:15950].decode("utf-8", "ignore") + "\n[Output truncated. Narrow the request.]"
         record["success"] = True
         return {"content": [{"type": "text", "text": text}]}
+    except EditIssue as error:
+        reason = error.args[0]
+        record["reason"] = reason
+        return {"isError": True, "content": [{"type": "text", "text": EditIssue.advice[reason]}]}
     except (ValueError, KeyError, ToolError, TypeError, OSError):
         return {"isError": True, "content": [{"type": "text", "text": (
             "Tool request unavailable or declined. Use workspace paths, read current source before editing, "

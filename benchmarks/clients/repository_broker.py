@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import hashlib
 from http.client import HTTPException
 import importlib.util
+import io
 import json
 from pathlib import Path
 import platform
@@ -120,11 +121,21 @@ class Broker:
                 or any(value in text for value in self.config.secrets)
                 or (path in self.versions and self.versions[path] != hashlib.sha256(raw).digest())):
             raise ValueError
-        result = self.tools.execute("edit_file", {"path": path, "old": before, "new": text})
+        # The downstream source tool takes a second snapshot. A full-text
+        # substring match alone could still match after an external append.
+        marker = "\ufeff" if before.startswith("\ufeff") else ""
+        if marker and not text.startswith(marker):
+            text = marker + text
+        lines = sum(1 for _ in io.StringIO(before.removeprefix(marker), newline=""))
+        result = self.tools.execute("edit_file", {"path": path, "sha256": hashlib.sha256(raw).hexdigest(),
+                                                 "line_edits": [{"start_line": 1, "end_line": lines,
+                                                                 "new": text.removeprefix(marker)}]})
         if result.get("approved") is not True or result.get("changed") is not True:
             raise ValueError
         self.last_check = None
-        self.versions.pop(path, None)
+        # Only the exact approved postimage can anchor a follow-up operation.
+        # Never learn a version by re-reading a potentially changed file.
+        self.versions[path] = hashlib.sha256(text.encode()).digest()
         return True
 
     def run_check(self):

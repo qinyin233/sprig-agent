@@ -64,6 +64,22 @@ class OpenCodeTests(unittest.TestCase):
         self.assertEqual(report["independent_post_check"]["status"], "passed")
         self.assertEqual(report["tools"], {"read": 1, "edit": 1, "run_check": 1})
 
+    def test_two_nonoverlapping_edits_in_one_reply_each_require_approval(self):
+        path = "src/click/demo.py"
+
+        def edit(identity, old, new):
+            return (identity, "repo_edit", {"filePath": path, "oldString": old, "newString": new})
+
+        replies = [call("read", "repo_read", {"filePath": path}),
+                   answer(API, True, calls=[edit("name", "value", "result"), edit("number", "8", "9")]),
+                   answer(API, True, calls=[edit("restore", "result", "value")]),
+                   call("verify", "repo_run_check", {}), answer(API, True, text="done")]
+        report, captured, approvals = self.execute(replies, [True] * 5, verify=True)
+        self.assertEqual(len(captured), 5)
+        self.assertEqual([v.split()[0] for v in approvals], ["WRITE"] * 3 + ["RUN"] * 2)
+        self.assertTrue(report["acceptance_passed"])
+        self.assertEqual(report["independent_post_check"]["status"], "passed")
+
     def test_path_escape_test_mutation_and_user_refusal(self):
         replies = [call("escape", "repo_read", {"filePath": "../private/home"}),
                    call("test", "repo_read", {"filePath": "tests/test_demo.py"}),

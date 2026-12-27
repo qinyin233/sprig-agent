@@ -105,6 +105,52 @@ class OpenCodeBoundaryTests(unittest.TestCase):
         self.assertFalse(self.approvals)
         self.assertEqual(self.source.read_bytes(), b'external')
 
+    def test_each_approved_edit_becomes_a_version_but_an_external_change_does_not(self):
+        self.source.write_bytes(b"\xef\xbb\xbfone\r\ntwo\r\n")
+        self.respond('read', {'filePath': self.path})
+        self.call('read', {'filePath': self.path})
+        for old, new in (("one", "first"), ("two", "second"), ("first\nsecond", "a\nb")):
+            args = {"filePath": self.path, "oldString": old, "newString": new}
+            self.respond('edit', args)
+            self.assertNotIn('isError', self.call('edit', args)['result'])
+        self.assertEqual(self.source.read_bytes(), b"\xef\xbb\xbfa\r\nb\r\n")
+        self.source.write_bytes(b"edited externally\n")
+        args = {"filePath": self.path, "content": "next"}
+        self.respond('write', args)
+        self.assertTrue(self.call('write', args)['result']['isError'])
+        self.assertEqual(len(self.approvals), 3)
+        self.assertEqual(self.source.read_bytes(), b"edited externally\n")
+        self.assertEqual(self.bridge.operations[-1]["reason"], "stale")
+
+    def test_external_append_between_broker_validation_and_edit_never_enters_approval(self):
+        self.respond('read', {'filePath': self.path})
+        self.call('read', {'filePath': self.path})
+        execute = self.bridge.tools.execute
+
+        def changed(*args, **kwargs):
+            self.source.write_bytes(b"original\nother\n")
+            return execute(*args, **kwargs)
+
+        args = {"filePath": self.path, "oldString": "original", "newString": "edited"}
+        self.respond('edit', args)
+        with patch.object(self.bridge.tools, "execute", side_effect=changed):
+            self.assertTrue(self.call('edit', args)['result']['isError'])
+        self.assertFalse(self.approvals)
+        self.assertEqual(self.source.read_bytes(), b"original\nother\n")
+
+    def test_not_found_and_duplicate_matches_are_distinct_without_source_text(self):
+        self.source.write_bytes(b"private-test\nprivate-test\n")
+        self.respond('read', {'filePath': self.path})
+        self.call('read', {'filePath': self.path})
+        for old, reason in (("private-test", "ambiguous"), ("private-test2", "not_found")):
+            args = {"filePath": self.path, "oldString": old, "newString": "next"}
+            self.respond('edit', args)
+            result = self.call('edit', args)['result']
+            self.assertTrue(result['isError'])
+            self.assertEqual(self.bridge.operations[-1]['reason'], reason)
+            self.assertNotIn("private-test", repr(result) + repr(self.bridge.operations))
+        self.assertFalse(self.approvals)
+
     def test_premature_stream_cannot_supply_an_operation(self):
         raw = answer(API, True, calls=[("test", "repo_run_check", {})]).decode().split("data: [DONE]")[0]
         self.bridge.requests.append({"request_bytes": 1})
