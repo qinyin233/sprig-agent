@@ -53,7 +53,7 @@ from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SE
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, SharedSearchContext,
                      declarations_for_hits,
                      enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
-                     normalize_read_ranges, ranges_before_eof, search_pages, window_reader)
+                     normalize_read_ranges, ranges_before_eof, read_window_arguments, search_pages, window_reader)
 from .syntax import IndexUnavailable, first_parse_error
 from .image_reads import ImageReadResult, read_image
 from .file_glob import discover as discover_files
@@ -699,6 +699,10 @@ class Tools:
             self._require_tool(name)
             if not isinstance(arguments, dict):
                 raise ToolError("tool arguments must be an object")
+            if name == "read_file":
+                arguments = read_window_arguments(arguments)
+                if arguments is None:
+                    return redact(_field_error(name), self.config.secrets)
             if batch is not None:
                 arguments, deferred = batch.route(name, arguments)
                 if deferred is not None:
@@ -983,6 +987,9 @@ class Tools:
     def estimate_read_file(self, arguments, *, ahead):
         """Measure only an explicit later text read. Its actual call reopens and validates the file."""
         if "image" in arguments or "cursor" in arguments or "measure" in arguments:
+            return None
+        arguments = read_window_arguments(arguments)
+        if arguments is None:
             return None
         try:
             result = self._read_file(**arguments, measure=True)

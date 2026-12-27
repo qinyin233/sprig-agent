@@ -14,7 +14,7 @@ from .planning import plan_result, validate_plan
 from .revisions import recent_read_results, valid_read_id
 from .search_requests import packed_searches
 from .text_tail import MAX_TAIL_LINES
-from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof,
+from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ranges_before_eof, read_window_arguments,
                      source_window_mode, source_window_rows)
 from .session import application_check
 from .input_inbox import INPUT_ID
@@ -302,6 +302,10 @@ def _valid_ranges(ranges, *, max_line=None):
 
 def _complete_read(result, arguments, *, mode=None):
     """A complete observed window, never a prefix or an unvalidated byte page."""
+    if mode is None:
+        arguments = read_window_arguments(arguments)
+        if arguments is None:
+            return False
     anchored = "symbol_line" in arguments or "symbol_line" in result
     if anchored and (mode or "ranges" in arguments or "offset" not in result
                      or type(arguments.get("offset", 1)) is not int or arguments.get("offset", 1) != 1):

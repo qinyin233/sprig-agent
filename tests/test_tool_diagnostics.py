@@ -11,6 +11,16 @@ spec.loader.exec_module(module)
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_read_bounds_do_not_publish_field_names_paths_or_values(self):
+        diag = module.ToolDiagnostics()
+        private = "operation-private"
+        for args, expected in (({"start_line": 2}, {"line_bounds": "partial", "binding_error": "missing_path"}),
+                               ({"path": private, "end_line": 3, "start_line": 5},
+                                {"line_bounds": "pair", "binding_error": "fields"})):
+            record = diag.record("read_file", {**args, private: private}, {"argument_issue": "fields", "error": private})
+            self.assertEqual(record, {"error": True, **expected})
+        self.assertNotIn("binding_error", diag.record("read_file", {}, {"argument_issue": private}))
+
     def test_line_argument_issues_have_a_closed_vocabulary_and_never_include_argument_text(self):
         for value in ("path", "both", "neither", "extra", "nested_fields", "patches", "patch_text",
                       "edits_array", "private", ["private"], {"path": "private"}):

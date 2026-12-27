@@ -61,6 +61,12 @@ class ToolDiagnostics:
             if type(result.get(field)) is int:
                 summary[field] = result[field]
         search_read = name in {"grep", "search"} and result.get("output_mode") == "read"
+        if name == "read_file" and isinstance(arguments, dict):
+            bounds = int("start_line" in arguments) + int("end_line" in arguments)
+            if bounds:
+                summary["line_bounds"] = "pair" if bounds == 2 else "partial"
+            if result.get("argument_issue") == "fields":
+                summary["binding_error"] = "missing_path" if "path" not in arguments else "fields"
         if name in {"search", "grep"}:
             if isinstance(result.get("matches"), list):
                 summary["matched_lines"] = len(result["matches"])

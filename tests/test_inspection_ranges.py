@@ -65,7 +65,8 @@ class InspectionRangesTests(unittest.TestCase):
                 replies = [answer(protocol, stream, calls=[(f"r{i}", name, args)])
                            for i, (name, args) in enumerate([
                                ("read_file", {"path": self.target.name, "ranges": [[1, 1], [5, 5]]}),
-                               ("read_file", {"path": self.target.name, "offset": 2, "limit": 2}),
+                               ("read_file", {"path": self.target.name, **(
+                                   {"start_line": 2, "end_line": 3} if stream else {"offset": 2, "limit": 2})}),
                                ("grep", {"pattern": "unrelated"})])]
                 replies.extend([propose, answer(protocol, stream, text="Checked")])
                 with backend(protocol, replies, requests, stream=stream) as url:

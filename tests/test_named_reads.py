@@ -130,6 +130,68 @@ class NamedReadTests(unittest.TestCase):
         self.approve.assert_called_once()
         self.assertEqual(path.read_bytes(), "\ufefffirst\r\n中🙂\rchanged elsewhere\nupdated".encode())
 
+    def test_complete_line_pairs_match_explicit_ranges_without_conferring_write_rights(self):
+        from sprig_agent.context import _complete_read
+
+        path = self.root / "sample.txt"
+        path.write_bytes("first\r\n中文\rthird\nend".encode())
+        args = {"path": path.name, "start_line": 2, "end_line": 3}
+        size = self.tools.estimate_read_file(args, ahead=1)
+        self.assertIsInstance(size, int)
+        read = self.tools.execute("read_file", args)
+        self.assertEqual(read["content"], "2: 中文\r3: third\n")
+        self.assertEqual(read["ranges"], [[2, 3]])
+        self.assertTrue(read["read_id"].endswith("-1"))
+        self.assertEqual(size, self.tools._result_wire_size(read))
+        self.assertEqual(args, {"path": path.name, "start_line": 2, "end_line": 3})
+        self.assertTrue(_complete_read(read, args))
+        for extra in ({"start_line": 1}, {"offset": 1}, {"line_numbers": False}, {"ranges": [[2, 3]]}):
+            self.assertFalse(_complete_read(read, {**args, **extra}))
+        self.assertEqual(read, self.tools.execute("read_file", {"path": path.name, "ranges": [[2, 3]]}))
+        beyond = {**args, "end_line": 8}
+        self.assertNotIn("read_id", self.tools.execute("read_file", beyond))
+        self.assertEqual(self.tools.execute("read_file", {**beyond, "clip_eof": True})["ranges"], [[2, 4]])
+        path.write_bytes(b"modified\n")
+        stale = {"path": path.name, "read_id": read["read_id"],
+                 "edits": [{"start_line": 1, "end_line": 1, "new": "do not write"}]}
+        self.assertIn("error", self.tools.execute("edit_lines", stale))
+        self.approve.assert_not_called()
+
+    def test_line_pairs_validate_the_entire_file_and_enforce_policy_before_issuing_a_version(self):
+        path = self.root / "lines.txt"
+        args = {"path": path.name, "start_line": 1, "end_line": 1}
+        path.write_bytes(b"selected\nprivate\x00\n")
+        self.assertIn("error", self.tools.execute("read_file", args))
+        path.write_bytes(b"selected\n" + b"sk-" + b"y" * 32)
+        self.assertIn("error", self.tools.execute("read_file", args))
+        path.write_bytes(b"a" * 6500 + b"\n")
+        self.assertIn("error", self.tools.execute("read_file", args))
+        self.assertIn("error", self.tools.execute("read_file", {**args, "path": "../lines.txt"}))
+        path.write_bytes(b"selected\n")
+        with closing(Tools(replace(self.config, disabled_tools=("read_file",)), self.fail)) as blocked:
+            self.assertIn("disabled", blocked.execute("read_file", args)["error"])
+        self.assertTrue(self.tools.execute("read_file", args)["read_id"].endswith("-1"))
+        self.cancel.set()
+        with self.assertRaises(KeyboardInterrupt):
+            self.tools.execute("read_file", args)
+        self.approve.assert_not_called()
+
+    def test_incomplete_conflicting_and_ambiguous_read_pairs_never_scan(self):
+        args = {"path": "not-read.txt", "start_line": 1, "end_line": 2}
+        with patch.object(self.tools, "_read_validated") as scan:
+            for conflict in ({"offset": 1}, {"limit": None}, {"cursor": "start"}, {"ranges": [[1, 2]]},
+                             {"symbol": "x"}, {"symbol_line": 1}, {"line_numbers": False}, {"image": False},
+                             {"end_line": True}, {"start_line": 0}, {"end_line": 10001}, {"end_line": 1000001},
+                             {"start_line": 3}, {"start_line": "1"}, {"other-private-field": 42}):
+                with self.subTest(conflict=conflict):
+                    result = self.tools.execute("read_file", {**args, **conflict})
+                    self.assertIn("error", result)
+                    self.assertNotIn("private", str(result))
+                    self.assertIsNone(self.tools.estimate_read_file({**args, **conflict}, ahead=1))
+            for key in ("start_line", "end_line"):
+                self.assertIn("error", self.tools.execute("read_file", {"path": "not-read.txt", key: 1}))
+            scan.assert_not_called()
+
     def test_range_read_rejects_invalid_selectors_privacy_and_incomplete_results(self):
         path = self.root / "source.txt"
         valid = {"path": path.name, "ranges": [[1, 1], [3, 3]]}

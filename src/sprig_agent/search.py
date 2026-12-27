@@ -21,6 +21,18 @@ MAX_MATCH_SYMBOL_BYTES = 1024
 WINDOW_MODES = ("windows", "symbols")
 
 
+def read_window_arguments(arguments):
+    """Accept the exact closed interval returned by source locations. Never guess a missing bound."""
+    if "start_line" not in arguments and "end_line" not in arguments:
+        return arguments
+    if (not {"path", "start_line", "end_line"} <= arguments.keys()
+            or arguments.keys() - {"path", "start_line", "end_line", "line_numbers", "clip_eof"}
+            or arguments.get("line_numbers", True) is not True or type(arguments.get("clip_eof", False)) is not bool):
+        return None
+    return {"path": arguments["path"], "ranges": [[arguments["start_line"], arguments["end_line"]]],
+            "clip_eof": arguments.get("clip_eof", False)}
+
+
 def normalize_read_ranges(ranges):
     """Sort requested windows and merge overlaps without adding any lines."""
     if not isinstance(ranges, list) or not 1 <= len(ranges) <= MAX_READ_RANGES:
