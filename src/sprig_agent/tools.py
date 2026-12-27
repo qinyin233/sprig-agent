@@ -86,6 +86,11 @@ def schema(name, description, properties, required=()):
 
 
 STRING = {"type": "string"}
+REPLACEMENTS_SCHEMA = {
+    "type": "array", "minItems": 1, "maxItems": MAX_EDITS,
+    "items": {"type": "object", "properties": {"old": STRING, "new": STRING},
+              "required": ["old", "new"], "additionalProperties": False},
+}
 LINE_EDITS_SCHEMA = {
     "type": "array", "minItems": 1, "maxItems": MAX_EDITS,
     "items": {"type": "object", "properties": {
@@ -122,11 +127,9 @@ TOOL_SCHEMAS = [
     schema("project_map", "Syntactic calls, versioned source.",
            {"path": STRING, "query": {"type": "string", "minLength": 1, "maxLength": 256},
             "include_calls": {"type": "boolean"}, "include_source": {"type": "boolean"}}),
-    schema("edit_file", "Unique old/new (old='' creates) or <=32 edits on original. Full diff approval, atomic write, undo. Reread on mismatch.",
-           {"path": STRING, "old": STRING, "new": STRING,
-            "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS,
-                      "items": {"type": "object", "properties": {"old": STRING, "new": STRING},
-                                "required": ["old", "new"], "additionalProperties": False}}}, ["path"]),
+    schema("edit_file", "Unique old/new or edits[]. Pin read_id. Create with old='', no ID. Full diff approval.",
+           {"path": STRING, "old": STRING, "new": STRING, "read_id": STRING, "edits": REPLACEMENTS_SCHEMA},
+           ["path"]),
     schema("edit_lines", "1-based incl. Insert end=start-1. lines[] adds EOL. new needs EOL midfile. Or @@ patch.",
            {"path": STRING, "read_id": {"type": "string", "pattern": READ_ID_PATTERN, "maxLength": 64},
             "edits": LINE_EDITS_SCHEMA, "patch": STRING}, ["path", "read_id"]),
@@ -174,18 +177,21 @@ def _field_error(name):
 # A compact definition can refer to edit_lines because both are offered together.
 def _patch_files_schema(*, compact):
     if compact:
-        description = "Per path use edits as in edit_lines or patch. Preflight all, approve each. "
+        description = "One of edits (edit_lines), replacements (old/new) or patch per file. Approve each. "
         edits = {**LINE_EDITS_SCHEMA, "items": {"type": "object"}}
+        replacements = edits
         identity = STRING
     else:
-        description = ("Use one entry per path in files[]. Combine changes within a file in edits[] or one patch. "
+        description = ("Use one entry per path in files[]. Choose edits[], replacements[] (unique old/new), or patch. "
                        "1-based inclusive. Use lines[] without line endings or new with original line endings. "
                        "Preflight all, approve each. ")
         edits = LINE_EDITS_SCHEMA
+        replacements = REPLACEMENTS_SCHEMA
         identity = {"type": "string", "pattern": READ_ID_PATTERN, "maxLength": 64}
     description += "@@ needs unique old lines.\n@@\n-old\n+new\n@@\n existing\n+added"
     item = {"type": "object", "required": ["path", "read_id"], "additionalProperties": False,
-            "properties": {"path": STRING, "read_id": identity, "patch": STRING, "edits": edits}}
+            "properties": {"path": STRING, "read_id": identity, "patch": STRING, "edits": edits,
+                           "replacements": replacements}}
     return schema("patch_files", description,
                   {"files": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_FILES, "items": item}}, ["files"])
 
@@ -198,6 +204,9 @@ def configured_schema(config, template):
     """Keep the main agent and scoped investigations on the same search modes."""
     result = copy.deepcopy(template)
     function = result["function"]
+    if function["name"] == "edit_file" and not (config.tool_enabled("edit_lines") and config.tool_enabled("read_file")):
+        function["parameters"]["properties"].pop("read_id", None)
+        function["description"] = "Unique old/new (old='' creates) or edits on original. Full diff approval."
     if function["name"] == "grep":
         modes = function["parameters"]["properties"]["output_mode"]["enum"]
         if not config.tool_enabled("read_file"):
@@ -2810,17 +2819,9 @@ class Tools:
         # alias or echo a potentially long or sensitive keyword in a TypeError.
         if error := line_argument_error(path, edits, patch, unsupported, missing=_MISSING):
             return error
-        if read_id is _MISSING:
-            return {"error": "edit_lines requires read_id from read_file", "changed": False,
-                    "edit_failure": {"reason": "missing_revision", "source": "read_id"}}
-        if not valid_read_id(read_id):
-            return {"error": "read_id must be a complete identifier returned by read_file", "changed": False,
-                    "edit_failure": {"reason": "invalid_revision", "source": "read_id"}}
-        parts = self._parts(path)
-        digest = self.read_versions.resolve(read_id, parts)
-        if digest is None:
-            return {"error": "read_id is not valid for this file/current run; read_file again", "changed": False,
-                    "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
+        digest = self._edit_revision(path, read_id)
+        if isinstance(digest, dict):
+            return digest
         try:
             result = self._edit_file(path, sha256=digest, line_edits=edits, line_patch=patch, read_id=read_id)
         except (PatchFailure, LineEndingFailure, DuplicateBOM) as failure:
@@ -2835,6 +2836,20 @@ class Tools:
         if isinstance(result, dict) and "edit_failure" in result:
             result["edit_failure"] = {**result["edit_failure"], "source": "read_id"}
         return result
+
+    def _edit_revision(self, path, read_id):
+        if read_id is _MISSING:
+            return {"error": "edit_lines requires read_id from read_file", "changed": False,
+                    "edit_failure": {"reason": "missing_revision", "source": "read_id"}}
+        if not valid_read_id(read_id):
+            return {"error": "read_id must be a complete identifier returned by read_file", "changed": False,
+                    "edit_failure": {"reason": "invalid_revision", "source": "read_id"}}
+        parts = self._parts(path)
+        digest = self.read_versions.resolve(read_id, parts)
+        if digest is None:
+            return {"error": "read_id is not valid for this file/current run; read_file again", "changed": False,
+                    "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
+        return digest
 
     def _edit_syntax(self, path, before, after, data, previous_formats=()):
         language = language_for(path)
@@ -2863,7 +2878,20 @@ class Tools:
             report["python_version"] = ".".join(map(str, sys.version_info[:3]))
         return report, review.report if review else None, review.active_formats if review else ()
 
-    def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING, line_edits=_MISSING, line_patch=_MISSING):
+    def edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING,
+                  line_edits=_MISSING, line_patch=_MISSING, read_id=_MISSING):
+        if read_id is not _MISSING:
+            self._require_tool("edit_file")
+            self._require_tool("read_file")
+            self._require_tool("edit_lines")
+            if self.config.read_only:
+                return {"approved": False, "changed": False, "error": "read-only mode blocks file writes"}
+            if any(v is not _MISSING for v in (sha256, line_edits, line_patch)) or old == "":
+                raise ToolError("read_id on edit_file requires nonempty old/new or exact replacements on an existing file")
+            revision = self._edit_revision(path, read_id)
+            if isinstance(revision, dict):
+                return revision
+            return self._edit_file(path, old, new, edits=edits, sha256=revision, read_id=read_id)
         return self._edit_file(path, old, new, edits=edits, sha256=sha256, line_edits=line_edits, line_patch=line_patch)
 
     def _edit_file(self, path, old=_MISSING, new=_MISSING, *, edits=_MISSING, sha256=_MISSING,
@@ -2890,7 +2918,7 @@ class Tools:
             else:
                 validate_edits(line_edits, MAX_FILE, self._check_cancelled)
             replacements = []
-        elif sha256 is not _MISSING:
+        elif sha256 is not _MISSING and read_id is None:
             raise ToolError("sha256 requires line_edits")
         elif multiple:
             if old is not _MISSING or new is not _MISSING:
@@ -2925,6 +2953,9 @@ class Tools:
                 resolution(before_raw, before_stat)
             if self._edit_batch is not None:
                 self._edit_batch.check_source(self, parts, before_raw, before_stat)
+            if read_id is not None and not by_line and digest(before_raw) != sha256:
+                return {"error": "file revision changed; read the file again before replacing text", "changed": False,
+                        "edit_failure": {"reason": "stale_revision", "source": "read_id"}}
             if repair:
                 line_edits = self._repair_lines(path, repair, before_raw, before_stat)
                 validate_edits(line_edits, MAX_FILE, self._check_cancelled)
@@ -2968,6 +2999,9 @@ class Tools:
                     end = stop
                 chunks.append(before[end:])
                 after = "".join(chunks)
+                if read_id is not None and after.startswith("\ufeff\ufeff") and not before.startswith("\ufeff\ufeff"):
+                    return {"error": "Duplicate UTF-8 BOM. Remove the extra leading U+FEFF.", "changed": False,
+                            "edit_failure": {"source": "read_id", "reason": "duplicate_bom"}}
             data = after.encode("utf-8")
             if len(data) > MAX_FILE:
                 raise ToolError("result exceeds 512 KiB")

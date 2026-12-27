@@ -11,6 +11,29 @@ spec.loader.exec_module(module)
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_rejected_patch_layouts_and_pagination_preserve_only_categories_and_counts(self):
+        diag = module.ToolDiagnostics()
+        hidden = "untrusted-private-marker"
+        failure = {"reason": "patch_manifest", "issue": "file_entry", "index": 2}
+        pair = {"old": hidden, "new": hidden}
+        version = {"path": hidden, "read_id": hidden}
+        for row, shape in ((hidden, "not_object"), (pair, "missing_path"), ({"path": hidden}, "missing_revision"),
+                           ({**version, **pair}, "direct_pair"), ({**version, "edits": [pair]}, "pairs_in_edits"),
+                           ({**version, "patch": hidden, "edits": []}, "multiple_forms"),
+                           ({**version, hidden: hidden, "edits": [pair]}, "extra_fields"),
+                           ({**version, "edits": hidden}, "not_array"), (version, "missing_change"),
+                           ({**version, "edits": []}, "empty_array"), ({**version, "replacements": [{}]}, "invalid_item")):
+            record = diag.record("patch_files", {"files": [hidden, row]}, {"error": hidden, "edit_failure": failure})
+            self.assertEqual(record["patch_entry_shape"], shape)
+            self.assertNotIn(hidden, json.dumps(record))
+        for bad in (0, True, 3, 2.0, hidden):
+            record = diag.record("patch_files", {"files": [{}, {}]}, {"edit_failure": {**failure, "index": bad}})
+            self.assertNotIn("patch_entry_shape", record)
+        record = diag.record("read_file", {"path": hidden}, {"range_complete": False, "truncated": True,
+                                                             "next_ranges": [[2, 5], [101, 103]]})
+        self.assertEqual(record["remaining_ranges"], 2)
+        self.assertNotIn(hidden, json.dumps(record))
+
     def test_read_bounds_do_not_publish_field_names_paths_or_values(self):
         diag = module.ToolDiagnostics()
         private = "operation-private"

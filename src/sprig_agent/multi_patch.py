@@ -33,17 +33,31 @@ def patch_set(files):
     paths = set()
     for index, entry in enumerate(files, 1):
         if not isinstance(entry, dict) or entry.keys() not in (
-                {"path", "read_id", "patch"}, {"path", "read_id", "edits"}):
-            raise _ManifestError("file_entry", "requires path, read_id and exactly one of edits or patch.", index)
+                {"path", "read_id", "patch"}, {"path", "read_id", "edits"}, {"path", "read_id", "replacements"}):
+            hint = "requires path, read_id and exactly one of edits, patch or replacements."
+            if isinstance(entry, dict) and "read_id" not in entry:
+                hint += " Read that file for its current read_id."
+            elif isinstance(entry, dict) and ("old" in entry or "new" in entry):
+                hint += " Put unique old/new pairs in replacements[]."
+            raise _ManifestError("file_entry", hint, index)
         if not isinstance(entry["path"], str) or not 1 <= len(entry["path"]) <= 4096:
             raise _ManifestError("file_path", "requires a nonempty path of at most 4096 characters.", index)
         if not valid_read_id(entry["read_id"]):
             raise _ManifestError("read_id", "requires a read_id from a current read of this file.", index)
-        if "edits" in entry:
+        if "replacements" in entry:
+            edits = entry["replacements"]
+            if (not isinstance(edits, list) or not 1 <= len(edits) <= 32
+                    or any(not isinstance(pair, dict) or set(pair) != {"old", "new"}
+                           or not isinstance(pair["old"], str) or not pair["old"]
+                           or not isinstance(pair["new"], str) for pair in edits)):
+                raise _ManifestError("file_entry", "requires 1-32 old/new string pairs with nonempty old.", index)
+        elif "edits" in entry:
             # Validate each replacement in edit_lines preflight, exactly as
             # for independent calls. Never guess a conversion from patch text.
             if not isinstance(entry["edits"], list) or not entry["edits"]:
                 raise _ManifestError("file_entry", "requires a nonempty array of edits.", index)
+            if any(isinstance(e, dict) and "old" in e for e in entry["edits"][:32]):
+                raise _ManifestError("file_entry", "use replacements for old/new pairs and edits for line ranges.", index)
         elif not isinstance(entry["patch"], str) or not entry["patch"]:
             raise _ManifestError("patch_text", "requires nonempty patch text with @@ hunks.", index)
         key = path_key(PurePosixPath(entry["path"]).parts)
@@ -51,6 +65,13 @@ def patch_set(files):
             raise _ManifestError("duplicate_path", "repeats a target. Combine its changes in one entry.", index)
         paths.add(key)
     return files
+
+
+def patch_action(entry):
+    """Use the same exact-text or line semantics as independent calls, always pinned."""
+    if "replacements" in entry:
+        return "edit_file", {"path": entry["path"], "read_id": entry["read_id"], "edits": entry["replacements"]}
+    return "edit_lines", entry
 
 
 def _bounded(tools, summary, details, error=None, failure=None, *, syntax=()):
@@ -118,7 +139,7 @@ def apply_request(tools, arguments, *, superseded=None):
         files = patch_set(arguments["files"])
     except _ManifestError as exc:
         return with_edit_failure(tools.config, {"error": str(exc), "changed": False}, exc.failure)
-    requests = [("edit_lines", item, None) for item in files]
+    requests = [(*patch_action(item), None) for item in files]
     summary = {"requested_files": len(requests), "changed_files": 0, "unchanged_files": 0, "changed": False}
     # Guarded batches preflight even a single target. Recheck the outer tool
     # permission as well as edit_lines before committing each approved diff.

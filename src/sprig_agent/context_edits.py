@@ -7,7 +7,7 @@ from .context_folding import historical_object
 from .edit_batch import MAX_BATCH_FILES, deferred_result
 from .json_budget import JSON_OPTIONS
 from .model_json import OMITTED_ARGUMENTS_KEY, matches_argument_error
-from .multi_patch import patch_set
+from .multi_patch import patch_action, patch_set
 from .revisions import valid_read_id
 from .tool_feedback import rejected_unknown_call
 
@@ -24,6 +24,12 @@ def edit_path(value, *, by_line=False, check_cancelled=None):
         value["path"].encode("utf-8")
     except UnicodeError:
         return None
+    if not by_line and "read_id" in value:
+        if (not valid_read_id(value["read_id"]) or set(value) not in (
+                {"path", "read_id", "edits"}, {"path", "read_id", "old", "new"})
+                or ("old" in value and not value["old"])):
+            return None
+        value = {k: v for k, v in value.items() if k != "read_id"}
     if by_line:
         if not valid_read_id(value.get("read_id")):
             return None
@@ -97,7 +103,8 @@ def completed_paths(name, arguments, result, check_cancelled):
         return None
     paths = []
     for number, (entry, row) in enumerate(zip(files, result["files"]), 1):
-        path = edit_path(entry, by_line=True, check_cancelled=check_cancelled)
+        action, arguments = patch_action(entry)
+        path = edit_path(arguments, by_line=action == "edit_lines", check_cancelled=check_cancelled)
         if (not path or not isinstance(row, dict) or type(row.get("file")) is not int
                 or row["file"] != number or row.get("path") != path
                 or row.get("changed") is not True or not valid_read_id(row.get("read_id"))

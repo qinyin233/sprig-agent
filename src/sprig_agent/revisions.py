@@ -129,7 +129,7 @@ def latest_revision_failure(messages):
     calls = messages[start - 1].get("tool_calls", ())
     if len(calls) != end - start or len(calls) > MAX_BATCH_FILES:
         return
-    eligible = {"edit_lines", "patch_files"} if len(calls) == 1 else {"edit_lines", "edit_file"}
+    eligible = {"edit_lines", "edit_file", "patch_files"} if len(calls) == 1 else {"edit_lines", "edit_file"}
     failed = None
     for index, call in enumerate(calls, start):
         if call["function"]["name"] not in eligible or messages[index].get("tool_call_id") != call["id"]:
@@ -152,7 +152,7 @@ def latest_revision_failure(messages):
         return
     index, function, result = failed
     failure = result.get("edit_failure")
-    if function["name"] == "edit_file" or result.get("skipped") or not isinstance(failure, dict):
+    if result.get("skipped") or not isinstance(failure, dict):
         return
     bad_arguments = (function["name"] == "edit_lines" and failure == {"reason": "edit_arguments"})
     bad_format = failure.get("source") == "read_id" and failure.get("reason") in EDIT_FORMAT_FAILURES
@@ -161,6 +161,9 @@ def latest_revision_failure(messages):
     if not (bad_arguments or bad_format or bad_revision):
         return
     args = _object(function.get("arguments"), MAX_RESUME_RESULT_CHARS)
+    if function["name"] == "edit_file" and (not bad_revision or not isinstance(args, dict)
+            or set(args) not in ({"path", "read_id", "edits"}, {"path", "read_id", "old", "new"})):
+        return
     if function["name"] == "patch_files":
         files, stopped = args.get("files"), result.get("stopped_file")
         if (result.get("changed_files") != 0 or not isinstance(files, list)

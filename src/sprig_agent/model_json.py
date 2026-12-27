@@ -79,6 +79,8 @@ def _edit_hint(name, field):
         return "Target one file per call. Use one path."
     if name == "edit_file" and field in {"edits", "old", "new"}:
         return "One edits[] array. One old/new pair per object."
+    if name == "patch_files" and field in {"old", "replacements"}:
+        return "One replacements[] array per file. One old/new pair per object."
     if name in {"patch_files", "edit_lines"} and field in {"start_line", "end_line", "edits", "new", "lines"}:
         return "Use edits[] with one range per object. Combine lines in lines[]."
     if name in {"patch_files", "edit_lines"} and field == "patch":

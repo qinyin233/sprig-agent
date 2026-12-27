@@ -6,6 +6,35 @@ from pathlib import Path, PurePosixPath
 import re
 
 
+def _entry_shape(arguments, index):
+    """Identify the rejected layout without exporting a field name or a value."""
+    files = arguments.get("files") if isinstance(arguments, dict) else None
+    if not isinstance(files, list) or type(index) is not int or not 1 <= index <= len(files) <= 16:
+        return None
+    entry = files[index - 1]
+    if not isinstance(entry, dict):
+        return "not_object"
+    if "path" not in entry:
+        return "missing_path"
+    if "read_id" not in entry:
+        return "missing_revision"
+    if "old" in entry or "new" in entry:
+        return "direct_pair"
+    fields = {"edits", "patch", "replacements"}.intersection(entry)
+    if len(fields) != 1:
+        return "multiple_forms" if fields else "missing_change"
+    if len(entry) != 3:
+        return "extra_fields"
+    changes = entry[next(iter(fields))]
+    if not isinstance(changes, list):
+        return "not_array"
+    if not changes:
+        return "empty_array"
+    if "edits" in entry and any(isinstance(e, dict) and "old" in e for e in changes[:32]):
+        return "pairs_in_edits"
+    return "invalid_item"
+
+
 class ToolDiagnostics:
     limit = 128
 
@@ -36,7 +65,7 @@ class ToolDiagnostics:
             if not isinstance(files, list) or type(index) is not int or not 1 <= index <= len(files) <= 16:
                 return None
             arguments = files[index - 1]
-        elif name != "edit_lines":
+        elif name not in ("edit_lines", "edit_file"):
             return None
         if not isinstance(arguments, dict):
             return None
@@ -62,6 +91,9 @@ class ToolDiagnostics:
                 summary[field] = result[field]
         search_read = name in {"grep", "search"} and result.get("output_mode") == "read"
         if name == "read_file" and isinstance(arguments, dict):
+            if (result.get("range_complete") is False and result.get("truncated") is True
+                    and isinstance(result.get("next_ranges"), list) and 1 <= len(result["next_ranges"]) <= 8):
+                summary["remaining_ranges"] = len(result["next_ranges"])
             bounds = int("start_line" in arguments) + int("end_line" in arguments)
             if bounds:
                 summary["line_bounds"] = "pair" if bounds == 2 else "partial"
@@ -109,6 +141,8 @@ class ToolDiagnostics:
                         "files_field", "files_array", "empty_files", "single_file", "too_many_files",
                         "file_entry", "file_path", "read_id", "patch_text", "duplicate_path"}:
                     summary["patch_manifest_issue"] = issue
+                    if issue == "file_entry" and (shape := _entry_shape(arguments, failure.get("index"))):
+                        summary["patch_entry_shape"] = shape
             for key in ("requested_files", "changed_files", "unchanged_files", "stopped_file"):
                 if type(result.get(key)) is int and 0 <= result[key] <= 16:
                     summary[key] = result[key]
