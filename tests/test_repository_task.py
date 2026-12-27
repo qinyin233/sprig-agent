@@ -74,6 +74,8 @@ class RepositoryTaskTests(unittest.TestCase):
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
                       ["--client", "mini", "--task-map-bytes", "1024"],
                       ["--client", "mini", "--syntax-guard"],
+                      ["--client", "pi", "--thinking"], ["--client", "pi", "--check-before-task"],
+                      ["--client", "pi", "--wire-api", "messages"], ["--client", "pi", "--request-usage", "--stream"],
                       ["--command-timeout", "0"], ["--request-usage"]):
             with (self.subTest(flags=flags), patch.object(sys, "argv", argv[:4] + flags),
                   patch.object(driver.task_module, "ClickTask") as adapter, patch("sys.stderr", io.StringIO()),
