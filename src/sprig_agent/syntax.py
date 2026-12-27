@@ -75,7 +75,7 @@ class SyntaxParser:
             self.parsers[language] = parser
         return self.parsers[language]
 
-    def parse(self, text, language, check_cancelled, *, spans=False, calls=False):
+    def parse(self, text, language, check_cancelled, *, spans=False, calls=False, imports=None):
         check_cancelled()
         # Match physical CR/LF line numbers from read_file/search. These bytes
         # are temporary; only declaration metadata enters SymbolIndex's cache.
@@ -85,8 +85,14 @@ class SyntaxParser:
             return None
         if calls:
             from .call_sites import tree_calls
+            from .script_links import LANGUAGES, ScriptLinks
             indexed = declarations(tree.root_node, raw, language, check_cancelled, spans=True, positions=True)
-            return tree_calls(tree.root_node, raw, indexed, check_cancelled)
+            observer = (ScriptLinks(tree.root_node, raw, check_cancelled)
+                        if imports is not None and language in LANGUAGES else None)
+            result = tree_calls(tree.root_node, raw, indexed, check_cancelled, observer=observer)
+            if observer is not None:
+                imports.extend(observer.links(result["calls"]))
+            return result
         return (declarations(tree.root_node, raw, language, check_cancelled, spans=True) if spans
                 else declarations(tree.root_node, raw, language, check_cancelled))
 

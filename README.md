@@ -384,6 +384,8 @@ CLI 与 TUI 都实时显示命令输出，保留 UTF-8 分段，遮盖跨片段�
 
 在 TUI 里输入 `/map --task 修复 Service.get 对空响应的处理`，按 Enter 可在本地查看[与任务相关的声明](docs/task-map.md)。不调用模型。用 `/map Service.get` 可直接筛选名称。
 
+如果好几个模块都定义了 `parseEntry`，可以输入 `/map --task 修复 app.tsx 使用的 parseEntry`。在需要取舍时，Sprig 会利用已解析的 [JS、TS、TSX 相对导入](docs/task-map.md#js-和-ts-怎样区分同名实现)或 [Python 导入](docs/task-map.md#两个-python-文件都有同名函数时)排列同名候选。
+
 希望模型在第一次回复前就看到相关定义时，可以在个人 `config.toml` 的 `[context]` 下设置 `task_map_bytes = 2048`，或启动时加 `--task-map-bytes 2048`。这会向模型提供商发送部分工作区路径、声明名和行号。默认关闭。[首轮地图的范围和对照测试](docs/task-map.md#首轮地图)
 
 `path` 可以指向具体文件，例如 `project_map(path="src/service.py", query="Service.get")` 只映射这个文件。省略 `path` 时映射工作区。[单文件地图](docs/file-scoped-map.md)同样复用隐私检查、解析缓存和输出限制，返回前再次检查该路径的排除规则。完整 JSON 外壳、分隔符和凭据遮盖后的大小也计入输出预算。

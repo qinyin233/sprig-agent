@@ -1,0 +1,210 @@
+{
+  "description": "Offline fixed-reply task map projections with six same-name declarations. Per protocol, alternate the target between two files and compare 512-byte initial maps with 256-byte tools. Warm results must equal cold results. No model calls, task completions or measured network performance.",
+  "platform": "win32",
+  "python": "3.13.0",
+  "original_tree": "c47cbf97fcdffccecd800ac8a83697001b0426a2",
+  "lf_source_sha256": {
+    "scripts/benchmark-import-links.py": "1cd7b23736178495feb6404aceba52cac7e0796a4b264cd9edf3d70d380abc8b",
+    "scripts/benchmark-task-map.py": "0db541596acb34fda50506771f2becdbbec8891921e63e5c880297d736cc243e",
+    "src/sprig_agent/task_map.py": "c5728d20f660346bf7a483e2d6c3da7b4ac30accc6c168675afd56bd60228e67",
+    "src/sprig_agent/script_links.py": "445650dda918d9f84f1417b3be1d1c9325d1bac6ecc69c7e93b2adf37a69858a",
+    "src/sprig_agent/imported_calls.py": "dbc427c5778cf64f2bde252280859338cbb0f603b68f00b40320a987f5d85315",
+    "src/sprig_agent/call_sites.py": "8a813abad2559fcde8f37ef85be594ec6027b4bc2dbcf173c80835e3b106d90d",
+    "src/sprig_agent/syntax.py": "066f07aa3ce7bfeeb57fae149f38ef4f588dd661896a3bceb918d6e6444c65a7",
+    "src/sprig_agent/index.py": "fb53670608acbd0ca4534c4821ab284d142ea63a937d8d3a510912379d10049f"
+  },
+  "rows": [
+    {
+      "language": "javascript",
+      "protocol": "chat_completions",
+      "trials": 24,
+      "max_bytes": 6537,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "c14eae90a91ae1cd29bbd744ecbd7afe2e6dddf99d65f1f19ed72fae73064a88"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "e111d1f81d22f2670017a26ddd93de9edd1c88c1e949d76d3f6e381ad4d1ef5b"
+      }
+    },
+    {
+      "language": "javascript",
+      "protocol": "messages",
+      "trials": 24,
+      "max_bytes": 6418,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "97623e4f13fbe2708b43c76511eaa8c8b0aa9e6f24fc0e91d154441c76b21033"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "39f543066006f1005dc9af5027acf357323adfdfa7cad78a3ba1bd204905d0bb"
+      }
+    },
+    {
+      "language": "javascript",
+      "protocol": "responses",
+      "trials": 24,
+      "max_bytes": 6558,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "8ae30781a04e5ac950ba14edb141a46aa3c66fdc153c644b099ac00c45f1b1e2"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "d25a5c70dfd2903987b45c158d2a558ea790eb7812dbd27e47ba781fa94f6249"
+      }
+    },
+    {
+      "language": "typescript",
+      "protocol": "chat_completions",
+      "trials": 20,
+      "max_bytes": 6537,
+      "before": {
+        "first": 10,
+        "visible": 10,
+        "sha256": "540afc247c8e6cd7c1be7daf3ab0989c6e8071d204462dea9839f081bebc1dfb"
+      },
+      "after": {
+        "first": 20,
+        "visible": 20,
+        "sha256": "3c8b8389427c63721837afbd63875d387ed374040d6b341b0bcea4058ac96c07"
+      }
+    },
+    {
+      "language": "typescript",
+      "protocol": "messages",
+      "trials": 20,
+      "max_bytes": 6418,
+      "before": {
+        "first": 10,
+        "visible": 10,
+        "sha256": "fc0997f6f4f3ca3c39572e29fa4a0b0711cb1c6774d3f162d1362b7651382699"
+      },
+      "after": {
+        "first": 20,
+        "visible": 20,
+        "sha256": "b9dc7128aea35c2f3f5d89f5f4de4f53c2acf742bacb3fc822320b0ff16f2250"
+      }
+    },
+    {
+      "language": "typescript",
+      "protocol": "responses",
+      "trials": 20,
+      "max_bytes": 6558,
+      "before": {
+        "first": 10,
+        "visible": 10,
+        "sha256": "9864a42824423e234add3812a9a92edb5cee8df47e629e1f99812b63eb75ac87"
+      },
+      "after": {
+        "first": 20,
+        "visible": 20,
+        "sha256": "3c7fe3c2accef8a7df7f824764bb4186a2acd4f8d844029bde78b8f59d1d340b"
+      }
+    },
+    {
+      "language": "tsx",
+      "protocol": "chat_completions",
+      "trials": 24,
+      "max_bytes": 6540,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "ef243e84a27cede47ccd4f0bfc8c61557cc7c132e707d0355acfc201d82bee1b"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "8b51951809ff770b0df274a1a7aa8d9be9102c60152dbff3b5599950bc223c4f"
+      }
+    },
+    {
+      "language": "tsx",
+      "protocol": "messages",
+      "trials": 24,
+      "max_bytes": 6421,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "1fb7dcdc835e3b734a7f6c37ee4d3b9c9ffe643012e706fe811caac1c15a6a7e"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "6b65fee5e1821179296ae3d68620e59374fb7cb73630e06e4578e534d7071df6"
+      }
+    },
+    {
+      "language": "tsx",
+      "protocol": "responses",
+      "trials": 24,
+      "max_bytes": 6561,
+      "before": {
+        "first": 12,
+        "visible": 12,
+        "sha256": "4a3739e2839e59d602089d53764e8e48d2598b965060b6b18eacba40393da715"
+      },
+      "after": {
+        "first": 24,
+        "visible": 24,
+        "sha256": "0874c39e5e0df42fcc9d84a3b0c980b6e7a1fbeb4195ca81664f7e594defd74a"
+      }
+    },
+    {
+      "language": "python",
+      "protocol": "chat_completions",
+      "trials": 16,
+      "max_bytes": 6536,
+      "before": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "f1e38dce4685066ddabfb16dc653fa3856c8a41ea7e3e432d4a7a61ba103eafe"
+      },
+      "after": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "f1e38dce4685066ddabfb16dc653fa3856c8a41ea7e3e432d4a7a61ba103eafe"
+      }
+    },
+    {
+      "language": "python",
+      "protocol": "messages",
+      "trials": 16,
+      "max_bytes": 6417,
+      "before": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "65ac5c4cd249465a7f25e176348b76b14e0c38522b66db89d1a07d587d5a81f9"
+      },
+      "after": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "65ac5c4cd249465a7f25e176348b76b14e0c38522b66db89d1a07d587d5a81f9"
+      }
+    },
+    {
+      "language": "python",
+      "protocol": "responses",
+      "trials": 16,
+      "max_bytes": 6557,
+      "before": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "c2ba7043b0f4b2bcbed33ae8b4a7b9a902f555cc0d200735f31b5a2a3f673bc1"
+      },
+      "after": {
+        "first": 16,
+        "visible": 16,
+        "sha256": "c2ba7043b0f4b2bcbed33ae8b4a7b9a902f555cc0d200735f31b5a2a3f673bc1"
+      }
+    }
+  ]
+}

@@ -107,14 +107,14 @@ def _modules(paths, check):
     return modules
 
 
-def rank_imports(paths, links, anchors, check):
+def rank_imports(paths, links, anchors, check, *, additional=()):
     """Resolve against scan results only. Cache neither workspace paths nor task-specific edges."""
     modules = _modules(paths, check)
     references = defaultdict(set)
     neighbors = set()
-    for caller, rows in links.items():
+    for caller in paths:
         parent = tuple(caller.split("/")[:-1])
-        for level, module, name in rows:
+        for level, module, name in links.get(caller, ()):
             check()
             if level > len(parent):
                 continue
@@ -122,8 +122,12 @@ def rank_imports(paths, links, anchors, check):
             target = modules.get(prefix + (tuple(module.split(".")) if module else ()))
             if target and target != caller:
                 references[target, name].add(caller)
-                if caller in anchors:
-                    neighbors.add(target)
+    for caller, target, name in additional:
+        references[target, name].add(caller)
+    for (target, _), callers in references.items():
+        check()
+        if callers & anchors:
+            neighbors.add(target)
     result = {}
     for key, callers in references.items():
         check()

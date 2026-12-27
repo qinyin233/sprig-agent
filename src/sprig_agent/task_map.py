@@ -6,6 +6,7 @@ from math import log2
 import re
 
 from .imported_calls import rank_imports
+from .script_links import LANGUAGES as SCRIPT_LANGUAGES, references as script_references
 from .syntax import IndexUnavailable
 
 
@@ -26,6 +27,11 @@ def _parts(value):
 
 def _leaf(name):
     return name.replace("::", ".").rsplit(".", 1)[-1].removeprefix("r#")
+
+
+def _target(language, name):
+    # A .tsx caller can name the same declaration via .js, .ts or .tsx.
+    return ("javascript" if language in SCRIPT_LANGUAGES else language, name)
 
 
 @dataclass(slots=True)
@@ -60,6 +66,7 @@ class TaskMap:
         self.pending = set()
         self.call_sources = None
         self.python_paths = ()
+        self.script_paths = ()
         self.related_only = related_only
         # An opt-in request hint always ranks a subset, even for a tiny project.
         self.overflow = related_only
@@ -102,7 +109,7 @@ class TaskMap:
                         or len(shared) >= 2 and shared & self.code_words):
                     continue
                 symbol = {"name": symbol["name"], "line": symbol["line"]}
-            self.candidates.append(_Candidate(path, symbol, len(symbols), (language, name), priority, relevance))
+            self.candidates.append(_Candidate(path, symbol, len(symbols), _target(language, name), priority, relevance))
         if len(self.candidates) > MAX_CANDIDATES * 2:
             self._trim()
 
@@ -151,6 +158,7 @@ class TaskMap:
         if len(self.sources) < 2:
             self.call_sources.clear()
         self.python_paths = tuple(path for path, (language, _) in self.sources.items() if language == "python")
+        self.script_paths = tuple(path for path, (language, _) in self.sources.items() if language in SCRIPT_LANGUAGES)
         self.sources.clear()
         self.pending.clear()
         return complete
@@ -175,7 +183,7 @@ class TaskMap:
                     imports[path] = links
                 for name in sites:
                     self.check()
-                    key = language, name
+                    key = _target(language, name)
                     if key in names:
                         counts[key] += 1
                         if (path, key) in targets:
@@ -183,14 +191,15 @@ class TaskMap:
         return {(path, key): counts[key] - int((path, key) in local) for path, key in targets}, imports
 
     def _disambiguate(self, ranked, imports, frequency):
-        """Only permute slots already assigned to equally relevant, same-name Python definitions."""
+        """Only permute slots already assigned to equally relevant, same-name definitions."""
         if not imports:
             return
         groups = {}
-        anchors = {path for path in self.python_paths if path.rsplit("/", 1)[-1].casefold() in self.qualified}
+        anchors = {path for path in (*self.python_paths, *self.script_paths)
+                   if path.rsplit("/", 1)[-1].casefold() in self.qualified}
         for i, row in enumerate(ranked):
             self.check()
-            if not row.target or row.target[0] != "python":
+            if not row.target or row.target[0] not in {"python", "javascript"}:
                 continue
             if frequency[row.target] == 1:
                 if row.exact >= 2:
@@ -199,7 +208,8 @@ class TaskMap:
                 groups.setdefault((row.target, row.exact, row.relevance), []).append(i)
         if not groups:
             return
-        weights = rank_imports(self.python_paths, imports, anchors, self.check)
+        edges = script_references(self.script_paths, imports, self.check)
+        weights = rank_imports(self.python_paths, imports, anchors, self.check, additional=edges)
         for positions in groups.values():
             self.check()
             if len(positions) < 2:

@@ -48,6 +48,38 @@ uv run --locked python -I -B scripts/benchmark-task-map.py --click ./click-pinne
 
 一般地图不返回源码和 `read_id`。例如从地图得知 `Service.get` 在 `src/service.py` 后，可用 `read_file(path="src/service.py", symbol="Service.get")` 核对正文，或用[带源码的调用查询](call-sites.md)检查用法。修改仍需当前版本和新的批准。
 
+## JS 和 TS 怎样区分同名实现
+
+假设 `legacy.ts` 和 `current.ts` 都定义了 `parseEntry`。下列代码把实际调用和声明隔开了两层。
+
+```ts
+// api/index.ts
+export {parseEntry as read} from "../current.js"
+
+// app.tsx
+import {read as load} from "./api"
+load(input)
+```
+
+运行 `/map --task 修复 app.tsx 使用的 parseEntry`。需要排序时，Sprig 把相同任务相关度的 `current.ts` 排到 `legacy.ts` 前。代码地图也识别具名导入、默认导出、命名空间调用、`new` 和 JSX 组件引用。显式指定 `legacy.parseEntry` 的优先级更高。完整地图和带 `query` 的查询独立于此排序。
+
+Sprig 只在本次获准扫描的文件中查找匹配的导出，不读取额外路径或加载项目。可以匹配显式后缀、省略后缀和目录入口 `index`。源文件 `.ts`、`.tsx`、`.mts` 和 `.cts` 也能匹配相应的编译输出后缀。如果同时看到 `current.js` 和 `current.ts`，该导入无法唯一确定实现，就沿用普通排序。
+
+这里使用语法线索。每个文件最多处理 256 个导入与导出名、128 个调用目标，最多追踪四次具名转导出。目录层级、名称长度和索引总量另有上限。纯类型导入、局部遮蔽、动态路径、星号转导出、包名和 CommonJS `require` 不提供这些排序线索。未解析 tsconfig、构建别名或运行时绑定。缓存保存相对模块名的摘要与有限的标识符，重新查询按当前文件路径和可见范围重新匹配。组件线索只参与排名。
+
+### 2026-12-27 复验
+
+[固定回复脚本](../scripts/benchmark-import-links.py)在六个同名模块中轮换目标，包含直接、别名、命名空间导入、具名转导出、跨一个中间模块调用以及 JS 和 TSX 的组件。三协议各测首轮地图 512 字节、工具结果 256 字节两种入口。冷查询和重复查询的结果与请求大小一致才记一次。下表的分数代表目标排第一的组合数。[原始计数与源码摘要](benchmarks/script-links-20261227.json)
+
+| 文件 | 原排序 | 加入导入线索 |
+| --- | ---: | ---: |
+| JavaScript | 36/72 | 72/72 |
+| TypeScript | 30/60 | 60/60 |
+| TSX | 36/72 | 72/72 |
+| Python 回归 | 48/48 | 48/48 |
+
+复验示例为 `uv run --locked python -I -B scripts/benchmark-import-links.py --language tsx --protocol messages`。更换语言和协议可复查其他组合。测试使用本地固定响应，只衡量代码位置能否进入有限上下文。
+
 ## 两个 Python 文件都有同名函数时
 
 假设 `alpha.py` 和 `omega.py` 都定义了 `parse_entry`，`jobs.py` 里有以下代码。

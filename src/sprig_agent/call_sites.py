@@ -97,7 +97,7 @@ def _tree_target(node, raw, check_cancelled, depth=0):
     return [], False
 
 
-def tree_calls(root, raw, declarations, check_cancelled):
+def tree_calls(root, raw, declarations, check_cancelled, *, observer=None):
     calls, pending, visited, unresolved = [], [root], 0, False
     while pending:
         check_cancelled()
@@ -105,6 +105,8 @@ def tree_calls(root, raw, declarations, check_cancelled):
         visited += 1
         if visited > MAX_NODES:
             raise IndexUnavailable("call traversal exceeds index limit")
+        if observer is not None:
+            observer.observe(node)
         if node.type in CALL_NODES:
             target = (node.child_by_field_name("function") or node.child_by_field_name("constructor")
                       or node.child_by_field_name("type") or node.child_by_field_name("name"))

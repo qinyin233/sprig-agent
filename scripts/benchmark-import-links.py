@@ -32,6 +32,33 @@ def fixtures():
             yield pattern, task, f"src/pkg/{selected}.py", files
 
 
+def script_fixtures(language):
+    suffix = {"javascript": "js", "typescript": "ts", "tsx": "tsx"}[language]
+    for selected in ("alpha", "omega"):
+        for pattern, direct in (
+            ("direct", f"import {{ parse_entry }} from './{selected}.js'; parse_entry(1)"),
+            ("alias", f"import {{ parse_entry as load }} from './{selected}'; load(1)"),
+            ("namespace", f"import * as api from './{selected}'; api.parse_entry(1)"),
+            ("reexport", "import {read} from './api'; read(1)"),
+            ("component", f"import {{parse_entry as Item}} from './{selected}'; const view = <Item />"),
+            ("indirect", f"import {{ parse_entry }} from './{selected}'; export function process() {{return parse_entry(1)}}"),
+        ):
+            if pattern == "component" and language == "typescript":
+                continue
+            files = {f"src/pkg/{name}.{suffix}": "export function parse_entry(value) {return value}\n"
+                     for name in ("alpha", "beta", "delta", "gamma", "omega", "sigma")}
+            entry = f"src/pkg/jobs.{suffix}"
+            files[entry] = direct
+            if pattern == "reexport":
+                files[f"src/pkg/api/index.{suffix}"] = f"export {{parse_entry as read}} from '../{selected}'"
+            if pattern == "indirect":
+                files[entry] = "import { process } from './worker.js'; process()"
+                files[f"src/pkg/worker.{suffix}"] = direct
+                other = "alpha" if selected == "omega" else "omega"
+                files["other.mjs"] = f"import {{parse_entry}} from './src/pkg/{other}'; parse_entry(0)"
+            yield pattern, f"Find parse_entry called by jobs.{suffix}", f"src/pkg/{selected}.{suffix}", files
+
+
 def trial(root, task, wanted, protocol, initial):
     mode = {"task_map_bytes": 512} if initial else {"max_output": 256}
     run = probe.first_request if initial else probe.measure
@@ -48,9 +75,10 @@ def trial(root, task, wanted, protocol, initial):
             "first": locations[:1] == [wanted], "visible": wanted in locations}
 
 
-def measure(protocol):
+def measure(protocol, language="python"):
     results = []
-    for pattern, task, wanted, files in fixtures():
+    cases = fixtures() if language == "python" else script_fixtures(language)
+    for pattern, task, wanted, files in cases:
         with tempfile.TemporaryDirectory(prefix="map-links-") as folder:
             root = Path(folder).resolve()
             for name, text in files.items():
@@ -67,7 +95,9 @@ def measure(protocol):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--language", choices=("python", "javascript", "typescript", "tsx"), default="python")
     parser.add_argument("--protocol", choices=("chat_completions", "messages", "responses"),
                         default="chat_completions")
     args = parser.parse_args()
-    print(json.dumps({"protocol": args.protocol, "results": measure(args.protocol)}, indent=2))
+    print(json.dumps({"protocol": args.protocol, "language": args.language,
+                      "results": measure(args.protocol, args.language)}, indent=2))

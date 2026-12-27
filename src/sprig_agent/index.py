@@ -156,7 +156,7 @@ class SymbolIndex:
         else:
             # The task map needs only distinct names. Keep full locations in
             # their separate cache exclusively for explicit call-site queries.
-            sites = self.syntax.parse(text, language, check_cancelled, calls=True)
+            sites = self.syntax.parse(text, language, check_cancelled, calls=True, imports=links)
             names = sorted({row["name"] for row in sites["calls"]}) if sites else []
         check_cancelled()
         if imports is not None:
