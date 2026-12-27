@@ -5,6 +5,7 @@ from inspect import Parameter, Signature
 from itertools import chain
 
 from .python_imports import References, changed_references
+from .python_repeats import call_pairs, repeated_pairs
 
 
 MAX_DECLARATIONS = 512
@@ -264,6 +265,7 @@ class EditReview:
         self.before = {} if creating else None
         self.references = References({}, {}) if creating else None
         self.docs = {}
+        self.calls = None
         self.report = None
 
     def observe(self, tree):
@@ -273,16 +275,18 @@ class EditReview:
                 self.before = current
                 self.references = References.collect(tree, self.check)
                 self.docs = _documented_scopes(tree, self.check)
+                self.calls = call_pairs(tree, self.check)
             else:
                 references = References.collect(tree, self.check)
                 removed, unresolved = changed_references(self.references, references, self.check)
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
-                self.report = compare(self.before, current, self.check, removed, unresolved, embedded)
+                repeated = repeated_pairs(self.calls, call_pairs(tree, self.check)) if self.calls else []
+                self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated)
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
 
-def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=()):
+def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=()):
     if before is None or after is None:
         return None
     changes = []
@@ -314,13 +318,13 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns or unresolved or embedded):
+    if not (changes or removed or returns or unresolved or embedded or repeated):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Prefer a mix of regression types even during a broad cleanup.
-    changes = [*embedded[:1], *removed[:1], *returns[:1], *unresolved[:1], *changes,
-               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:]]
+    changes = [*embedded[:1], *removed[:1], *returns[:1], *unresolved[:1], *repeated[:1], *changes,
+               *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:]]
     advice = []
     if embedded:
         advice.append("Check indentation and closing quotes. A header inside a docstring defines nothing.")
@@ -330,6 +334,8 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         advice.append("Check whether a previously valid path now returns None.")
     if unresolved:
         advice.append("New unbound references. Check definitions, renamed parameters and calls at the listed lines.")
+    if repeated:
+        advice.append("A pair of calls now occurs twice in one block. Check for an unintended repeated effect.")
     if not advice:
         advice.append("Check direct calls, keyword arguments and defaults against the requested contract.")
     return {"changes": changes[:MAX_CHANGES], "omitted": max(0, len(changes) - MAX_CHANGES),
@@ -340,6 +346,10 @@ def summary(review):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["change"] == "repeated_calls":
+            labels.append(f"L{item['line']}-{item['end_line']} and L{item['other_line']}-{item['other_end_line']} "
+                          "repeat the same calls (check intent)")
+            continue
         if item["change"] == "inside_docstring":
             labels.append(f"L{item['line']} {item['kind']} header inside a docstring (not defined)")
             continue

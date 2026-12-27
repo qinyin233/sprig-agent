@@ -1,4 +1,4 @@
-"""Locate a visible failed checkpoint followed only by settled foreground probes."""
+"""Bind visible failed checks to approved edits and their follow-up observations."""
 
 from .context import failed_checks
 from .context_edits import MAX_ARGUMENT_CHARS, MAX_RECEIPT_CHARS, completed_paths
@@ -45,28 +45,13 @@ def checked_targets(config, messages, failures, renewed, check_cancelled):
                     or result.get("command_changes") or not isinstance(result.get("output"), str)):
                 return ()
             probes += 1
-    if not probes or not end or not application_origin(tail[end - 1]):
+    if not probes:
         return ()
-    # The application notice follows one pair per independently approved check.
-    end -= 1
-    start = end - 2 * len(checks)
-    if start < 2 or any(tail[i].get("sprig_check") != "edit-check" for i in range(start, end, 2)):
-        return ()
-    phase = tail[start:end]
-    visible = {phase[i]["tool_call_id"] for i, _, _ in failed_checks(config, phase)}
-    if not failures or visible != failures:
-        return ()
-
-    _, edits = _batch(tail, start)
     targets = []
-    for call, row in edits:
+    for call, row in _failed_edits(config, tail, end, failures):
         check_cancelled()
-        function = call["function"]
-        name = function["name"]
-        args = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
-        result = historical_object(row.get("content"), MAX_RECEIPT_CHARS)
-        if name not in ("edit_lines", "edit_file", "patch_files") or not completed_paths(
-                name, args, result, check_cancelled):
+        result = _completed(call, row.get("content"), check_cancelled)
+        if not result:
             return ()
         for receipt in result.get("files", [result]):
             path, digest = receipt["path"], receipt.get("sha256")
@@ -75,3 +60,64 @@ def checked_targets(config, messages, failures, renewed, check_cancelled):
                 return ()
             targets.append((path, digest, current[0]))
     return tuple(targets)
+
+
+def reviewed_target(config, messages, failures, shown, check_cancelled):
+    """A fresh local warning must have fit beside this exact single edit receipt."""
+    tail = messages[-MAX_RESUME_MESSAGES:]
+    edits = _failed_edits(config, tail, len(tail), failures)
+    if len(edits) != 1:
+        return ()
+    (call, _), = edits
+    original = shown.get(call["id"])
+    if not original or call["function"]["name"] not in ("edit_lines", "edit_file"):
+        return ()
+    result = _completed(call, original, check_cancelled)
+    if not result or not valid_read_id(result.get("read_id")) or not isinstance(result.get("sha256"), str):
+        return ()
+    return ((result["path"], result["sha256"], result["read_id"]),)
+
+
+def _failed_edits(config, tail, end, failures):
+    if not end or not application_origin(tail[end - 1]):
+        return ()
+    # The application notice follows one pair per independently approved check.
+    end -= 1
+    start = end - 2 * len(config.fixed_checks())
+    if start < 2 or any(tail[i].get("sprig_check") != "edit-check" for i in range(start, end, 2)):
+        return ()
+    phase = tail[start:end]
+    visible = {phase[i]["tool_call_id"] for i, _, _ in failed_checks(config, phase)}
+    if not failures or visible != failures:
+        return ()
+
+    _, edits = _batch(tail, start)
+    return edits
+
+
+def _completed(call, content, check_cancelled):
+    function = call["function"]
+    name = function["name"]
+    args = historical_object(function.get("arguments"), MAX_ARGUMENT_CHARS)
+    result = historical_object(content, MAX_RECEIPT_CHARS)
+    if not args or not result or name not in ("edit_lines", "edit_file", "patch_files"):
+        return None
+    if "added_line_endings" in result:
+        # Accept only the precise separator adjustment shown at approval.
+        # A malformed or incomplete receipt must never enable a repair.
+        added = result.pop("added_line_endings")
+        edits = args.get("edits")
+        if (name != "edit_lines" or not isinstance(edits, list) or not isinstance(added, dict)
+                or set(added) != {"eol", "edits"} or added["eol"] not in ("LF", "CRLF", "CR")
+                or not isinstance(added["edits"], list) or not 1 <= len(added["edits"]) <= 32):
+            return None
+        previous = 0
+        for number in added["edits"]:
+            if type(number) is not int or not previous < number <= len(edits):
+                return None
+            edit = edits[number - 1]
+            text = edit.get("new") if isinstance(edit, dict) else None
+            if not isinstance(text, str) or not text or text.endswith(("\n", "\r")):
+                return None
+            previous = number
+    return result if completed_paths(name, args, result, check_cancelled) else None

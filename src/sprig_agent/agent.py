@@ -20,7 +20,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
-from .probe_repair import checked_targets
+from .probe_repair import checked_targets, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .planning import TaskPlan
 from .revisions import (EDIT_FORMAT_FAILURES, MAX_RESUME_READS, CommandReads, ReadVersions, command_settled,
@@ -1195,7 +1195,18 @@ class Agent:
             self._show_edit_reads(messages, report, schemas, recovering_output=recovering_output, step=step,
                                   position=advice_position)
             check_reads = self._show_check_locations(messages, report, schemas, records=records, prompt_end=prompt_end)
-            self._show_api_reviews(messages, report, schemas)
+            reviewed = self._show_api_reviews(messages, report, schemas)
+            if (step == self.config.max_steps and reviewed and self._repair_batch and not check_reads
+                    and not self.config.check_source_paths and self.baseline_status == "failed"
+                    and not resume_reads and not self.had_rejected_action and not recovering_output):
+                target = reviewed_target(self.config, messages, self._repair_batch.failures,
+                                         reviewed, self._check_cancelled)
+                if target:
+                    focused = self._focus_repair(messages, report, check_reads=target,
+                                                 reviewed=True, position=advice_position)
+                    if focused:
+                        report["focused_repair"] = report["review_repair"] = True
+                        return focused
         if defer_patch and isinstance(self.tools, Tools):
             reads = (*reference_reads, *check_reads)
             if (step == self.config.max_steps and check_reads and not recovering_output
@@ -1221,7 +1232,7 @@ class Agent:
         return schemas
 
     def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
-                      check_reads=(), reference_reads=(), probe_reads=(), position=None):
+                      check_reads=(), reference_reads=(), probe_reads=(), position=None, reviewed=False):
         """Reserve a checked repair opportunity after investigation or repeated inspection."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
                 or self.tools.jobs.unsettled()):
@@ -1246,7 +1257,9 @@ class Agent:
                                            additional=chain(check_reads, probe_reads, reference_reads))
         rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
-        if after_investigation:
+        if reviewed:
+            rows = [row for row in rows if row["read_id"] == check_reads[0][2]]
+        elif after_investigation:
             # A command can change any file. Earlier handles and renewed summaries
             # cannot substitute for a complete source window read after it exited.
             complete = {identity for (_, _, identity), _ in visible_read_ranges(
@@ -1304,7 +1317,11 @@ class Agent:
             opening = ("\nFinal response. The check excerpts are already inspected. "
                        "No further tool results can reach you this run. " if check_reads else
                        "\nFinal response after investigation. ")
-            if after_investigation:
+            if reviewed:
+                opening = ("\nFinal response. Review the failed edit check and the Python warning on the approved "
+                           "change. The warning is a clue, not proof of the cause. Verify the changed lines and "
+                           "any unchanged code following them. No further tool results can reach you this run. ")
+            elif after_investigation:
                 opening = ("\nFinal response after investigation and a command. The original check failed before "
                            "the command. Only source read again since then was verified. "
                            "No further tool results can reach you this run. ")
@@ -1560,8 +1577,9 @@ class Agent:
 
     def _show_api_reviews(self, messages, report, schemas):
         pending, self._api_reviews = self._api_reviews, {}
+        shown = {}
         if not pending or not any(schema["function"]["name"] == "read_file" for schema in schemas):
-            return
+            return shown
         for index in reversed(range(len(messages))):
             self._check_cancelled()
             row = messages[index]
@@ -1569,10 +1587,15 @@ class Agent:
                 break
             if row["role"] == "tool" and row["tool_call_id"] in pending:
                 original, candidate = pending.pop(row["tool_call_id"])
-                if row["content"] == original:
-                    self._fit_tool_observations(messages, report, schemas, {index: candidate})
+                if (row["content"] == original
+                        and self._fit_tool_observations(messages, report, schemas, {index: candidate})):
+                    changes = candidate.get("python_api_review", {}).get("changes", ())
+                    if any(item.get("change") in ("repeated_calls", "inside_docstring", "unresolved", "final_return_removed")
+                           or item.get("kind") == "import" for item in changes):
+                        shown[row["tool_call_id"]] = original
                 if not pending:
                     break
+        return shown
 
     def _show_check_locations(self, messages, report, schemas, *, records=None, prompt_end=None):
         if (not self.config.checks or not isinstance(self.tools, Tools)
@@ -1961,6 +1984,10 @@ class Agent:
                 focus_reason = "probe_repair"
                 self.emit("[budget] Final response after a diagnostic. Review the earlier failed check. "
                           "Propose supported edits or explain the remaining gaps.")
+            elif report.get("review_repair"):
+                focus_reason = "check_repair"
+                self.emit("[budget] Last response after a failed check. Review the Python warning and propose "
+                          "a supported correction or explain the missing evidence.")
             elif report.get("focused_repair"):
                 focus_reason = "check_repair"
                 self.emit("[budget] Last response after a failed check. Review the attached source and "
@@ -2241,7 +2268,7 @@ class Agent:
         if read_owner and self.config.check_after_edit and failures and checks_settled and scope_stable:
             batch = _RepairBatch(*read_owner, revision, frozenset(failures), before)
             if ((baseline or after_edit or can_repair) and self._step + 1 == self.config.max_steps
-                    and self.config.check_source_paths):
+                    and (self.config.check_source_paths or (after_edit and self._api_reviews))):
                 self._repair_batch = batch
             elif after_edit and self._step + 1 < self.config.max_steps:
                 self._failed_edit = batch

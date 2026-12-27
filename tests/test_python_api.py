@@ -169,6 +169,60 @@ class ApiReviewTests(unittest.TestCase):
         self.config = Config(self.root, "fixture", proxy="direct", max_steps=4)
         self.args = {"path": self.module.name, "old": self.old, "new": self.new}
 
+    def test_new_repeated_call_pair_reports_both_spans_without_source(self):
+        header = "def show(items):\n"
+        original = '    print("internal marker")\n    print("separator".upper())\n'
+        variant = '    print( "internal marker" )  # first banner\n    print(\n        "separator".upper()\n    )\n'
+        loop = "    for item in items:\n        print(item)\n"
+        self.module.write_bytes((header + original + loop).encode())
+        provider = ScriptedProvider([call("edit", "edit_file", {
+            "path": "lib.py", "old": original, "new": variant + loop + original}), response()])
+        terminal = []
+        with closing(Tools(self.config, lambda _: True)) as tools:
+            history, _ = Agent(self.config, provider, tools, terminal.append).run("Update the report")
+        self.assertEqual(self.module.read_bytes(), (header + variant + loop + original + loop).encode())
+        receipt = json.loads(provider.calls[1][-1]["content"])
+        self.assertEqual(receipt["syntax"]["after"]["status"], "parsed")
+        repeated, = receipt[KEY]["changes"]
+        self.assertEqual(repeated, {"kind": "call_pair", "change": "repeated_calls", "line": 2, "end_line": 5,
+                                    "other_line": 8, "other_end_line": 9})
+        notice = next(line for line in terminal if line.startswith(MARKER))
+        self.assertIn("L2-5", notice)
+        self.assertIn("L8-9", notice)
+        for text in ("items", "show", "print", "marker", "separator", "first banner"):
+            self.assertNotIn(text, notice + json.dumps(receipt[KEY]))
+        self.assertNotIn(KEY, json.dumps(history))
+
+    def test_preexisting_repetition_distinct_branches_and_single_calls_are_ignored(self):
+        from sprig_agent.python_api import EditReview
+
+        pair = '    print("heading")\n    print("body")\n'
+        header = "def emit(item):\n"
+        old = header + pair
+        for before, after in (
+                (old + pair, old + "    # other edit\n" + pair),
+                (old, old + '    print("heading")\n'),
+                (old, old + '    print("heading")\n    print("other")\n'),
+                (old, "def emit(item):\n    if item:\n        print('heading')\n        print('body')\n"
+                      "    else:\n        print('heading')\n        print('body')\n"),
+                (old, old + "    if item:\n        print('heading')\n        print('body')\n"),
+                (old, old + "    pass\n" * 65 + pair),
+                (old, old + '    """print("heading")\n    print("body")"""\n')):
+            with self.subTest(body=after):
+                review = EditReview(lambda: None, creating=False)
+                review.observe(ast.parse(before))
+                review.observe(ast.parse(after))
+                self.assertIsNone(review.report)
+
+    def test_large_call_list_falls_back_to_other_reviews(self):
+        from sprig_agent.python_api import EditReview
+
+        body = "".join(f"    print({i})\n" for i in range(1600))
+        review = EditReview(lambda: None, creating=False)
+        review.observe(ast.parse("def f(one):\n" + body))
+        review.observe(ast.parse("def f(two):\n" + body + "    print(1)\n    print(2)\n"))
+        self.assertEqual([row["change"] for row in review.report["changes"]], ["signature_changed"])
+
     def test_deleted_import_points_to_surviving_load_without_disclosing_names(self):
         first = "from private_backend import Halt as PrivateStop\n"
         body = "def stop():\n    raise PrivateStop(0)\n"

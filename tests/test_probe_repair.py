@@ -248,3 +248,23 @@ class ProbeRepairTests(unittest.TestCase):
         edit_call = next(row for row in changed if row.get("tool_calls", [{}])[0].get("id") == "first")
         edit_call["tool_calls"][0]["function"]["arguments"] = '{"context_elided":true}'
         self.assertFalse(targets(changed))
+        # A separately reviewed missing line separator is a valid receipt
+        # only for the exact line edit that lacked a trailing newline.
+        adjusted = json.loads(json.dumps(original))
+        first = next(row for row in adjusted if row.get("tool_calls", [{}])[0].get("id") == "first")
+        function = first["tool_calls"][0]["function"]
+        arguments = json.loads(function["arguments"])
+        entry, = arguments["edits"]
+        entry["new"] = entry.pop("lines")[0]
+        function["arguments"] = json.dumps(arguments)
+        receipt = next(row for row in adjusted if row.get("tool_call_id") == "first")
+        for endings in (True, {"edits": [], "eol": "LF"}, {"edits": [1], "eol": "other"},
+                        {"edits": [1, 1], "eol": "LF"}, {"edits": [True], "eol": "LF"},
+                        {"edits": [2], "eol": "LF"}, {"edits": [1], "eol": "LF", "unknown": True}):
+            receipt["content"] = json.dumps({**seen, "added_line_endings": endings})
+            self.assertFalse(targets(adjusted))
+        receipt["content"] = json.dumps({**seen, "added_line_endings": {"edits": [1], "eol": "LF"}})
+        self.assertEqual(targets(adjusted), targets(original))
+        entry["new"] += "\n"
+        function["arguments"] = json.dumps(arguments)
+        self.assertFalse(targets(adjusted))
