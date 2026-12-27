@@ -1,0 +1,320 @@
+{
+  "scope": "Independent verification on disposable repository snapshots. Phase counts and identical fixture hashes do not imply an overall ranking. Approval waiting is excluded from active_ms. HTTP elapsed_ms is measured separately.",
+  "provider": "USTC",
+  "wire_api": "chat_completions",
+  "host": "Windows",
+  "source_trees": {
+    "a5a9cd6b3781": {
+      "tree": "a5a9cd6b3781558514caf10b1631287959e37ee6",
+      "tar_sha256": "a21044259ab66d78321c606b39413819825e695663072ecaca1dff5ad3ce6b3b",
+      "commit": "d80ad4bb22f4b6dc6df0b9f03f29dcab14a3606e"
+    },
+    "b76ae10c1a65": {
+      "tree": "b76ae10c1a65eae61e39c3f6233d0ed9c7cc7fe1",
+      "tar_sha256": "7a5d97648f609d4a87604158e2a9598524563ec3292305852626f75a69dcf816",
+      "commit": "63f84c8cdf3ab3c3f874b4a430ff71936d326bac"
+    }
+  },
+  "tasks": {
+    "commander": {
+      "repository": "tj/commander.js",
+      "protocol": 1,
+      "base_commit": "97411c66e29260bff2a0de6c73185336ad6fd7fa",
+      "base_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+      "acceptance_commit": "1536d5bb9da38d1d94926aedfa31c8ece1f7dce5",
+      "acceptance_snapshot_sha256": "b110b9b87c5dece04898a4e1fc1aa639483e8394cb017cb4255f0b0f44b07d89",
+      "collection_sha256": "0f1520bfcd44bbfa2e3243e29a77573f811e6deb75f94b22416f603e9f155380",
+      "comparison_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "task_sha256": "2118a16e15c53e303dcfbb6284f314d6cc680bfed143f6410bd597f32b02e76e",
+      "fixture_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+      "checks_sha256": "117cb39d2ecb75ce5a3685bcdf33b44fcfaf99b7bd3eebe1de434e0d5412326f",
+      "python": "3.12.12",
+      "trials": [
+        {
+          "trial": "commanderSprig1",
+          "candidate": "a5a9cd6b3781",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T09:41:22.250224+00:00",
+          "outcome": "acceptance_passed",
+          "client_accepted": true,
+          "post_check": {
+            "status": "passed",
+            "checks_passed": 66,
+            "collected": 66,
+            "skipped": 0,
+            "node": "v24.11.1",
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 7,
+            "request_bytes": 460412,
+            "response_bytes": 25415,
+            "elapsed_ms": 117944.913,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 102379,
+            "measured_tokens": {
+              "prompt_tokens": 125942,
+              "completion_tokens": 5323,
+              "total_tokens": 131265
+            },
+            "http_statuses": [
+              200,
+              200,
+              200,
+              200,
+              200,
+              200,
+              200
+            ],
+            "timeouts": 0,
+            "token_subsets": {
+              "cache_read_input_tokens": 1920,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 2738
+            }
+          },
+          "active_ms": 140416.568,
+          "approvals": {
+            "requests": 6,
+            "accepted": 6,
+            "rejected": 0,
+            "wait_ms": 39832.17
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "read_file",
+            "read_file",
+            "grep",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "glob",
+            "read_file",
+            "read_file",
+            "grep",
+            "edit_lines",
+            "edit_lines",
+            "edit_lines",
+            "run",
+            "run"
+          ],
+          "verifier_sha256": "97af4397ae1cadddd18adbb91465109fbf918c441916279000296514284e50bc",
+          "runner_sha256": "5065d30a63eb4e26c657415b9d68a457e17cfb72f6fb9b361592fb51e705b073",
+          "work": {
+            "inspection_rounds": 3,
+            "inspection_calls": 7,
+            "command_proposals": 0,
+            "approved_commands": 0,
+            "first_edit_step": 4,
+            "first_change_step": 6,
+            "edit_proposals": 9,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        },
+        {
+          "trial": "commanderMini1",
+          "candidate": "a5a9cd6b3781",
+          "client": "mini",
+          "recorded_at_utc": "2026-12-27T09:49:07.630661+00:00",
+          "outcome": "limits_exceeded",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 57,
+            "collected": 66,
+            "skipped": 0,
+            "node": "v24.11.1",
+            "unlisted_failures": 0
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 492586,
+            "response_bytes": 15816,
+            "elapsed_ms": 61821.043,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 126990,
+            "measured_tokens": {
+              "prompt_tokens": 145435,
+              "completion_tokens": 2559,
+              "total_tokens": 147994
+            },
+            "http_statuses": [
+              200,
+              200,
+              200,
+              200,
+              200,
+              200,
+              200,
+              200
+            ],
+            "timeouts": 0,
+            "token_subsets": {
+              "cache_read_input_tokens": 107520,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 1402
+            }
+          },
+          "active_ms": 98002.222,
+          "approvals": {
+            "requests": 16,
+            "accepted": 16,
+            "rejected": 0,
+            "wait_ms": 327752.721
+          },
+          "tools": [
+            "baseline",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash",
+            "bash"
+          ],
+          "verifier_sha256": "97af4397ae1cadddd18adbb91465109fbf918c441916279000296514284e50bc",
+          "runner_sha256": "5065d30a63eb4e26c657415b9d68a457e17cfb72f6fb9b361592fb51e705b073",
+          "mini_version": "2.4.6"
+        }
+      ]
+    },
+    "click-command-suggestions": {
+      "repository": "pallets/click",
+      "protocol": 1,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2",
+      "python": "3.12.12",
+      "trials": [
+        {
+          "trial": "clickFresh",
+          "candidate": "b76ae10c1a65",
+          "client": "sprig",
+          "recorded_at_utc": "2026-12-27T09:12:10.600916+00:00",
+          "outcome": "not_completed",
+          "client_accepted": false,
+          "post_check": {
+            "status": "failed",
+            "checks_passed": 640,
+            "collected": 642,
+            "skipped": 0,
+            "public_exception_contract": true
+          },
+          "verifier_intact": true,
+          "http": {
+            "attempts": 8,
+            "request_bytes": 407622,
+            "response_bytes": 32528,
+            "elapsed_ms": 158108.854,
+            "output_limit_errors": 0,
+            "largest_request_bytes": 73774,
+            "measured_tokens": {
+              "prompt_tokens": 111858,
+              "completion_tokens": 6724,
+              "total_tokens": 118582
+            },
+            "http_statuses": [
+              200,
+              200,
+              200,
+              200,
+              200,
+              200,
+              200,
+              200
+            ],
+            "timeouts": 0,
+            "token_subsets": {
+              "cache_read_input_tokens": 10752,
+              "cache_creation_input_tokens": null,
+              "reasoning_output_tokens": 4435
+            }
+          },
+          "active_ms": 189291.864,
+          "approvals": {
+            "requests": 7,
+            "accepted": 7,
+            "rejected": 0,
+            "wait_ms": 92534.586
+          },
+          "tools": [
+            "run",
+            "read_file",
+            "grep",
+            "grep",
+            "read_file",
+            "grep",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "read_file",
+            "grep",
+            "grep",
+            "edit_lines",
+            "run",
+            "run",
+            "edit_lines",
+            "edit_lines",
+            "run"
+          ],
+          "verifier_sha256": "d0ffd6327c5b6473cfca8a8f3b08b950a5591e64a6cc5ba477f30eb6307d67f5",
+          "runner_sha256": "8596c87623273a94f87df7af9c3b295d50a13b6c56b33ef7728dc3bf04b728be",
+          "work": {
+            "inspection_rounds": 5,
+            "inspection_calls": 12,
+            "command_proposals": 1,
+            "approved_commands": 1,
+            "first_edit_step": 6,
+            "first_change_step": 6,
+            "edit_proposals": 3,
+            "unoffered_calls": 0
+          },
+          "length_stops": 0
+        }
+      ]
+    }
+  },
+  "common": {
+    "model": "deepseek-flash-2",
+    "stream": false,
+    "check_before_task": true,
+    "baseline_status": "failed",
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "max_steps": 8,
+    "max_context_bytes": 131072,
+    "request_timeout_seconds": 120.0,
+    "command_timeout_seconds": 60.0
+  },
+  "sprig": {
+    "check_after_edit": true,
+    "task_map_bytes": 2048,
+    "syntax_guard": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "preserve_reasoning": true,
+    "deduplicate_reads": false,
+    "stable_prefix": false
+  }
+}

@@ -4,6 +4,8 @@
 
 ## 2026-12-27 的验证结果
 
+[Commander.js 组合任务](live-evaluation-commander-20261227.md)的独立验收为 Sprig 66/66、mini-SWE-agent 57/66。Sprig 的 HTTP 用时约 118 秒，对照约 62 秒。Click 的一次追加试验仍未完成。后续[离线回放](request-efficiency.md#发给模型的搜索结果)在同样的搜索命中上减少了 30.56% 的请求体字节，不能据此推算实际服务端耗时。
+
 [五个任务的同模型对照](live-evaluation-paired-20261227.md)固定了源码、同一任务的 Python 环境、验收和请求上限。Sprig 和 mini-SWE-agent 在 Flask 蓝图上同为 60/60，分别用了 3 次和 8 次模型请求。Flask 配置为 19/19 和 18/19，路由同为 5/9。Click 为 637/642 和 635/642。Requests 两端首轮都遇到传输错误，新工作区补测为 66/66 和 12/66。Sprig 补丁未保留异常的请求与响应，在新增了八项行为检查的 [v3](requests-task-benchmark.md) 中只能达到 66/74。
 
 Sprig 在配置和蓝图任务里用时较短，但在路由、Click 和 Requests 补测中发送了更多字节、耗费更长时间。各端完成的工作量不等，输入和输出 token、HTTP 秒、活动时间及批准次数分别记录。[开发期的其他尝试](live-evaluation-trials-20261227.md)显示同一模型在不同运行中能产生差异很大的结果。

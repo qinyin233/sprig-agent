@@ -282,6 +282,8 @@ Provider 保留最近 128 条进程内数值记录，累计计数独立保存；
 
 [三个仓库、五项任务的同模型对照](docs/live-evaluation-paired-20261227.md)列出了客户端退出状态、独立复验、请求用量与审批记录。Sprig 完成了 Flask 配置和蓝图任务，仍未完成路由与 Click。Requests 的一次补测通过 v2 全部 66 项，审查发现它丢失了异常的请求上下文，同一候选在 v3 为 66/74。[开发期观察](docs/live-evaluation-trials-20261227.md)和[更早的验收回放](docs/live-evaluation-requests-20261222.md)也保留原始统计。
 
+[Commander.js 同模型对照](docs/live-evaluation-commander-20261227.md)中，Sprig 在 7 次请求后通过 66/66，mini-SWE-agent 在 8 次请求后为 57/66。Sprig 的 HTTP 总用时较长。Click 的一次独立追加试验为 640/642。单次结果不能确定跨项目排名。
+
 ### 会话管理
 
 ```sh
