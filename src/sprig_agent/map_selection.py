@@ -89,6 +89,27 @@ def source_windows(symbol, calls, text, check_cancelled):
             limited = True
     if not ranges:
         return
+    # A matching import explains the local spelling but must never displace
+    # the declaration or caller. Try the unexpanded ranges on any overflow.
+    expanded = ranges
+    for call in calls:
+        check_cancelled()
+        if "import_line" not in call or not any(
+                a <= call["line"] and call.get("end_line", call["line"]) <= b for a, b in ranges):
+            continue
+        start = call["import_line"]
+        end = call.get("import_end_line", start)
+        if any(a <= start and end <= b for a, b in expanded):
+            continue
+        if len(expanded) < MAX_READ_RANGES and end - start < MAX_MAP_SOURCE_LINES:
+            merged = normalize_read_ranges([*expanded, [start, end]])
+            if sum(b - a + 1 for a, b in merged) <= MAX_MAP_SOURCE_LINES:
+                expanded = merged
+                continue
+        limited = True
+    if expanded != ranges:
+        yield expanded, metadata, limited
+        limited = True
     yield ranges, metadata, limited
 
     # Only measure lines on overflow. Drop large callers before small ones,
@@ -141,6 +162,7 @@ class Candidate:
 class MapSelection:
     def __init__(self, max_output, measure=encoded_size, *, include_calls=False, include_source=False):
         self.heap = []
+        self.groups = {}
         self.size = 0
         self.measure = measure
         self.include_calls = include_calls
@@ -159,7 +181,7 @@ class MapSelection:
             matches = []
             for symbol in record["symbols"]:
                 check_cancelled()
-                name = symbol["name"]
+                name = symbol.get("imported_name", symbol["name"])
                 if self.include_calls or self.include_source:
                     name = name.replace("::", ".").replace("r#", "")
                 score = max(path_score, match_score(name, query))
@@ -183,17 +205,36 @@ class MapSelection:
             self.truncated = True
 
     def _keep(self, score, record, matches):
-        worst = dict(record)
-        if "symbols" in worst:
-            worst["symbols_truncated"] = True
-        size = self.measure(worst) + 2
-        if size > self.budget:
+        path = record["path"]
+        count, header = self.groups.get(path, (0, 0))
+        if matches:
+            # Every symbol pays for one separator, including the separator
+            # between files. The path and truncation flag are shared.
+            if not count:
+                header = self.measure({**record, "symbols": [], "symbols_truncated": True})
+            size = self.measure(record["symbols"][0]) + 2
+        else:
+            size = self.measure(record) + 2
+        if size + header > self.budget:
             self.truncated = True
             return
         heapq.heappush(self.heap, Candidate(score, record, matches, size))
+        if matches:
+            self.groups[path] = count + 1, header
+            if not count:
+                self.size += header
         self.size += size
         while self.size > self.budget:
-            self.size -= heapq.heappop(self.heap).size
+            removed = heapq.heappop(self.heap)
+            self.size -= removed.size
+            if removed.matches:
+                key = removed.record["path"]
+                remaining, cost = self.groups[key]
+                if remaining == 1:
+                    del self.groups[key]
+                    self.size -= cost
+                else:
+                    self.groups[key] = remaining - 1, cost
             self.truncated = True
 
     def result(self, incomplete, check_cancelled):

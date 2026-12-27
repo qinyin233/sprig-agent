@@ -84,14 +84,15 @@ class SyntaxParser:
         if tree.root_node.has_error:
             return None
         if calls:
-            from .call_sites import tree_calls
+            from .call_sites import attach_aliases, tree_calls
             from .script_links import LANGUAGES, ScriptLinks
             indexed = declarations(tree.root_node, raw, language, check_cancelled, spans=True, positions=True)
-            observer = (ScriptLinks(tree.root_node, raw, check_cancelled)
-                        if imports is not None and language in LANGUAGES else None)
+            observer = ScriptLinks(tree.root_node, raw, check_cancelled) if language in LANGUAGES else None
             result = tree_calls(tree.root_node, raw, indexed, check_cancelled, observer=observer)
-            if observer is not None:
+            if observer is not None and imports is not None:
                 imports.extend(observer.links(result["calls"]))
+            elif observer is not None:
+                attach_aliases(result["calls"], observer, check_cancelled)
             return result
         return (declarations(tree.root_node, raw, language, check_cancelled, spans=True) if spans
                 else declarations(tree.root_node, raw, language, check_cancelled))

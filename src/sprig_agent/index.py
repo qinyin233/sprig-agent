@@ -178,7 +178,6 @@ class SymbolIndex:
                 return []
         names = set()
         imported = ImportedCalls(tree, check_cancelled)
-        binders = imported.binders
         for node in _walk_calls(tree, check_cancelled):
             kind = type(node)
             if kind is ast.Call and isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -190,8 +189,8 @@ class SymbolIndex:
                 names.add(name)
                 if len(names) > MAX_SYMBOLS:
                     raise IndexUnavailable("call name count exceeds index limit")
-            elif imported.bindings and (kind in binders or (kind is ast.Name and type(node.ctx) is not ast.Load)):
-                imported.bind(node)
+            else:
+                imported.observe_binding(node)
         links.extend(imported.links())
         return sorted(names)
 

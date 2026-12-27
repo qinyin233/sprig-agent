@@ -30,7 +30,7 @@ from .index import SymbolIndex, language_for
 from .instructions import InstructionError, ProjectInstructions
 from .planning import TaskPlan, validate_plan
 from .revisions import MAX_RESUME_READS, READ_ID_PATTERN, ReadVersions, command_settled, valid_read_id
-from .map_selection import MapSelection, encoded_size, match_score, nearby_symbols, source_windows
+from .map_selection import MAX_MAP_SOURCE_LINES, MapSelection, encoded_size, match_score, nearby_symbols, source_windows
 from .task_map import TaskMap
 from .policy import FilePolicy, command_environment
 from .output import CommandOutput, SampledCommandOutput
@@ -2305,10 +2305,8 @@ class Tools:
                                     record["symbols_unavailable"] = True
                                     truncated = True
                                 else:
-                                    calls = [item for item in sites["calls"] if item["name"].casefold() == query]
-                                    if not include_source:
-                                        for call in calls:
-                                            call.pop("end_line", None)
+                                    from .call_sites import matching_calls
+                                    calls = list(matching_calls(sites, query, include_source, self._check_cancelled))
                                     record["symbols"] = sorted([*symbols, *calls],
                                         key=lambda item: (item["line"], item.get("column", 0)))
                                     truncated |= sites["unresolved"]
@@ -2425,6 +2423,7 @@ class Tools:
         return snapshots
 
     def _map_source_windows(self, result, sources, measure):
+        ranked = result["files"]
         if len(result["files"]) > MAX_SEARCH_WINDOW_FILES:
             result["files"] = result["files"][:MAX_SEARCH_WINDOW_FILES]
             result["truncated"] = True
@@ -2481,6 +2480,28 @@ class Tools:
             else:
                 visible.append(record)
         result.update(files=visible, source_limited=limited)
+        if result.get("calls_are_syntactic") and len(ranked) > len(visible):
+            # Preserve navigation to omitted callers after fitting all visible
+            # source. No extra snapshots, file contents, or version handles.
+            shown = {row["path"] for row in visible}
+            extra = []
+            for record in ranked:
+                self._check_cancelled()
+                path = record["path"]
+                if (path in shown or self.policy.excluded(PurePosixPath(path).parts)
+                        or terminal_text(path) != path or redact(path, self.config.secrets) != path):
+                    continue
+                lines = sorted({item["line"] for item in record.get("symbols", ()) if item["kind"] == "call"})
+                if not lines:
+                    continue
+                item = {"path": path, "lines": lines[:MAX_MAP_SOURCE_LINES]}
+                if not self._search_result_fits({**result, "other_call_lines": [*extra, item]}, wire_budget):
+                    break
+                extra.append(item)
+                if len(extra) == MAX_SEARCH_WINDOW_FILES:
+                    break
+            if extra:
+                result["other_call_lines"] = extra
         return result
 
     @staticmethod

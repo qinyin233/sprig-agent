@@ -3,6 +3,7 @@
 import ast
 import heapq
 
+from .imported_calls import ImportedCalls
 from .syntax import IndexUnavailable, MAX_NAME_BYTES, MAX_NODES, MAX_SYMBOLS
 
 
@@ -12,14 +13,69 @@ def bounded_name(parts):
     return ".".join(parts)
 
 
+def attach_aliases(calls, observer, check_cancelled):
+    """Retain only explicit named imports actually used in direct, unshadowed calls."""
+    if not observer.aliases or not observer.bindings:
+        return
+    for item in calls:
+        check_cancelled()
+        local = item["name"]
+        if (local in observer.aliases and local in observer.bindings and local not in observer.blocked
+                and "target" not in item and not item.get("receiver_unresolved")):
+            original, first, last, column = observer.aliases[local]
+            if (item["line"], item["column"]) > (last, column):
+                item["imported_name"] = original
+                item["import_line"] = first
+                if first != last:
+                    item["import_end_line"] = last
+
+
+def matching_calls(sites, query, include_source, check_cancelled):
+    """Keep the literal-only API unless the caller requests the source to check bindings."""
+    for item in sites["calls"]:
+        check_cancelled()
+        literal = item["name"].casefold() == query
+        if include_source and item.get("imported_name", "").casefold() == query:
+            yield item
+        elif literal:
+            yield {k: v for k, v in item.items()
+                   if k not in ("imported_name", "import_line", "import_end_line") and (include_source or k != "end_line")}
+
+
+def _unshadowed(candidates, check_cancelled):
+    """Check after traversal so a later local assignment also shadows an earlier call."""
+    for item, scope in candidates:
+        for _ in range(64):
+            check_cancelled()
+            if scope is None:
+                yield item
+                break
+            scope, blocked = scope
+            if item["name"] in blocked:
+                break
+
+
 def python_calls(tree, check_cancelled):
-    calls, pending, visited, unresolved = [], [(tree, "")], 0, False
+    observer = ImportedCalls(tree, check_cancelled)
+    candidates = []
+    calls, pending, visited, unresolved = [], [(tree, "", (None, observer.blocked))], 0, False
     while pending:
         check_cancelled()
-        node, enclosing = pending.pop()
+        node, enclosing, scope = pending.pop()
         visited += 1
         if visited > MAX_NODES:
             raise IndexUnavailable("call traversal exceeds index limit")
+        if observer.aliases and observer.bindings:
+            observer.observe_binding(node, scope[1])
+            if isinstance(node, (ast.Global, ast.Nonlocal)):
+                observer.blocked.update(observer.aliases.keys() & node.names)
+            elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+                # Comprehension assignment expressions may bind in an outer scope.
+                observer.observe_binding(node.target)
+            elif type(node).__name__ in ("TypeVar", "TypeVarTuple", "ParamSpec"):
+                scope[1].add(node.name)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                scope = (scope, set())
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             enclosing = bounded_name([enclosing, node.name]) if enclosing else bounded_name([node.name])
         if isinstance(node, ast.Call):
@@ -48,9 +104,12 @@ def python_calls(tree, check_cancelled):
                 if not complete:
                     record["receiver_unresolved"] = True
                 calls.append(record)
+                if isinstance(node.func, ast.Name) and node.func.id in observer.aliases:
+                    candidates.append((record, scope))
                 if len(calls) > MAX_SYMBOLS:
                     raise IndexUnavailable("call count exceeds index limit")
-        pending.extend((child, enclosing) for child in reversed(list(ast.iter_child_nodes(node))))
+        pending.extend((child, enclosing, scope) for child in reversed(list(ast.iter_child_nodes(node))))
+    attach_aliases(_unshadowed(candidates, check_cancelled), observer, check_cancelled)
     return {"calls": sorted(calls, key=lambda item: (item["line"], item["column"])), "unresolved": unresolved}
 
 

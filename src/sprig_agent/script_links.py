@@ -56,6 +56,7 @@ class ScriptLinks:
         self.raw = raw
         self.check = check
         self.bindings = {}
+        self.aliases = {}
         self.exports = {}
         self.blocked = set()
         self.components = set()
@@ -87,6 +88,9 @@ class ScriptLinks:
                 self.blocked.add(name)
             else:
                 self.bindings[name] = (*source, original)
+                if original not in ("default", "*", name):
+                    self.aliases[name] = [original, node.start_point.row + 1,
+                                          node.end_point.row + 1, node.end_point.column]
 
         for clause in node.named_children:
             if clause.type != "import_clause":

@@ -44,6 +44,43 @@ CLI 和 TUI 共用同一后端，无需启动语言服务器或设置额外配�
 
 预览最多考虑 8 个文件条目，尝试读取其中至多 4 个文件。每份预览最多 8 个范围、32 个完整物理行和 4096 字节的序列化结果，同时服从整体输出与下一次模型请求的预算。声明优先保留，`symbol_start_line` 和 `symbol_end_line` 表明其完整范围，`symbol_complete` 只描述声明。附加调用按完整表达式所占的行选择。若总字节超限，优先舍弃较大的调用范围。`source_limited=true` 表示有源码省略或截短。`truncated=true` 还可能源于扫描或解析不完整。可按已返回的位置继续读取。
 
+### 按原名查找改名导入的调用
+
+如果开启 `include_calls` 和 `include_source`，查询 `JSONDecodeError` 也会给出下面这处 `RequestsJSONDecodeError(...)` 候选。
+
+```python
+from .exceptions import JSONDecodeError as RequestsJSONDecodeError
+
+def parse_error(error):
+    raise RequestsJSONDecodeError(*error.args)
+```
+
+`name` 仍是源码里的调用名称，`imported_name` 是导入时的原名。结果同时标出 `import_line`，多行导入另有 `import_end_line`。只在能容纳完整调用的前提下尝试附上导入语句。空间不足时先保留调用，检查 `source_limited` 和实际 `ranges`。只启用 `include_calls` 仍按字面名称查找。
+
+- Python 支持模块顶层 `from … import … as …`。函数内的同名赋值、参数或嵌套声明会遮蔽该函数及其内部的别名。星号导入、全局变量、赋值表达式等可能让更多候选被保守略过。
+- JavaScript、TypeScript、TSX 支持相对模块具名导入，如 `import { parse as load } from './lib'`。同名绑定冲突会令整个文件放弃这个别名提示。默认导入、类型导入和 JSX 标签不作别名调用报告。
+- 两者只考虑导入之后出现的直接调用。不会到文件外解析模块、执行源码或据此推断真实指向。含别名的片段沿用普通源码的完整版本校验。
+
+当有更多调用文件未展示时，剩余空间可容纳的 `other_call_lines` 最多列出 8 个额外文件，每个文件至多 32 个调用起始行号。用同一查询指定对应的 `path` 继续查看。这里没有源码和读取标识，不能据此编辑。路径、解析和预算限制仍会造成遗漏。
+
+### 在固定源码中复核
+
+用[Click](repository-task-benchmark.md)、[Requests](requests-task-benchmark.md) 和 [Flask](flask-task-benchmark.md) 的基础快照，逐个原名查询 `src/` 下的 Python 文件。独立 AST 计数以原名、路径和行号为单位，只识别有同名改名导入的直接调用，不断言运行时绑定。输出预算 16,000 字节。
+
+| 快照 | AST 候选行 | 只查字面调用 | 同查源码后标出别名 | 其中含调用起始行源码 | 通过额外路径再确认 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Click | 57 | 0 | 43 | 21 | 14 |
+| Requests | 7 | 0 | 7 | 7 | 0 |
+| Flask routes | 4 | 0 | 4 | 4 | 0 |
+| Flask blueprint | 4 | 0 | 4 | 4 | 0 |
+| Flask config | 3 | 0 | 3 | 3 | 0 |
+
+各次结果均报告 `truncated=true`。表中只数上述候选的覆盖，不能外推到完整调用图或模型修复能力。Flask 三个版本有重叠。下面第二个参数指向按各自基准准备的快照，首个参数也可选 `requests`、`flask-routes`、`flask-blueprint`、`flask-config`。
+
+```shell
+uv run --locked python -I -B scripts/benchmark-alias-calls.py click ../click-pinned
+```
+
 ## 预算、隐私与缓存
 
 沿用原有工作区、敏感路径、`.sprigignore`、配置路径排除和取消检查。每个受支持文件至多扫描 512 KiB，目录遍历至多 5000 个条目、累计 8 MiB；每个文件的调用数、遍历节点、名称长度和目标嵌套深度也有硬限制。启用调用位置时，含已知配置凭据的文件在索引前拒绝，避免凭据进入元数据缓存。

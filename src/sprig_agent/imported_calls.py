@@ -16,6 +16,7 @@ class ImportedCalls:
 
     def __init__(self, tree, check):
         self.bindings = {}
+        self.aliases = {}
         self.direct = set()
         self.blocked = set()
         self.calls = set()
@@ -44,9 +45,17 @@ class ImportedCalls:
                     self.blocked.add(key)
                 else:
                     self.bindings[key] = level, module, name, prefix
+                    if (name and name != key and module != "__future__"
+                            and node.end_lineno and node.end_col_offset is not None
+                            and len(name.encode()) <= MAX_LABEL):
+                        self.aliases[key] = [name, node.lineno, node.end_lineno, node.end_col_offset]
 
-    def bind(self, node):
+    def observe_binding(self, node, blocked=None):
+        if not self.bindings:
+            return
         if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                return
             key = node.id
         elif isinstance(node, ast.arg):
             key = node.arg
@@ -59,10 +68,12 @@ class ImportedCalls:
             key = node.asname or node.name.partition(".")[0]
         elif isinstance(node, ast.MatchMapping):
             key = node.rest
-        else:
+        elif type(node) in self.binders:
             key = node.name
+        else:
+            return
         if key in self.bindings:
-            self.blocked.add(key)
+            (self.blocked if blocked is None else blocked).add(key)
 
     def call(self, func):
         attrs = []

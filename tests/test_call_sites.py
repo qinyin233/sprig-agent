@@ -200,6 +200,146 @@ class CallSiteToolTests(unittest.TestCase):
     def lookup(self, **arguments):
         return self.tools.execute("project_map", {"query": "target", "include_calls": True, **arguments})
 
+    def test_aliased_call_edit_rechecks_the_import_and_never_uses_a_location_as_approval(self):
+        config = replace(self.config, read_only=False)
+        path = "client.py"
+        source = "from library import target as apply\nresult = apply(3)\n"
+        self.write(path, source)
+        approvals = []
+        with closing(Tools(config, lambda p: approvals.append(p) or False)) as tools:
+            row, = tools.project_map(query="target", include_calls=True, include_source=True)["files"]
+            edits = [{"start_line": 2, "end_line": 2, "lines": ["result = apply(4)"]}]
+            self.assertFalse(tools.edit_lines(path, row["read_id"], edits)["approved"])
+            self.assertEqual((self.root / path).read_bytes(), source.encode())
+            self.write(path, source.replace("library", "another"))
+            stale = tools.edit_lines(path, row["read_id"], edits)
+            self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+        self.assertEqual(len(approvals), 1)
+        self.assertEqual((self.root / path).read_bytes(), source.replace("library", "another").encode())
+
+    def test_map_charges_a_long_call_path_once_and_releases_empty_files_after_eviction(self):
+        self.tools.config = replace(self.config, max_output=2048)
+        path = "long_dir_" + "中" * 40 + "/client.py"
+        self.write(path, "from .lib import target as local\n" + "local(0)\n" * 8)
+        file, = self.lookup(include_source=True)["files"]
+        self.assertEqual(len(file["symbols"]), 8)
+        for index in range(5):
+            self.write(f"z_{index}.py", "def target(): pass\n" * 8)
+        result = self.lookup(include_source=True)
+        self.assertLessEqual(len(json.dumps(result, ensure_ascii=False).encode()), 2048)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["files"][0]["path"], "z_0.py")
+        self.assertNotIn(path, {file["path"] for file in result["files"]})
+
+    def test_additional_call_lines_navigate_past_source_cap_without_granting_more_reads(self):
+        self.tools.config = replace(self.config, max_output=16000)
+        for n in range(10):
+            self.write(f"c{n}.py", "from .lib import target as apply\napply(1)\n# hidden here\napply(2)\n")
+        self.write(".sprigignore", "c9.py\n")
+        result = self.lookup(include_source=True)
+        self.assertTrue(result["truncated"])
+        self.assertTrue(result["source_limited"])
+        self.assertEqual(result["matched_files"], 9)
+        self.assertEqual(len(result["files"]), 8)
+        self.assertEqual(result["other_call_lines"], [{"path": "c8.py", "lines": [2, 4]}])
+        self.assertNotIn("c9", json.dumps(result["other_call_lines"]))
+        self.assertNotIn("hidden here", json.dumps(result))
+        self.assertLessEqual(len(self.tools.read_versions.snapshot()), 4)
+        self.assertNotIn("c8.py", repr(self.tools.read_versions.snapshot()))
+        additional, = self.lookup(path="c8.py", include_source=True)["files"]
+        self.assertEqual(additional["ranges"], [[1, 1], [2, 2], [4, 4]])
+        self.assertIn("read_id", additional)
+        for limit in (560, 1040, 3600):
+            with self.subTest(limit=limit), self.tools.limit_page("project_map", limit):
+                result = self.lookup(include_source=True)
+                self.assertLessEqual(self.tools._result_wire_size(result), limit)
+                self.assertNotIn("c9.py", json.dumps(result))
+                for extra in result.get("other_call_lines", []):
+                    self.assertEqual(set(extra), {"path", "lines"})
+
+    def test_large_alias_import_never_displaces_a_caller_and_a_changed_binding_is_reparsed(self):
+        self.write("client.py", "from lib import (\n" + " # omitted\n" * 40 + " target as apply,\n)\napply(1)\n")
+        result = self.lookup(include_source=True)
+        file, = result["files"]
+        self.assertTrue(result["source_limited"])
+        self.assertEqual(file["ranges"], [[44, 44]])
+        self.assertIn("apply(1)", file["content"])
+        self.assertNotIn("omitted", file["content"])
+        self.write("client.py", "from lib import other as apply\napply(2)\n")
+        self.assertEqual(self.lookup(include_source=True)["files"], [])
+        self.assertTrue(self.lookup(query="other", include_source=True)["files"])
+
+    def test_python_aliases_do_not_cross_shadowing_in_other_functions_or_closures(self):
+        self.write("client.py", "from library import target as _\n"
+                   "def local(x):\n _, y = x\n return _(y)\n"
+                   "def uses(x):\n return _(x)\n"
+                   "def holds(_):\n def nested(): return _(3)\n return nested()\n"
+                   "def unbound():\n x = _(0)\n _ = 1\n return x\n"
+                   "class Client:\n def drop(self, _): return _()\n def show(self): return _('ok')\n"
+                   "actual = _(5)\n")
+        report = self.lookup(include_source=True)
+        file, = report["files"]
+        self.assertEqual([item["line"] for item in file["symbols"]], [6, 16, 17])
+        self.assertEqual(file["ranges"], [[1, 1], [6, 6], [16, 16], [17, 17]])
+        self.assertNotIn("return _(y)", file["content"])
+        self.assertNotIn("return _(3)", file["content"])
+        self.assertNotIn("x = _(0)", file["content"])
+        self.write("client.py", "from library import target as _\n"
+                   "def switch():\n global _\n _ = other\n"
+                   "def may_call_other(): return _(1)\n")
+        self.assertEqual(self.lookup(include_source=True)["files"], [])
+
+    def test_combined_lookup_finds_direct_aliases_and_their_import_without_resolving_other_files(self):
+        examples = {
+            "py": "from .lib import (\r\n target as apply,\r\n)\r\n\r\ndef f():\r\n return apply(\r\n  4)\r\n",
+            "js": "import {\n target as apply,\n} from './lib';\n\nfunction f(){\n return apply?.(\n 4) }\n",
+            "ts": "import {\n target as apply,\n} from './lib';\n\nfunction f(){\n return apply<number>(\n 4) }\n",
+            "tsx": "import {\n target as apply,\n} from './lib';\n\nfunction F(){\n return <b>{apply(\n 4)}</b> }\n",
+        }
+        for suffix, source in examples.items():
+            path = "client." + suffix
+            self.write(path, source)
+            with self.subTest(suffix=suffix):
+                result = self.lookup(path=path, include_source=True, query="Target")
+                self.assertFalse(result["truncated"])
+                self.assertFalse(result["source_limited"])
+                self.assertTrue(result["calls_are_syntactic"])
+                file, = result["files"]
+                call, = file["symbols"]
+                self.assertEqual(call["kind"], "call")
+                self.assertEqual((call["name"], call["imported_name"]), ("apply", "target"))
+                self.assertEqual((call["import_line"], call["import_end_line"]), (1, 3))
+                self.assertEqual((call["line"], call["end_line"]), (6, 7))
+                self.assertEqual(file["ranges"], [[1, 3], [6, 7]])
+                self.assertIn("target as apply", file["content"])
+                self.assertIn("6:", file["content"])
+                self.assertNotIn("5:", file["content"])
+                self.assertIn("read_id", file)
+                self.assertEqual(self.lookup(path=path)["files"], [])
+                local = self.lookup(path=path, query="apply")["files"][0]["symbols"][0]
+                self.assertEqual(local["line"], 6)
+                self.assertNotIn("imported_name", local)
+                self.assertNotIn("import_line", local)
+                self.assertNotIn("./lib", repr(self.tools.index.entries))
+
+    def test_aliases_require_simple_calls_and_unambiguous_bindings(self):
+        examples = {
+            "py": ("from .lib import target as apply\n", (
+                "def f(apply): return apply(3)", "apply = other\napply(1)", "from package import *\napply(1)",
+                "del apply\napply(0)", "def apply(): pass\napply()", "from x import apply\napply()",
+                "obj.apply(3)\napply.run(0)", "f = apply\nf()", "result = 'apply()'", "apply[0]()")),
+            "ts": ("import { target as apply } from './lib';\n", (
+                "function f(apply: any){ return apply(3) }", "try {} catch(apply) {apply(1)}",
+                "apply = other; apply()", "const f = ({x: apply}) => apply()", "class apply {}; apply()",
+                "obj.apply(); apply.foo()", "const f = apply; f()", "const text = 'apply()'")),
+        }
+        for suffix, (header, cases) in examples.items():
+            for body in cases:
+                with self.subTest(suffix=suffix, body=body):
+                    path = "user." + suffix
+                    self.write(path, header + body)
+                    self.assertEqual(self.lookup(path=path, include_source=True)["files"], [])
+
     def test_one_map_supplies_editable_declaration_and_call_locations_on_each_protocol(self):
         for protocol in ("chat_completions", "messages", "responses"):
             with self.subTest(protocol=protocol):
