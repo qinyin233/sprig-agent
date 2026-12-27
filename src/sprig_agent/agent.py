@@ -58,7 +58,7 @@ from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
 from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
                           model_check_message, retry_check)
-from .check_failures import failure_delta, failure_list
+from .check_failures import comparison_report, failure_delta
 from .check_sources import batch_suggestions, diagnostic_locations, fit_excerpts
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .image_reads import ImageReadResult
@@ -2154,7 +2154,7 @@ class Agent:
     def _check_feedback(self, command, phase, result):
         # A rejected, partial or unrecognized result breaks the comparison chain.
         previous = self._check_reports.pop(command, None)
-        current = failure_list(result)
+        current = comparison_report(result)
         if current is None:
             return result
         self._check_reports[command] = (phase, current)
@@ -2525,7 +2525,7 @@ class Agent:
                 notice = application_message(f"The user selected a rerun of fixed check result message {reproduction}. "
                                              "This run covers only the selected command; overall acceptance remains pending.")
                 original = check_failure(messages, reproduction)
-                report = failure_list(redact(original["result"], self.config.secrets))
+                report = comparison_report(redact(original["result"], self.config.secrets))
                 if report is not None:
                     self._check_reports[command] = ("selected_failure", report)
             messages.append(notice)

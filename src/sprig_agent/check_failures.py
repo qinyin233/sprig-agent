@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import dataclass
 
 from .node_checks import node_report
 from .rust_checks import rust_report
@@ -16,11 +17,15 @@ def _unique(pairs):
     return value
 
 
-def _json_report(text, code):
+def _json_data(text):
     try:
-        data = json.loads(text, object_pairs_hook=_unique)
+        return json.loads(text, object_pairs_hook=_unique)
     except (ValueError, RecursionError):
         return None
+
+
+def _json_report(text, code):
+    data = _json_data(text)
     if not isinstance(data, dict) or not isinstance(data.get("failed"), list):
         return None
     failed = data["failed"]
@@ -98,6 +103,16 @@ def complete_output(result):
     return text.strip() or None
 
 
+def _identifier(name):
+    return (isinstance(name, str) and name.strip() and len(name) <= 512 and name.isprintable()
+            and "[REDACTED]" not in name and "[check path]" not in name and "\ufffd" not in name)
+
+
+def _identifiers(names):
+    return (isinstance(names, (list, tuple)) and len(names) <= 128
+            and all(_identifier(name) for name in names) and len(set(names)) == len(names))
+
+
 def failure_details(result):
     """Return comparable identifiers and, separately, current test locations."""
     text, code = complete_output(result), result.get("returncode")
@@ -120,10 +135,7 @@ def failure_details(result):
     if report is None:
         return None, ()
     kind, names = report
-    if (bool(names) != bool(code) or len(names) > 128
-            or any(not isinstance(name, str) or not name.strip() or len(name) > 512 or not name.isprintable()
-                   or "[REDACTED]" in name or "[check path]" in name or "\ufffd" in name for name in names)
-            or len(set(names)) != len(names)):
+    if bool(names) != bool(code) or not _identifiers(names):
         return None, ()
     return (kind, tuple(names)), cases
 
@@ -133,10 +145,103 @@ def failure_list(result):
     return failure_details(result)[0]
 
 
+@dataclass(frozen=True)
+class _Totals:
+    size: int
+    passed: int
+    names: tuple
+    unlisted: int
+
+
+def _totals(data):
+    if not isinstance(data, dict):
+        return None
+    size, passed = data.get("collected"), data.get("checks_passed")
+    names, unlisted = data.get("failed"), data.get("other_failures", 0)
+    if any(type(n) is not int or n < 0 for n in (size, passed, unlisted, data.get("skipped"))):
+        return None
+    code = data.get("pytest_returncode", int(passed != size))
+    if (not 0 < size <= 10**9 or data["skipped"] or data.get("passed") is not (passed == size)
+            or type(data.get("schema", 1)) is not int or data.get("schema", 1) != 1
+            or data.get("valid", True) is not True or "backends" in data
+            or type(code) is not int or code != int(passed != size)
+            or not _identifiers(names) or passed + len(names) + unlisted != size):
+        return None
+    return _Totals(size, passed, tuple(names), unlisted)
+
+
+def _backends(data):
+    rows = data["backends"]
+    if (not isinstance(rows, list) or not 1 <= len(rows) <= 16 or data.get("valid") is not True
+            or set(data) != {"schema", "valid", "passed", "backends", "collected", "checks_passed", "skipped"}
+            or type(data["schema"]) is not int or data["schema"] != 1):
+        return None
+    groups = {}
+    for row in rows:
+        group = _totals(row)
+        if not group or group.unlisted or not _identifier(row.get("backend")) or row["backend"] in groups:
+            return None
+        groups[row["backend"]] = group
+    count = sum(len(group.names) for group in groups.values())
+    if (count > 128 or data["passed"] is not (count == 0)
+            or any(type(data[k]) is not int or data[k] != sum(row[k] for row in rows)
+                   for k in ("collected", "checks_passed", "skipped"))):
+        return None
+    return "json_backends", groups
+
+
+def comparison_report(result):
+    """Keep partial and grouped identities separate from complete failure lists."""
+    text, code = complete_output(result), result.get("returncode")
+    if text and text.startswith("{") and code in (0, 1):
+        data = _json_data(text)
+        if not isinstance(data, dict) or data.get("passed") is not (code == 0):
+            return None
+        if "backends" in data:
+            return _backends(data)
+        if "other_failures" in data:
+            totals = _totals(data)
+            return ("json_counts", totals) if totals else None
+    return failure_list(result)
+
+
+def _counts(old, now):
+    repeated = len(set(old).intersection(now))
+    return {"new": len(now) - repeated, "repeated": repeated, "no_longer_listed": len(old) - repeated}
+
+
+def _backend_delta(old, now):
+    if old.keys() != now.keys() or any(old[k].size != now[k].size for k in old):
+        return None
+    rows = []
+    totals = {"new": 0, "repeated": 0, "no_longer_listed": 0}
+    for position, (key, group) in enumerate(now.items(), 1):
+        changes = _counts(old[key].names, group.names)
+        for name in totals:
+            totals[name] += changes[name]
+        if changes["new"] or changes["no_longer_listed"]:
+            rows.append({"position_1based": position, **changes})
+    if not any(totals.values()):
+        return None
+    return {"format": "json_backends", **totals, "changed_backends": rows}
+
+
 def failure_delta(previous, current):
     """Positions refer to the current report. Never replay strings from an older check."""
     if not previous or not current or previous[0] != current[0] or not (previous[1] or current[1]):
         return None
+    if current[0] == "json_backends":
+        return _backend_delta(previous[1], current[1])
+    if current[0] == "json_counts":
+        before, now = previous[1], current[1]
+        if before.size != now.size:
+            return None
+        if not (before.unlisted or now.unlisted):
+            return failure_delta(("json", before.names), ("json", now.names))
+        return {"format": "json_counts", "collected": now.size,
+                "passed_before": before.passed, "passed_now": now.passed,
+                "unlisted_before": before.unlisted, "unlisted_now": now.unlisted,
+                **{"listed_" + k: v for k, v in _counts(before.names, now.names).items()}}
     old = set(previous[1])
     new = [i for i, name in enumerate(current[1], 1) if name not in old]
     repeated = len(current[1]) - len(new)

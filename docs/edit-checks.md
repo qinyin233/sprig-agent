@@ -61,6 +61,24 @@ TUI 与 `--chat` 的 `/status` 显示本次编辑后检查状态；详细结果�
 
 Sprig 识别 pytest 简短摘要、unittest 失败与错误列表、Node.js 的 TAP 和 spec 报告、Rust 的 libtest 报告，以及含布尔值 `passed` 和字符串数组 `failed` 的 JSON 报告。报告最多 65536 个字符、128 个不同失败标识，每个标识最多 512 个字符。拒绝、超时、截断、无法识别或标识被遮盖时，中断自动比较。单次输出预算不足会省略对比，请求预算不足时优先保留原始检查结果。对比不会复制旧用例名称或参数，也不会启动额外命令。
 
+### 部分名称与分组报告
+
+有些检查只公开一部分用例名。假设基线收集 8 项，通过 5 项，失败名单为 A、B、C。改动后报告如下。
+
+```json
+{"schema":1,"collected":8,"checks_passed":5,"skipped":0,"passed":false,"failed":["C"],"other_failures":2}
+```
+
+此时通过数没变，名单里还剩 C，另有两项失败没有公开名称。Sprig 用 `json_counts` 分列两次的通过数、未列名失败数和名单变化。A、B 没出现在新名单中，报告不足以断言它们已修好，也无法从数字推断那两个未公开的名字。
+
+```json
+{"failure_delta":{"compared_with":"baseline","format":"json_counts","collected":8,"passed_before":5,"passed_now":5,"unlisted_before":0,"unlisted_now":2,"listed_new":0,"listed_repeated":1,"listed_no_longer_listed":2}}
+```
+
+如果两次的 `other_failures` 都为零，继续按完整名单比较。对于 `schema=1`、`valid=true` 且含有 `backends` 数组的汇总报告，Sprig 按各组的 `backend` 和用例名共同匹配，避免不同后端的同名测试相互抵消。每组须有完整名单、收集数、通过数、跳过数与通过状态，和汇总数字一致。`json_backends` 的 `changed_backends` 只用本次报告中从 1 开始的组号和数量说明变化，最多 16 组，共 128 个失败标识。
+
+这两类对比均要求检查完整、没有跳过、对应收集数相同。组名集合变化、数字矛盾或最新结果中途停止时，Sprig 不给出对比。同样的收集数不能证明两次收集了完全相同的测试。模型和 [`/repro` 复现卡](manual-verification.md#失败复现卡) 使用相同的计算规则，最终验收保持独立。
+
 ### Node.js 内置测试
 
 在可信用户配置中固定报告格式，可以让同一项目在不同终端使用相同的输出。以下示例用 `node --test` 运行项目测试，开始任务和修改后分别询问是否执行。

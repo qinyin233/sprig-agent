@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 
 from .config import redact, terminal_text
-from .check_failures import failure_delta, failure_list
+from .check_failures import comparison_report, failure_delta
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 
 
@@ -302,8 +302,8 @@ def card(config, messages, position):
               "tracked_files_changed_during_latest": _file_changes(config, recent.get("before"), recent.get("after"))}
     budget = min(config.max_output, 16384)
     if latest:
-        delta = failure_delta(failure_list(redact(source["result"], config.secrets)),
-                              failure_list(redact(latest["result"], config.secrets)))
+        delta = failure_delta(comparison_report(redact(source["result"], config.secrets)),
+                              comparison_report(redact(latest["result"], config.secrets)))
         if delta and encoded_size({**result, "failure_delta": delta}) <= budget:
             result["failure_delta"] = delta
     for label, row in (("source", source), ("latest_same_check", latest)):
