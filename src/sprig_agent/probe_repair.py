@@ -84,19 +84,78 @@ def checked_targets(config, messages, failures, renewed, check_cancelled):
 
 
 def reviewed_target(config, messages, failures, shown, check_cancelled):
-    """A fresh local warning must have fit beside this exact single edit receipt."""
+    """A fresh local warning must have fit beside this entire edit receipt."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     edits = _failed_edits(config, tail, len(tail), failures)
     if len(edits) != 1:
         return ()
     (call, _), = edits
     original = shown.get(call["id"])
-    if not original or call["function"]["name"] not in ("edit_lines", "edit_file"):
+    if not original:
         return ()
+    return _receipt_targets(call, original, check_cancelled)
+
+
+def _receipt_targets(call, original, check_cancelled):
     result = _completed(call, original, check_cancelled)
-    if not result or not valid_read_id(result.get("read_id")) or not isinstance(result.get("sha256"), str):
+    if not result:
         return ()
-    return ((result["path"], result["sha256"], result["read_id"]),)
+    rows = result.get("files", [result])
+    if len(rows) > MAX_RESUME_READS or any(not valid_read_id(row.get("read_id"))
+                                           or not isinstance(row.get("sha256"), str) for row in rows):
+        return ()
+    return tuple((row["path"], row["sha256"], row["read_id"]) for row in rows)
+
+
+def patch_retry_targets(config, messages, failures, check_cancelled):
+    """A failed checkpoint, optional source inspections, then one rejected patch format.
+
+    Treat the rejected arguments as opaque. Derive all paths and versions from
+    the earlier approved receipt. Never infer an intended edit or replay it.
+    """
+    tail = messages[-MAX_RESUME_MESSAGES:]
+    end, refused = _batch(tail, len(tail))
+    if len(refused) != 1 or refused[0][0]["function"]["name"] != "patch_files":
+        return ()
+    result = historical_object(refused[0][1]["content"], MAX_RECEIPT_CHARS)
+    if not result or result.get("changed") is not False or not result.get("error"):
+        return ()
+    failure = result.get("edit_failure")
+    if not isinstance(failure, dict):
+        return ()
+    allowed = {"changed", "error", "edit_failure"}
+    if failure.get("reason") == "patch_manifest":
+        if failure.get("issue") not in ("files_array", "files_field", "file_entry", "patch_text"):
+            return ()
+    elif (failure.get("reason") == "patch_format" and failure.get("source") == "read_id"
+          and failure.get("issue") in ("missing_change", "missing_anchor", "empty_hunk", "bare_cr")):
+        allowed.update(("requested_files", "changed_files", "unchanged_files", "stopped_file", "detail"))
+        total, changed, unchanged, stopped = (result.get(key) for key in (
+            "requested_files", "changed_files", "unchanged_files", "stopped_file"))
+        if (any(type(count) is not int for count in (total, changed, unchanged, stopped))
+                or changed or unchanged or not 1 <= stopped <= total):
+            return ()
+    else:
+        return ()
+    if result.keys() - allowed:
+        return ()
+    while end and tail[end - 1]["role"] == "tool":
+        end, reads = _batch(tail, end)
+        if not reads:
+            return ()
+        for call, row in reads:
+            check_cancelled()
+            if call["function"]["name"] not in ("read_file", "search", "grep", "project_map"):
+                return ()
+            data = historical_object(row["content"], MAX_RECEIPT_CHARS)
+            if not data or any(key in data for key in ("error", "skipped", "context_elided", "cancelled",
+                                                       "outcome", "interrupted", "approved", "partial")):
+                return ()
+    edits = _failed_edits(config, tail, end, failures)
+    if len(edits) != 1:
+        return ()
+    (call, row), = edits
+    return _receipt_targets(call, row["content"], check_cancelled)
 
 
 def _failed_edits(config, tail, end, failures):

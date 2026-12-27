@@ -24,8 +24,8 @@ class _ManifestError(ValueError):
 def patch_set(files):
     """Validate the manifest without reading, resolving or modifying files."""
     if not isinstance(files, list):
-        raise _ManifestError("files_array", f"Send files as a JSON array of 1-{MAX_BATCH_FILES} objects "
-                            "with path, read_id and either edits or patch.")
+        raise _ManifestError("files_array", f"Use a JSON array of 1-{MAX_BATCH_FILES} objects without quoting it. "
+                            "For one file send path, read_id and edits directly to edit_lines.")
     if not files:
         raise _ManifestError("empty_files", f"Supply 1-{MAX_BATCH_FILES} distinct files in the files array.")
     if len(files) > MAX_BATCH_FILES:

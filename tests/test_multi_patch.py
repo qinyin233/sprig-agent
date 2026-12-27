@@ -226,6 +226,9 @@ class MultiPatchTests(unittest.TestCase):
                     self.assertEqual(failure["reason"], "patch_manifest")
                     self.assertEqual(failure["issue"], issue)
                     self.assertEqual(failure.get("index"), index)
+                    if issue == "files_array":
+                        self.assertIn("without quoting", result["error"])
+                        self.assertIn("edit_lines", result["error"])
                     raw = json.dumps(result)
                     self.assertLessEqual(len(raw.encode()), 256)
                     for value in (private, first["patch"], first["read_id"], first["path"]):

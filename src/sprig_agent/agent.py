@@ -20,7 +20,7 @@ from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
 from .tool_feedback import blocked_action_batch, unknown_tool
 from .task_context import add_task_context, current_request
-from .probe_repair import checked_targets, consecutive_diagnostics, reviewed_target
+from .probe_repair import checked_targets, consecutive_diagnostics, patch_retry_targets, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
 from .usage_limits import SessionLimitExceeded, check_limits, configured_limits, limit_report
 from .planning import TaskPlan
@@ -1201,6 +1201,14 @@ class Agent:
         resumed_paths = self._resume_read_context(messages, report, refresh=resume_reads) if step is not None else ()
         # Keep the JSON mapping from previous IDs to revalidated IDs last.
         advice_position = prompt_end if resumed_paths else None
+        if (step == self.config.max_steps and self._failed_edit and not resumed_paths and not recovering_output
+                and not resume_reads and not self.had_rejected_action and self._failed_edit.current(self.tools)):
+            targets = patch_retry_targets(self.config, messages, self._failed_edit.failures, self._check_cancelled)
+            if targets:
+                focused = self._focus_repair(messages, report, check_reads=targets, check_reason="patch_retry")
+                if focused:
+                    report["focused_repair"] = report["patch_retry"] = True
+                    return focused
         if (step == self.config.max_steps and self._failed_edit and resumed_paths and not recovering_output
                 and not resume_reads and not self.had_rejected_action and self._failed_edit.current(self.tools)):
             targets = checked_targets(self.config, messages, self._failed_edit.failures,
@@ -1238,7 +1246,7 @@ class Agent:
                                          reviewed, self._check_cancelled)
                 if target:
                     focused = self._focus_repair(messages, report, check_reads=target,
-                                                 reviewed=True, position=advice_position)
+                                                 check_reason="review", position=advice_position)
                     if focused:
                         report["focused_repair"] = report["review_repair"] = True
                         return focused
@@ -1267,7 +1275,7 @@ class Agent:
         return schemas
 
     def _focus_repair(self, messages, report, *, with_feedback=False, recovering_output=False, repeated=False,
-                      check_reads=(), reference_reads=(), probe_reads=(), position=None, reviewed=False,
+                      check_reads=(), reference_reads=(), probe_reads=(), position=None, check_reason=None,
                       diagnostics=False):
         """Reserve a checked repair opportunity after investigation or repeated inspection."""
         if (not isinstance(self.tools, Tools) or self.config.read_only or not self.config.check_after_edit
@@ -1293,8 +1301,10 @@ class Agent:
                                            additional=chain(check_reads, probe_reads, reference_reads))
         rows = list(islice(visible, MAX_RESUME_READS))
         read = next((schema for schema in self.schemas if schema["function"]["name"] == "read_file"), None)
-        if reviewed:
-            rows = [row for row in rows if row["read_id"] == check_reads[0][2]]
+        patch_retry = check_reason == "patch_retry"
+        if check_reason:
+            reviewed_ids = {identity for _, _, identity in check_reads}
+            rows = [row for row in rows if row["read_id"] in reviewed_ids]
         elif diagnostics:
             # The command invalidated all previous IDs. Use only a renewed
             # digest with a complete window still visible in this request.
@@ -1343,14 +1353,14 @@ class Agent:
         if not required.issubset(row["read_id"] for row in current):
             return None
         if check_reads or probe_reads:
-            batch = self._failed_edit if probe_reads else self._repair_batch
+            batch = self._failed_edit if probe_reads or patch_retry else self._repair_batch
             if (not batch or batch.config is not self.config or not batch.current(self.tools)
                     or (batch.watched is not None and batch.watched != self._capture_verification())):
                 return None
         minimum = max(2 if with_feedback and not (repeated or diagnostics) else 1, len(required))
         if len(current) < minimum:
             return None
-        if len(current) > 1 and self.config.tool_enabled("patch_files"):
+        if len(current) > 1 and not patch_retry and self.config.tool_enabled("patch_files"):
             schemas.append(copy.deepcopy(PATCH_FILES_SCHEMA))
         if with_feedback:
             schemas.append(read)
@@ -1362,7 +1372,12 @@ class Agent:
             opening = ("\nFinal response. The check excerpts are already inspected. "
                        "No further tool results can reach you this run. " if check_reads else
                        "\nFinal response after investigation. ")
-            if reviewed:
+            if patch_retry:
+                opening = ("\nFinal response. The last patch was rejected before approval. Nothing from it ran. "
+                           "Review the failed check. Use separate edit_lines calls with edits arrays for supported "
+                           "changes, one per path. For a whole-line replacement supply start_line, end_line and "
+                           "lines (an array without line endings). No more tool feedback is available. ")
+            elif check_reason == "review":
                 opening = ("\nFinal response. Review the failed edit check and the Python warning on the approved "
                            "change. The warning is a clue, not proof of the cause. Verify the changed lines and "
                            "any unchanged code following them. No further tool results can reach you this run. ")
@@ -1646,7 +1661,8 @@ class Agent:
                 original, candidate = pending.pop(row["tool_call_id"])
                 if (row["content"] == original
                         and self._fit_tool_observations(messages, report, schemas, {index: candidate})):
-                    changes = candidate.get("python_api_review", {}).get("changes", ())
+                    changes = (item for entry in candidate.get("files", (candidate,))
+                               for item in entry.get("python_api_review", {}).get("changes", ()))
                     if any(item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
                                                   "unresolved", "final_return_removed", "base_init_removed")
                            or item.get("kind") == "import" for item in changes):
@@ -2042,6 +2058,10 @@ class Agent:
                 focus_reason = "probe_repair"
                 self.emit("[budget] Final response after a diagnostic. Review the earlier failed check. "
                           "Propose supported edits or explain the remaining gaps.")
+            elif report.get("patch_retry"):
+                focus_reason = "check_repair"
+                self.emit("[budget] Last response after a rejected patch format. Propose direct edits with "
+                          "fresh approval or explain the remaining gaps.")
             elif report.get("review_repair"):
                 focus_reason = "check_repair"
                 self.emit("[budget] Last response after a failed check. Review the Python warning and propose "
