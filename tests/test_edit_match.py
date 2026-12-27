@@ -120,6 +120,68 @@ class EditMatchTests(unittest.TestCase):
         self.assertFalse(self.prompts)
         self.assertIn("error", self.tools.change_action("undo"))
 
+    def test_late_aligned_lines_outrank_early_isolated_boilerplate(self):
+        body = "if ready:\r\n    discard()\r\n    return\r\n\r\n" * 250
+        tail = "if ready:\r\n    commit(data)\r\n    return\r\n"
+        self.path.write_bytes((body + tail).encode())
+        failed = self.edit(old="if ready:\n  commit(data)\n  return\n", new="stop")
+        failure = failed["edit_failure"]
+        self.assertEqual(failure["reason"], "not_found")
+        self.assertTrue(failure["suggestions_truncated"])
+        page = failure["read_suggestions"][0]
+        self.assertEqual(page["offset"], 999)
+        self.assertIn(tail, self.tools.read_file("source.py", **page)["content"])
+        self.assertNotIn("commit", json.dumps(failed))
+        self.assertFalse(self.prompts)
+        self.assertEqual(self.path.read_bytes(), (body + tail).encode())
+
+    def test_anchors_after_repeated_prefix_disambiguate_short_candidates(self):
+        first = "def handle():\n    check()\n    if ok:\n"
+        file = (first + "        skip()\n\n") * 20 + first + "        publish(value)\n"
+        old = first + "    publish(value)\n"
+        failure = failure_details(file, old, 1, (), lambda: None)
+        best = failure["read_suggestions"][0]
+        self.assertEqual(best, {"offset": 99, "limit": 9, "line_numbers": False})
+        self.assertEqual(len(failure["read_suggestions"]), 3)
+        self.assertTrue(failure["suggestions_truncated"])
+
+    def test_navigation_uses_complete_physical_lines_and_normalized_page_stays_first(self):
+        old = "run\n  one\n  two\n"
+        before = "run\r one\r two\r" * 12 + "run\r  one\r  two\r"
+        failure = failure_details(before, old, 1, (), lambda: None)
+        self.assertEqual(failure["reason"], "line_endings_mismatch")
+        self.assertEqual(failure["normalized_matches_min"], 1)
+        self.assertEqual(failure["read_suggestions"][0]["offset"], 35)
+        self.assertEqual(len({page["offset"] for page in failure["read_suggestions"]}), 3)
+        self.assertTrue(failure["suggestions_truncated"])
+
+    def test_late_old_anchor_is_in_the_suggested_page(self):
+        old = "\n" * 62 + "    useful_target\n"
+        before = "pass\n" * 100 + "\tuseful_target\n"
+        page, = failure_details(before, old, 1, (), lambda: None)["read_suggestions"]
+        self.assertLessEqual(page["offset"], 101)
+        self.assertGreater(page["offset"] + page["limit"], 101)
+        self.assertLessEqual(page["limit"], 50)
+
+    def test_page_ties_use_match_lengths_then_source_order(self):
+        old = "A\n    publish(message)\n    return\n"
+        before = "A\n-\nreturn\n" + "-\n" * 50 + ("A\n publish(message)\n-\n" * 3)
+        failure = failure_details(before, old, 1, (), lambda: None)
+        self.assertEqual([p["offset"] for p in failure["read_suggestions"]], [52, 55, 58])
+        self.assertTrue(failure["suggestions_truncated"])
+
+    def test_cancel_after_enough_early_matches_can_still_stop_ranking(self):
+        checks = 0
+
+        def cancel():
+            nonlocal checks
+            checks += 1
+            if checks == 200:
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            failure_details("ready\nwait\n" * 500, "ready\nstop\n", 1, (), cancel)
+
     def test_empty_old_and_long_old_anchor_scan_have_fixed_limits(self):
         detail = failure_details("current", "", 1, (), lambda: None)
         self.assertEqual(detail["reason"], "empty_old")

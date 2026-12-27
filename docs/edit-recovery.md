@@ -10,7 +10,7 @@
     "index": 2,
     "reason": "not_found",
     "exact_matches_min": 0,
-    "read_suggestions": [{"offset": 1799, "limit": 7}],
+    "read_suggestions": [{"offset": 1799, "limit": 7, "line_numbers": false}],
     "suggestions_truncated": false,
     "note": "Navigation hints only. Read current lines and submit a unique exact old block; no edit was applied."
   }
@@ -19,7 +19,11 @@
 
 `index` 是本次 `edits` 中从 1 开始的失败片段编号，单片段为 1。`reason` 区分 `empty_old`、`not_found`、`ambiguous` 和 `line_endings_mismatch`。`exact_matches_min` 为已知下界，重复时报告 2，不把它当作完整出现次数。行尾差异还报告 `normalized_matches_min`，仅帮助诊断，不把归一化匹配作为写入依据。
 
-建议页可直接传给同一路径的 `read_file`。定位以完整文件的 CR/LF 物理行号计数，最多返回三个页面，每页请求最多 50 行；从旧文本前 64 行中选最多三个不超过 256 字符的非空行作为导航锚点。锚点比较可忽略首尾空白，实际编辑仍要求逐字符精确匹配，包括缩进和行尾。锚点可能不对应预期代码；应检查实际页面并提交唯一的旧片段。`suggestions_truncated` 表示还有未返回的导航页，没有建议也不能证明不存在相似代码。
+把建议页参数连同原路径传给 `read_file`，即可得到不带行号的正文。定位使用 CR/LF 物理行号，最多返回三个页面，每页最多请求 50 行。`suggestions_truncated` 表示还有未返回的导航页。
+
+例如，文件里有 250 段相似的 `if ready:`，每段都有 `return`，只有最后一段调用 `commit(data)`。如果提案缩进有误，逐行查到的前三处都可能落在文件开头。现在优先建议能同时对上多行相对位置的页面，再按匹配字符总数、出现位置排序。行尾差异能够单独解释失败时，归一化后首次命中的页面保持第一。仍需阅读当前源码再提交唯一的精确片段。
+
+定位只在旧文本前 64 行中选取首尾去空白后长度为 1 到 256 个字符的行，同一内容只计首次出现。为使匹配行留在 50 行窗口内，相对位置最多取 47，另留两行前文。只有一种匹配依据时沿用先后顺序。缩进、行尾和空白的宽松比较仅用于找位置，没有建议也不能证明不存在相似代码。
 
 诊断只返回固定说明、编号及读取参数，不返回源代码、旧文本或新文本，不推断替换内容。完整文件的隐私/UTF-8/大小检查仍先执行；只读模式、路径限制、项目规则及取消同样适用。诊断使用原编辑操作的受限快照，不另读其他文件。任意片段匹配失败时全部片段保持未写入，不请求批准，不建立撤销记录；重新提交成功的精确编辑仍展示完整 diff、请求新批准并复查文件。
 
