@@ -102,7 +102,7 @@ Inspect before editing. Make the smallest correct change and verify it with appr
 """
 _DISCOVERY = """Use glob for filenames and project_map for declarations. To inspect callers, give a simple name as query
 with include_calls and include_source true. Check bindings and truncation. Use targeted reads for gaps.
-read_file takes symbol_line alone for a hit, or with symbol for a definition. Check symbol_complete.
+read_file: symbol_line for a hit, add symbol for a definition. limit caps lines. Check symbol_complete.
 Use edit_lines with read_id from grep match_reads, reads or edits. Only edit observed lines. Omit display prefixes.
 Grep output_mode=symbols reads enclosing code. Check hits[].symbol_complete.
 Grep matches_per_file: content 1-1000, windows/symbols 1-8. Page via read/symbols on one file.

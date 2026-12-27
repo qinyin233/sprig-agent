@@ -50,7 +50,8 @@ Python 索引包含函数内部定义的函数、类和分支里的声明，沿�
 - `symbol` 是精确索引名，最多 1024 UTF-8 字节。找不到精确名称时，`symbol_suggestions` 会优先查找同文件中末段名称相同的声明。例如请求 `MultiCommand.resolve_command()` 时可能给出 `Group.resolve_command`。如果也找不到同名声明，长度为 5 到 96 个字符的标识符还可以匹配一次插入、删除、替换或相邻字符交换。候选最多八项，受完整 JSON 输出上限及隐私规则约束。列表因上限缩短时标记 `symbol_suggestions_truncated`。仅返回候选名和起止行，需根据精确名称或行范围再次读取，才能取得源码和版本标识。
 - 语法错误、索引不可用或达到资源上限时，可改用搜索和普通行读取。
 - 只指定名字时，同名声明会返回总匹配数及最多八个候选位置。可显式补充 `symbol_line`，也可以用普通 `offset/limit` 读取。位置列表受输出和请求预算约束，缩短时会标记。
-- 命名模式的 `offset` 保持默认 1，不设置 `limit/cursor`，可设置 `line_numbers=false` 取得原文。后续使用普通 `offset/limit` 继续读取；无需再次指定 `symbol`。
+- 可以用 `limit` 把一次读取限制在 1 到 10,000 行。只给 `symbol` 时从声明开头读。例如 `{"path":"src/core.py","symbol":"Service.run","limit":20}` 最多读前 20 行。指定 `symbol_line` 时，先在声明内围绕该行取窗口，输出预算不够时优先保留目标行。
+- 只按名字读取时，`offset` 默认值 1 表示从声明开头读取。大于 1 的值是文件物理行号，须在该声明内。翻页前比较 `end_line` 和 `symbol_end_line`，避免误读下个声明。`symbol_line` 与非默认 `offset` 不能混用。命名读取不支持负数行号或字节游标，可设置 `line_numbers=false` 取得原文。
 - 单次返回仍受 `max_output` 内容字节上限及 10,000 行窗口约束。`symbol_complete=false` 时检查 `end_line/next_offset`；若首行本身被截断，会有 `line_truncated=true`，不能发放编辑读取标识，可改用字节分页。
 
 名称、位置等元数据和 JSON 转义仍计入完整请求体预算，不自动增大限额或补发模型请求。禁用 `read_file` 同时禁用此模式；只读模式允许读取。`project_map` 的开关控制地图工具本身，命名读取由 `read_file` 管理。

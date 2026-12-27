@@ -4,6 +4,8 @@
 
 ## 启动一组对照
 
+[八次真实运行的结果](live-evaluation-pi-20261227.md)包含 Commander.js 两档预算和两道 Flask 任务的独立复验、耗时与失败过程。
+
 以下示例使用 [Commander.js 固定快照](commander-task-benchmark.md)。在仓库根目录运行，准备 Node 24 和 uv。所有模型凭据来自启动终端的环境变量，使用可丢弃的公开夹具。每次写入、每次固定检查和最后的独立验收都需在终端单独核对批准。
 
 ```powershell

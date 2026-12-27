@@ -1007,8 +1007,10 @@ class Tools:
                     or any(ord(char) < 32 or ord(char) == 127 or 0xd800 <= ord(char) <= 0xdfff for char in symbol)
                     or len(symbol.encode("utf-8")) > 1024):
                 raise ToolError("symbol must be an exact indexed name of at most 1024 UTF-8 bytes without control characters")
-        if symbol_read and (offset != 1 or limit is not None or cursor is not _MISSING):
-            raise ToolError("symbol reads cannot be combined with offset, limit or cursor")
+        if symbol_read and (offset < 0 or cursor is not _MISSING):
+            raise ToolError("symbol reads cannot use a tail offset or cursor; set limit to cap lines")
+        if symbol_line is not _MISSING and offset != 1:
+            raise ToolError("symbol_line anchors the page; omit offset and use limit to cap lines")
         if cursor is not _MISSING and (offset != 1 or limit is not None or line_numbers is not _MISSING):
             raise ToolError("cursor cannot be combined with line options")
         if ranges is not _MISSING:
@@ -1024,7 +1026,7 @@ class Tools:
         if ranges is not _MISSING:
             return self._read_ranges(path, parts, ranges, clip_eof=clip_eof, measure=measure)
         if symbol_read:
-            result = self._read_symbol(path, symbol, symbol_line=symbol_line, measure=measure,
+            result = self._read_symbol(path, symbol, symbol_line=symbol_line, measure=measure, offset=offset, limit=limit,
                                        line_numbers=True if line_numbers is _MISSING else line_numbers)
             return result if measure else self._read_result(parts, result)
         if cursor is not _MISSING:
@@ -1472,7 +1474,7 @@ class Tools:
                 parts, result["sha256"], validate=lambda identity: check_output({**result, "read_id": identity}))
         return result
 
-    def _read_symbol(self, path, symbol, *, line_numbers, symbol_line=_MISSING, measure=False):
+    def _read_symbol(self, path, symbol, *, line_numbers, symbol_line=_MISSING, measure=False, offset=1, limit=None):
         language = language_for(path)
         if language is None:
             raise ToolError("symbol reads require a supported source language; use ordinary line reads")
@@ -1490,7 +1492,7 @@ class Tools:
             if (enclosing is None or not enclosing["name"].isprintable()
                     or redact(enclosing["name"], self.config.secrets) != enclosing["name"]):
                 raise ToolError("no unique indexed declaration at symbol_line; use ordinary offset/limit reads")
-            return self._symbol_page(path, raw, text, enclosing, line_numbers, symbol_line)
+            return self._symbol_page(path, raw, text, enclosing, line_numbers, symbol_line, offset, limit)
         matches = [item for item in records if item["name"] == symbol]
         if not matches:
             result = {"error": "symbol not found; use an exact indexed name or ordinary line reads", "symbol_match_count": 0}
@@ -1531,19 +1533,26 @@ class Tools:
             result["symbol_locations_truncated"] = len(result["symbol_locations"]) < len(matches)
             self._parts(path)
             return result
-        return self._symbol_page(path, raw, text, choices[0], line_numbers, symbol_line)
+        return self._symbol_page(path, raw, text, choices[0], line_numbers, symbol_line, offset, limit)
 
-    def _symbol_page(self, path, raw, text, selected, line_numbers, symbol_line):
+    def _symbol_page(self, path, raw, text, selected, line_numbers, symbol_line, offset, limit):
         start, stop = selected["start_line"], selected["end_line"]
+        if offset != 1 and not start <= offset <= stop:
+            raise ToolError(f"offset {offset} is outside the declaration ({start}..{stop}); omit offset or use ordinary line reads")
+        first = start if offset == 1 else offset
+        cap = limit or 10000
+        if symbol_line is not _MISSING and limit is not None:
+            first = max(start, min(symbol_line - cap // 2, stop - cap + 1))
 
         def page(first):
-            return self._line_page(path, raw, text, first, min(10000, stop - first + 1), line_numbers=line_numbers)
+            return self._line_page(path, raw, text, first, min(cap, stop - first + 1), line_numbers=line_numbers)
 
-        result = page(start)
+        result = page(first)
         if symbol_line is not _MISSING and result["end_line"] < symbol_line:
             # A long declaration can exhaust the output limit before the
             # requested line. Reuse the validated snapshot, never reopen it.
             result = page(symbol_line)
+        if result["offset"] != start:
             result["truncated"] = True
         complete = not result["line_truncated"] and result["offset"] == start and result["end_line"] == stop
         result.update(symbol=selected["name"], symbol_start_line=start, symbol_end_line=stop, symbol_complete=complete)

@@ -47,4 +47,6 @@ CI 配置在 Windows、Ubuntu、macOS 分别安装并检查实际客户端；原
 
 ## Pi SDK 仓库对照
 
+[同模型实测](live-evaluation-pi-20261227.md)比较了 Commander.js 与 Flask 的三道任务。表格分别报告客户端退出原因、独立验收和耗时。
+
 [单独的同模型对照说明](pi-repository-comparison.md)记录如何在可丢弃的公开源码上运行实际 SDK 会话、逐次审批和独立验收。启动探测时间与解题结果分开记录。

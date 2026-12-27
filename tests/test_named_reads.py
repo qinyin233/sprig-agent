@@ -56,6 +56,52 @@ class NamedReadTests(unittest.TestCase):
     def read(self, path="source.py", symbol="Service.run", **kwargs):
         return self.tools.execute("read_file", {"path": path, "symbol": symbol, **kwargs})
 
+    def test_symbol_line_caps_and_absolute_continuations_across_all_languages(self):
+        for name, symbol, text, first, last in SOURCES:
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(text.encode())
+                head = self.read(name, symbol, limit=1)
+                self.assertNotIn("error", head)
+                self.assertEqual((head["offset"], head["end_line"], head["next_offset"]), (first, first, first + 1))
+                self.assertFalse(head["symbol_complete"])
+                body = self.read(name, symbol, offset=head["next_offset"], limit=100, line_numbers=False)
+                self.assertEqual(body["content"], "".join(text.splitlines(keepends=True)[first:last]))
+                self.assertEqual(body["end_line"], last)
+                self.assertFalse(body["symbol_complete"])
+                self.assertEqual(body["read_id"], head["read_id"])
+                full = self.read(name, symbol, limit=last - first + 1)
+                self.assertTrue(full["symbol_complete"])
+                self.assertEqual((full["offset"], full["end_line"]), (first, last))
+        self.approve.assert_not_called()
+
+    def test_out_of_bounds_symbol_page_is_not_an_ordinary_read_or_a_disambiguator(self):
+        (self.root / "source.py").write_text(SOURCES[0][2], encoding="utf-8")
+        for offset in (2, 6, 8, 1000000):
+            result = self.read(offset=offset, limit=2)
+            self.assertIn("outside", result["error"])
+            self.assertNotIn("content", result)
+            self.assertNotIn("read_id", result)
+        (self.root / "source.py").write_bytes((SOURCES[0][2] * 2).encode())
+        result = self.read(offset=3, limit=3)
+        self.assertEqual(result["symbol_match_count"], 2)
+        self.assertFalse(self.tools.read_versions.snapshot())
+
+    def test_limited_symbol_measures_the_same_page_without_minting_a_read_id(self):
+        path = self.root / "source.py"
+        path.write_bytes(SOURCES[0][2].replace("\n", "\r\n").encode())
+        args = {"path": path.name, "symbol": "Service.run", "limit": 2}
+        size = self.tools.estimate_read_file(args, ahead=0)
+        self.assertIsNotNone(size)
+        self.assertFalse(self.tools.read_versions.snapshot())
+        page = self.tools.execute("read_file", args)
+        self.assertEqual(size, self.tools._result_wire_size(page))
+        self.assertTrue(page["content"].endswith("\r\n"))
+        path.write_bytes(path.read_bytes() + b"# changed\n")
+        stale = self.tools.execute("edit_lines", {"path": path.name, "read_id": page["read_id"],
+                                                  "edits": [{"start_line": 4, "end_line": 4, "lines": ["    def go():"]}]})
+        self.assertIn("error", stale)
+        self.approve.assert_not_called()
+
     def test_disjoint_ranges_use_one_validated_snapshot_for_approved_edits(self):
         raw = "\ufefffirst\r\n中🙂\rskip\nlast".encode()
         path = self.root / "source.txt"
@@ -318,7 +364,7 @@ class NamedReadTests(unittest.TestCase):
         (self.root / "source.py").write_text(source)
         with patch.object(self.tools.index, "symbols", side_effect=AssertionError("must not parse")):
             for arguments in ({"symbol": None}, {"symbol": ""}, {"symbol": "中" * 400}, {"symbol": "a\n"},
-                              {"symbol": "Service.run", "offset": 2}, {"symbol": "Service.run", "limit": 1},
+                              {"symbol": "Service.run", "offset": -2}, {"symbol": "Service.run", "limit": 0},
                               {"symbol": "Service.run", "cursor": "start"}):
                 result = self.tools.execute("read_file", {"path": "source.py", **arguments})
                 self.assertIn("error", result)

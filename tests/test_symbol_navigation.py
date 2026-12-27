@@ -176,13 +176,59 @@ class SymbolNavigationTests(unittest.TestCase):
 
     def test_invalid_line_or_mode_fails_before_reading(self):
         cases = [{"symbol_line": n, "symbol": "parse"} for n in (None, False, True, 3.0, 0, -1, "7", 1000001)]
-        cases.extend([{"symbol_line": 7, "limit": 5}, {"image": True, "symbol_line": 7},
+        cases.extend([{"symbol_line": 7, "limit": False}, {"image": True, "symbol_line": 7},
                       {"symbol_line": 7, "offset": 5}, {"symbol_line": 7, "cursor": "start"},
                       {"symbol": "parse", "symbol_line": 7, "ranges": [[1, 4]]}])
         with patch.object(self.tools, "_open_read", side_effect=AssertionError("unexpected read")):
             for args in cases:
                 with self.subTest(args=args):
                     self.assertIn("error", self.tools.execute("read_file", {"path": self.path.name, **args}))
+
+    def test_symbol_line_with_an_explicit_limit_keeps_the_target_line_inside_the_declaration(self):
+        for line, limit, span in ((6, 1, (6, 6)), (7, 3, (6, 8)), (9, 3, (8, 10)), (10, 2, (9, 10)), (8, 5, (6, 10))):
+            result = self.tools.read_file("handler.py", symbol_line=line, limit=limit)
+            self.assertEqual((result["offset"], result["end_line"]), span)
+            self.assertEqual(result["symbol_complete"], limit == 5)
+            self.assertEqual(result["symbol_line"], line)
+        named = self.tools.read_file("handler.py", symbol="Handler.parse", symbol_line=7, limit=1)
+        self.assertEqual(named["content"], "7:     def parse(self, data):\n")
+        self.assertFalse(named["symbol_complete"])
+
+    def test_anchored_read_never_moves_past_target_under_early_and_late_byte_caps(self):
+        self.path.write_bytes(b"def parse():\n" + b"    x = 123456789\n" * 899 + b"    return x\n")
+        for limit in (1, 9, 200, 10000):
+            with self.subTest(limit=limit), closing(Tools(replace(self.cfg, max_output=270), self.approve)) as tools:
+                with tools.limit_page("read_file", 520):
+                    page = tools.read_file(self.path.name, symbol_line=805, limit=limit)
+                self.assertIn("805: ", page["content"])
+                self.assertLessEqual(page["end_line"] - page["offset"] + 1, limit)
+                self.assertFalse(page["symbol_complete"])
+                self.assertLessEqual(tools._result_wire_size(page), 520)
+        self.approve.assert_not_called()
+
+    def test_all_protocols_preserve_one_line_and_whole_symbol_at_different_caps(self):
+        for api in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                first = {"symbol": "Handler.parse", "symbol_line": 7, "path": self.path.name}
+                calls = [("head", "read_file", {**first, "limit": 1}),
+                         ("full", "read_file", {**first, "limit": 12})]
+                captured = []
+
+                replies = [answer(api, stream, calls=calls), answer(api, stream, text="Read the implementation")]
+                with self.subTest(api=api, stream=stream), backend(api, replies, captured, stream=stream) as url:
+                    cfg = replace(self.cfg, base_url=url, wire_api=api, stream=stream, max_steps=3, max_context_bytes=16384)
+                    with closing(Tools(cfg, self.approve)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Read the method")
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 2)
+                    reads = [r for r in values(captured[-1]["body"]) if "symbol_complete" in r]
+                    self.assertEqual([r["symbol_complete"] for r in reads], [False, True])
+                    self.assertEqual(reads[0]["read_id"], reads[1]["read_id"])
+                    self.assertEqual(reads[0]["content"], "7:     def parse(self, data):\n")
+                    self.assertIn("10: ", reads[1]["content"])
+                    self.assertTrue(all(r["bytes"] <= cfg.max_context_bytes for r in captured))
+                    validate_history(history)
+        self.approve.assert_not_called()
 
     def test_read_by_line_reaches_a_late_hit_with_no_advisory_hint(self):
         self.path.write_bytes(b"\n".join(f"def f{i}():\n    return 'match {i}'".encode() for i in range(30)))

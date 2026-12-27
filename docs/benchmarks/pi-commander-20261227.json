@@ -1,0 +1,279 @@
+{
+  "scope": "Controlled SDK and Sprig comparison. The observable score is the independent fixed check. No shell for Pi. SSE responses relayed after full buffering for Pi. Startup, approval wait and the independent check are excluded from the client active time. Each pair shares its own serialized request cap.",
+  "provider": "USTC",
+  "host": "Windows",
+  "source": {
+    "tree": "2f908c74d51f13d40d2226d6023a94f9997292a2",
+    "archive_sha256": "114ee07962d846e8888b954f2bed96a0a0254dcef5801c4113216b799ca46b1e",
+    "commit": "859e0e1cc77ee0a5525dda3ae3256b034f66cd4c"
+  },
+  "trials": [
+    {
+      "trial": "cmpPiCmd1",
+      "client": "pi",
+      "recorded_at_utc": "2026-12-27T10:54:17.642176+00:00",
+      "max_context_bytes": 131072,
+      "outcome": "request_budget",
+      "acceptance_passed": false,
+      "active_ms": 28923.67,
+      "elapsed_ms": 28923.67,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 66,
+        "checks_passed": 57,
+        "skipped": 0,
+        "other_failures": 0,
+        "status": "failed"
+      },
+      "client_check_passed": null,
+      "startup_ms": 3110.108,
+      "host_operations": {
+        "read": [
+          9,
+          0
+        ],
+        "grep": [
+          2,
+          0
+        ]
+      },
+      "session_tools": {},
+      "http": {
+        "attempts": 5,
+        "request_bytes": 252902,
+        "elapsed_ms": 18653.114,
+        "request_sizes": [
+          8497,
+          8866,
+          11617,
+          100861,
+          123061
+        ]
+      }
+    },
+    {
+      "trial": "cmpSprCmd1",
+      "client": "sprig",
+      "recorded_at_utc": "2026-12-27T10:59:46.776489+00:00",
+      "max_context_bytes": 131072,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 245718.671,
+      "elapsed_ms": 299320.631,
+      "approvals": {
+        "requests": 5,
+        "accepted": 5,
+        "rejected": 0,
+        "wait_ms": 53601.96
+      },
+      "independent": {
+        "collected": 66,
+        "checks_passed": 66,
+        "skipped": 0,
+        "other_failures": 0,
+        "status": "passed"
+      },
+      "argument_errors": [
+        {
+          "tool": "patch_files",
+          "reason": "duplicate_key",
+          "step": 6
+        }
+      ],
+      "request_failures": {
+        "output_limit": 1
+      },
+      "patch_attempts": [],
+      "session_tools": {
+        "read_file": 7,
+        "grep": 5,
+        "edit_lines": 3,
+        "run": 2
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 540693,
+        "elapsed_ms": 226449.05,
+        "request_sizes": [
+          12430,
+          41257,
+          52784,
+          79625,
+          78582,
+          84012,
+          94186,
+          97817
+        ]
+      }
+    },
+    {
+      "trial": "cmpPiCmd2",
+      "client": "pi",
+      "recorded_at_utc": "2026-12-27T11:02:34.354377+00:00",
+      "max_context_bytes": 524288,
+      "outcome": "session_ended",
+      "acceptance_passed": false,
+      "active_ms": 136169.206,
+      "elapsed_ms": 136169.206,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 66,
+        "checks_passed": 57,
+        "skipped": 0,
+        "other_failures": 0,
+        "status": "failed"
+      },
+      "client_check_passed": null,
+      "startup_ms": 3399.437,
+      "host_operations": {
+        "read": [
+          10,
+          0
+        ],
+        "grep": [
+          1,
+          0
+        ]
+      },
+      "session_tools": {
+        "read": 10,
+        "edit": 0,
+        "write": 0,
+        "ls": 3,
+        "find": 0,
+        "grep": 1,
+        "run_check": 0
+      },
+      "http": {
+        "attempts": 6,
+        "request_bytes": 385664,
+        "elapsed_ms": 125492.174,
+        "request_sizes": [
+          8497,
+          8866,
+          11675,
+          97474,
+          123837,
+          135315
+        ]
+      }
+    },
+    {
+      "trial": "cmpSprCmd2",
+      "client": "sprig",
+      "recorded_at_utc": "2026-12-27T11:06:40.616288+00:00",
+      "max_context_bytes": 524288,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 167979.448,
+      "elapsed_ms": 219709.001,
+      "approvals": {
+        "requests": 5,
+        "accepted": 5,
+        "rejected": 0,
+        "wait_ms": 51729.553
+      },
+      "independent": {
+        "collected": 66,
+        "checks_passed": 66,
+        "skipped": 0,
+        "other_failures": 0,
+        "status": "passed"
+      },
+      "argument_errors": [],
+      "request_failures": {},
+      "patch_attempts": [
+        {
+          "requested_files": 3,
+          "changed_files": 0,
+          "unchanged_files": 0,
+          "stopped_file": 1
+        }
+      ],
+      "session_tools": {
+        "read_file": 11,
+        "grep": 4,
+        "patch_files": 1,
+        "edit_lines": 3,
+        "run": 2
+      },
+      "http": {
+        "attempts": 6,
+        "request_bytes": 485579,
+        "elapsed_ms": 146527.052,
+        "request_sizes": [
+          12430,
+          48663,
+          78274,
+          104828,
+          118888,
+          122496
+        ]
+      }
+    }
+  ],
+  "common": {
+    "case": "commander",
+    "language": "javascript",
+    "node": "v24.11.1",
+    "python": "3.12.12",
+    "fixture_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+    "verifier_sha256": "b62be90586a8fd918e8ef6ac56d92da07d0e96994d40cb4ad3757937d5f82cc0",
+    "task_sha256": "2118a16e15c53e303dcfbb6284f314d6cc680bfed143f6410bd597f32b02e76e",
+    "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "wire_api": "chat_completions",
+    "stream": true,
+    "synthetic_history": false,
+    "model": "deepseek-flash-2",
+    "max_steps": 8,
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "request_timeout_seconds": 120.0,
+    "command_timeout_seconds": 60.0,
+    "request_deadline_seconds": 300,
+    "request_usage": false
+  },
+  "task": {
+    "repository": "tj/commander.js",
+    "protocol": 1,
+    "expected_checks": 66,
+    "base_commit": "97411c66e29260bff2a0de6c73185336ad6fd7fa",
+    "base_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+    "acceptance_commit": "1536d5bb9da38d1d94926aedfa31c8ece1f7dce5",
+    "acceptance_snapshot_sha256": "b110b9b87c5dece04898a4e1fc1aa639483e8394cb017cb4255f0b0f44b07d89",
+    "collection_sha256": "0f1520bfcd44bbfa2e3243e29a77573f811e6deb75f94b22416f603e9f155380"
+  },
+  "pi": {
+    "version": "1.0.0",
+    "files": {
+      "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3",
+      "worker": "e8c0e9733bfe6aa0045cec56bd8ceac3685593929a90bb66ebf2a2df4b9ec66e",
+      "driver": "84c1d0516084e3bd64bdd0589bf460efb62ea310ec45b1c5e670bb578f060756",
+      "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+      "sdk_entry": "5482298b995db935f7b96f5d6056fa1c36ac6fc80456be594ef65b83c62b0d30"
+    }
+  },
+  "sprig": {
+    "check_after_edit": true,
+    "syntax_guard": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "preserve_reasoning": true,
+    "deduplicate_reads": true,
+    "stable_prefix": true,
+    "check_before_task": false,
+    "task_map_bytes": 2048,
+    "driver": "87a35e2d7702008c95ec252374d78945082b63fdd8e09584847d62a10e0006d2"
+  }
+}

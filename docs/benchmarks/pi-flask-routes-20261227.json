@@ -1,0 +1,170 @@
+{
+  "scope": "Controlled SDK and Sprig comparison. The observable score is the independent fixed check. No shell for Pi. SSE responses relayed after full buffering for Pi. Startup, approval wait and the independent check are excluded from the client active time. Each pair shares its own serialized request cap.",
+  "provider": "USTC",
+  "host": "Windows",
+  "source": {
+    "tree": "2f908c74d51f13d40d2226d6023a94f9997292a2",
+    "archive_sha256": "114ee07962d846e8888b954f2bed96a0a0254dcef5801c4113216b799ca46b1e",
+    "commit": "859e0e1cc77ee0a5525dda3ae3256b034f66cd4c"
+  },
+  "trials": [
+    {
+      "trial": "cmpPiFR1",
+      "client": "pi",
+      "recorded_at_utc": "2026-12-27T11:15:52.310479+00:00",
+      "max_context_bytes": 524288,
+      "outcome": "step_limit",
+      "acceptance_passed": false,
+      "active_ms": 123773.4,
+      "elapsed_ms": 194101.927,
+      "approvals": {
+        "requests": 2,
+        "accepted": 2,
+        "rejected": 0,
+        "wait_ms": 70328.527
+      },
+      "independent": {
+        "collected": 9,
+        "checks_passed": 5,
+        "skipped": 0,
+        "other_failures": 0,
+        "status": "failed"
+      },
+      "client_check_passed": false,
+      "startup_ms": 3290.966,
+      "host_operations": {
+        "grep": [
+          6,
+          0
+        ],
+        "read": [
+          7,
+          0
+        ],
+        "run_check": [
+          2,
+          0
+        ]
+      },
+      "session_tools": {},
+      "http": {
+        "attempts": 8,
+        "request_bytes": 399742,
+        "elapsed_ms": 92729.0,
+        "request_sizes": [
+          7804,
+          11065,
+          26916,
+          35228,
+          63105,
+          74718,
+          81030,
+          99876
+        ]
+      }
+    },
+    {
+      "trial": "cmpSprFR1",
+      "client": "sprig",
+      "recorded_at_utc": "2026-12-27T11:21:51.967950+00:00",
+      "max_context_bytes": 524288,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 276811.372,
+      "elapsed_ms": 308627.453,
+      "approvals": {
+        "requests": 2,
+        "accepted": 2,
+        "rejected": 0,
+        "wait_ms": 31816.081
+      },
+      "independent": {
+        "collected": 9,
+        "checks_passed": 2,
+        "skipped": 0,
+        "other_failures": 3,
+        "status": "failed"
+      },
+      "argument_errors": [],
+      "request_failures": {
+        "output_limit": 1
+      },
+      "patch_attempts": [],
+      "session_tools": {
+        "grep": 5,
+        "read_file": 2,
+        "edit_lines": 1,
+        "run": 1,
+        "glob": 1
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 197019,
+        "elapsed_ms": 260198.701,
+        "request_sizes": [
+          11732,
+          11387,
+          11835,
+          15078,
+          22885,
+          31891,
+          39591,
+          52620
+        ]
+      }
+    }
+  ],
+  "common": {
+    "case": "flask-routes",
+    "language": "python",
+    "python": "3.11.14",
+    "fixture_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+    "verifier_sha256": "f60030cd88bff433684e01c84aab5f204217c42a9f48517a9a996bf42c243b62",
+    "task_sha256": "c816dd9767d8c89289065f71a0220bd111e5e280995ddd2792e05f0640c9ffdb",
+    "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "wire_api": "chat_completions",
+    "stream": true,
+    "synthetic_history": false,
+    "model": "deepseek-flash-2",
+    "max_steps": 8,
+    "generation_options": {
+      "max_tokens": 4096
+    },
+    "request_timeout_seconds": 120.0,
+    "command_timeout_seconds": 60.0,
+    "request_deadline_seconds": 300,
+    "request_usage": false
+  },
+  "task": {
+    "repository": "pallets/flask",
+    "protocol": 1,
+    "expected_checks": 9,
+    "base_commit": "182ce3dd15dfa3537391c3efaf9c3ff407d134d4",
+    "base_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+    "acceptance_commit": "6931b252935188744415b301ab2e3d3bd5ee5498",
+    "acceptance_snapshot_sha256": "490faa4f0475445e3082a4d82a8a0d52264e8241ce8688a6e8a0b6a4d5f7b9a8",
+    "collection_sha256": "197139eea24c8f239300f8fb1d5cc4e12d73495cee52b47e6e3a8727dc50dcbc"
+  },
+  "pi": {
+    "version": "1.0.0",
+    "files": {
+      "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3",
+      "worker": "e8c0e9733bfe6aa0045cec56bd8ceac3685593929a90bb66ebf2a2df4b9ec66e",
+      "driver": "84c1d0516084e3bd64bdd0589bf460efb62ea310ec45b1c5e670bb578f060756",
+      "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+      "sdk_entry": "5482298b995db935f7b96f5d6056fa1c36ac6fc80456be594ef65b83c62b0d30"
+    }
+  },
+  "sprig": {
+    "check_after_edit": true,
+    "syntax_guard": true,
+    "compact_context": true,
+    "recover_output_limit": true,
+    "preserve_reasoning": true,
+    "deduplicate_reads": true,
+    "stable_prefix": true,
+    "check_before_task": false,
+    "task_map_bytes": 2048,
+    "driver": "87a35e2d7702008c95ec252374d78945082b63fdd8e09584847d62a10e0006d2"
+  }
+}

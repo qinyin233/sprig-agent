@@ -298,7 +298,7 @@ def _valid_ranges(ranges, *, max_line=None):
 def _complete_read(result, arguments, *, mode=None):
     """A complete observed window, never a prefix or an unvalidated byte page."""
     anchored = "symbol_line" in arguments or "symbol_line" in result
-    if anchored and (mode or "ranges" in arguments or "offset" not in result or "limit" in arguments
+    if anchored and (mode or "ranges" in arguments or "offset" not in result
                      or type(arguments.get("offset", 1)) is not int or arguments.get("offset", 1) != 1):
         return False
     if (not _read_digest(result, arguments.get("path")) or not result["content"]
@@ -337,6 +337,10 @@ def _complete_read(result, arguments, *, mode=None):
         return False
     if "symbol" in arguments or anchored:
         start, stop = result.get("symbol_start_line"), result.get("symbol_end_line")
+        requested, limit = arguments.get("offset", 1), arguments.get("limit", 10000)
+        if (type(requested) is not int or requested not in (1, offset)
+                or type(limit) is not int or not end - offset + 1 <= limit <= 10000):
+            return False
         if anchored:
             line = arguments.get("symbol_line")
             if (type(line) is not int or type(result.get("symbol_line")) is not int
