@@ -1441,7 +1441,54 @@ class Tools:
         except ValueError as error:
             raise ToolError(str(error)) from None
         raw, text = self._measure_text(path) if measure else self._read_validated(path)
-        return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof, measure=measure)
+        try:
+            return self._render_ranges(path, parts, ranges, raw, text, clip_eof=clip_eof, measure=measure)
+        except _RangeOutputLimit as error:
+            # Direct callers, measurements and search windows require an exact
+            # result. Model reads can continue with an explicit remainder.
+            if (measure or not self.instructions.model_action_active
+                    or any(secret in text for secret in self.config.secrets)):
+                raise
+            reason = str(error)
+        page = self._range_page(path, parts, ranges, raw, text, clip_eof)
+        if page is None:
+            raise _RangeOutputLimit(reason)
+        return page
+
+    def _range_page(self, path, parts, ranges, raw, text, clip_eof):
+        from .range_pages import fit_ranges
+
+        cap, secrets = self.config.max_output, self.config.secrets
+        metadata = {"path": path}
+        if len(raw) > MAX_FILE:
+            metadata["edit_limit_bytes"] = MAX_FILE
+        else:
+            metadata["sha256"] = digest(raw)
+
+        def fits(row):
+            self._check_cancelled()
+            return (max(encoded_size(row), encoded_size(redact(row, secrets))) <= cap
+                    and self._file_result_fits(row))
+
+        def fit(maximum, render):
+            def select(identity=None):
+                nonlocal result
+                if identity is not None:
+                    metadata["read_id"] = identity
+                result = self._largest_prefix(1, maximum, lambda n: {**metadata, **render(n)}, fits)
+                self._check_cancelled()
+                self._parts(path)
+                if result is None:
+                    raise _RangeOutputLimit(FILE_PAGE_BUDGET_ERROR)
+
+            result = None
+            if "sha256" in metadata:
+                self.read_versions.remember(parts, metadata["sha256"], validate=select)
+            else:
+                select()
+            return result
+
+        return fit_ranges(text, ranges, clip_eof=clip_eof, budget=cap, check=self._check_cancelled, fit=fit)
 
     def _render_ranges(self, path, parts, ranges, raw, text, *, output_cap=None, wire_cap=None, clip_eof=False,
                        reader=None, measure=False, **metadata):
@@ -1449,13 +1496,16 @@ class Tools:
         selected, content_bytes, range_index, number = [], 0, 0, 0
         output_error = "ranges exceeds max-output; select fewer lines or matches, or use byte pages"
         if ranges:
-            lines = reader(ranges) if reader else enumerate(io.StringIO(text, newline=""), 1)
+            from .range_pages import physical_spans
+            lines = reader(ranges) if reader else enumerate((text[a:b] for a, b in physical_spans(text)), 1)
             for number, line in lines:
                 if number % 256 == 0:
                     self._check_cancelled()
                 start, end = ranges[range_index]
                 if number < start:
                     continue
+                if len(line) > output_cap - content_bytes:
+                    raise _RangeOutputLimit(output_error)
                 displayed = f"{number}: {line}"
                 content_bytes += len(displayed.encode("utf-8"))
                 if content_bytes > output_cap:
@@ -1494,7 +1544,7 @@ class Tools:
             if max(encoded_size(value), encoded_size(redact(value, secrets))) > output_cap:
                 raise _RangeOutputLimit(output_error)
             if not self._file_result_fits(value):
-                raise ToolError(FILE_PAGE_BUDGET_ERROR)
+                raise _RangeOutputLimit(FILE_PAGE_BUDGET_ERROR)
             if wire_cap is not None and self._result_wire_size(value) > wire_cap:
                 raise _RangeOutputLimit(SEARCH_RESULT_BUDGET_ERROR)
 
