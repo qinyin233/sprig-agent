@@ -184,7 +184,9 @@ class BenchmarkTests(unittest.TestCase):
         self.assertFalse(report["syntax_guard"])
         self.assertFalse(report["stable_prefix"])
         self.assertFalse(report["deduplicate_reads"])
+        self.assertEqual(report["model_commands"], "ask")
         with_baseline = benchmark.run_case(case, {**options, "check_before_task": True, "syntax_guard": True,
+                                                 "model_commands": "checks-only",
                                                  "stable_prefix": True, "deduplicate_reads": True},
                                           provider_factory=ScriptedProvider, confirm=lambda _: True)
         self.assertTrue(with_baseline["acceptance_passed"])
@@ -192,6 +194,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(with_baseline["syntax_guard"])
         self.assertTrue(with_baseline["stable_prefix"])
         self.assertTrue(with_baseline["deduplicate_reads"])
+        self.assertEqual(with_baseline["model_commands"], "checks-only")
         self.assertEqual(with_baseline["baseline_status"], "failed")
         self.assertEqual(with_baseline["approvals"]["requests"], 3)
         self.assertEqual([row["tool"] for row in with_baseline["tools"]], ["run", "edit_file", "run"])

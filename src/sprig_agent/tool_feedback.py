@@ -1,11 +1,40 @@
 """Model proposal preflight. Suggest a fresh request, never repair or dispatch a guessed call."""
 from difflib import get_close_matches
+import hashlib
 import json
+import os
+from pathlib import PurePosixPath
 
 from .config import TOOL_NAMES
 from .work_progress import APPROVAL_ACTIONS
 
 _NO_CALLS = ". No calls ran. Submit a fresh batch using offered tools."
+
+
+def command_key(config, name, arguments):
+    """A negative match can only suppress a proposal, never permit execution."""
+    if not isinstance(arguments, dict):
+        return None
+    if name == "run_check":
+        number = arguments.get("index")
+        if type(number) is not int or not 1 <= number <= len(config.checks):
+            return None
+        argv, cwd = config.fixed_checks()[number - 1]
+    elif name == "run":
+        argv = arguments.get("argv")
+        cwd = arguments.get("cwd", ".")
+        if not isinstance(argv, list) or not 1 <= len(argv) <= 256 or not all(isinstance(arg, str) for arg in argv):
+            return None
+        if not isinstance(cwd, str) or not cwd or len(cwd) > 4096 or sum(map(len, argv)) > 65536:
+            return None
+    else:
+        return None
+    path = str(PurePosixPath(cwd))
+    return hashlib.sha256(json.dumps([argv, path.casefold() if os.name == "nt" else path]).encode()).digest()
+
+
+DECLINED_COMMAND = ("User declined this command. Do not repeat it or bypass the refusal. "
+                    "Use offered file tools for evidence or explain what remains unknown.")
 
 
 def _hint(name, menu):

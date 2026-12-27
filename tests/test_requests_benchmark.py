@@ -250,7 +250,8 @@ class RequestsBenchmarkTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             adapter.assert_not_called()
             key.assert_not_called()
-        with (patch.object(sys, "argv", base + ["--run", "--model", "fixture", "--stable-prefix", "--deduplicate-reads"]),
+        with (patch.object(sys, "argv", base + ["--run", "--model", "fixture", "--stable-prefix", "--deduplicate-reads",
+                                               "--model-commands", "checks-only"]),
               patch.object(sys, "version_info", (3, 12, 12)), patch.object(sys.stdin, "isatty", return_value=True),
               patch.object(sys.stdout, "isatty", return_value=True), patch.object(entry, "environment_api_key", return_value="fixture"),
               patch.object(entry.task_module, "RequestsTask"), patch.object(entry.bench, "run_case",
@@ -259,6 +260,7 @@ class RequestsBenchmarkTests(unittest.TestCase):
             self.assertTrue(run.call_args.args[1]["syntax_guard"])
             self.assertTrue(run.call_args.args[1]["stable_prefix"])
             self.assertTrue(run.call_args.args[1]["deduplicate_reads"])
+            self.assertEqual(run.call_args.args[1]["model_commands"], "checks-only")
 
     def test_mini_comparison_rejects_invalid_environment_lock_before_sdk_access(self):
         mini = entry.load_mini()

@@ -19,7 +19,7 @@ from .instructions import ProjectInstructions
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 from .metrics import FAILURE_CODES, Measurements
 from .model_json import argument_receipts, edit_batch_error, tool_arguments
-from .tool_feedback import blocked_action_batch, unknown_tool
+from .tool_feedback import DECLINED_COMMAND, blocked_action_batch, command_key, unknown_tool
 from .task_context import add_task_context, current_request
 from .probe_repair import checked_targets, consecutive_diagnostics, inspected_targets, patch_retry_targets, reviewed_target
 from .usage_ledger import UsageLedger, UsagePersistenceError
@@ -193,6 +193,7 @@ class Agent:
         self._requirement_stamps = {}
         self._edit_scope = None
         self._goal_run = None
+        self._declined_commands = set()
         self.verification_state = "unverified"
         self._running = False
         self._context_files = []
@@ -286,6 +287,7 @@ class Agent:
         self._verification_stamp = None
         self._requirement_stamps.clear()
         self.verification_state = "unverified"
+        self._declined_commands.clear()
         self.work_progress = WorkProgress()
         self._tool_images = []
         self.had_rejected_action = False
@@ -1019,6 +1021,7 @@ class Agent:
                 "approved": False, "skipped": True,
                 "error": "Not executed: superseded by new user guidance. Inspect current state and follow the updated request."})})
         messages.extend(rows)
+        self._declined_commands.clear()
         if self._goal_run:
             self._goal_run.guided = True
             self._goal_run.open_plan = False
@@ -1049,6 +1052,9 @@ class Agent:
             return explore(self, arguments, wire_budget=page_wire_budget)
         if name == "run_check" and not any(row["function"]["name"] == name for row in self._offered_schemas):
             return {"error": "no configured check was offered in this request"}
+        command = command_key(self.config, name, arguments)
+        if command is not None and command in self._declined_commands:
+            return {"approved": False, "skipped": True, "started": False, "error": DECLINED_COMMAND}
         if name in {"git_status", "git_diff"} and not any(
                 row["function"]["name"] == name for row in self._offered_schemas):
             return {"error": f"{name} was not offered in this request"}
@@ -1071,6 +1077,12 @@ class Agent:
             focus = self.tools.map_task(current_request(self._current_history, start))
         with action, page, focus:
             result = self.tools.execute(name, arguments)
+        if (command is not None and self._running and self._declined_action == self._action
+                and result.get("approved") is False):
+            self._declined_commands.add(command)
+            guided = {**result, "guidance": DECLINED_COMMAND}
+            if len(json.dumps(guided, ensure_ascii=False).encode()) <= self.config.max_output:
+                return guided
         if name == "read_file" and isinstance(result, ImageReadResult) and result.get("approved") is True:
             try:
                 self._check_cancelled()
@@ -2520,6 +2532,7 @@ class Agent:
         self._offered_schemas = self.schemas
         self._repair_tools = None
         if retry is None:
+            self._declined_commands.clear()
             self._explore_used = False
             self.work_progress = WorkProgress()
             self.had_rejected_action = False
@@ -2569,6 +2582,8 @@ class Agent:
             self._current_history = None
             self._set_edit_scope(None)
             self._goal_run = None
+            if self._interrupted is None:
+                self._declined_commands.clear()
             self._running = False
 
     def _set_edit_scope(self, scope):

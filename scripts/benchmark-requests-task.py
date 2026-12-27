@@ -130,6 +130,8 @@ def main():
     parser.add_argument("--compact-context", action="store_true")
     parser.add_argument("--deduplicate-reads", action="store_true")
     parser.add_argument("--stable-prefix", action="store_true")
+    parser.add_argument("--model-commands", choices=("ask", "checks-only"),
+                        help="Sprig model command policy. Fixed checks always require fresh approval")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
@@ -144,6 +146,8 @@ def main():
             parser.error("--independent-post-check requires --run")
         if args.recover_output_limit and (not args.run or args.client != "sprig"):
             parser.error("--recover-output-limit requires --run --client sprig")
+        if args.model_commands is not None and (not args.run or args.client != "sprig"):
+            parser.error("--model-commands requires --run --client sprig")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
             parser.error("--task-map-bytes requires --run --client sprig")
         if (args.deduplicate_reads or args.stable_prefix) and (not args.run or args.client != "sprig"):
@@ -166,6 +170,8 @@ def main():
                 "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard}
+            if args.model_commands is not None:
+                options["model_commands"] = args.model_commands
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)
             bench.RequestPacer(args.request_interval)
             if args.client == "mini" and args.wire_api != "chat_completions":

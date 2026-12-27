@@ -268,6 +268,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "check_before_task": config.check_before_task, "baseline_status": agent.baseline_status,
                   "check_after_edit": config.check_after_edit, "preserve_reasoning": config.preserve_reasoning,
                   "recover_output_limit": config.recover_output_limit,
+                  "model_commands": config.model_commands,
                   "task_map_bytes": config.task_map_bytes,
                   "deduplicate_reads": config.deduplicate_reads, "stable_prefix": config.stable_prefix,
                   "syntax_guard": config.syntax_guard,
@@ -309,12 +310,16 @@ def main():
     parser.add_argument("--compact-context", action="store_true")
     parser.add_argument("--deduplicate-reads", action="store_true")
     parser.add_argument("--stable-prefix", action="store_true")
+    parser.add_argument("--model-commands", choices=("ask", "checks-only"),
+                        help="Sprig model command policy. Fixed checks always require fresh approval")
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--request-usage", action="store_true")
     parser.add_argument("--report", type=Path, help="explicitly write numeric JSON to a new file; existing files are never overwritten")
     args = parser.parse_args()
     try:
         RequestPacer(args.request_interval)
+        if args.model_commands is not None and not args.run:
+            parser.error("--model-commands requires --run")
         if not math.isfinite(args.request_timeout) or not 0 < args.request_timeout <= 120:
             parser.error("--request-timeout must be finite and greater than 0, at most 120 seconds")
         if args.report and (args.report.exists() or args.report.is_symlink()):
@@ -341,6 +346,7 @@ def main():
                                          "max_steps": args.max_steps, "stream": args.stream, "request_usage": args.request_usage,
                                          "max_tokens": args.max_tokens, "thinking": args.thinking,
                                          "timeout": args.request_timeout, "check_before_task": args.check_before_task,
+                                         "model_commands": args.model_commands or "ask",
                                          "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                                          "max_context_bytes": args.max_context_bytes, "compact_context": args.compact_context},
                                   request_interval=args.request_interval,
