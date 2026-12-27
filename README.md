@@ -278,7 +278,7 @@ CLI `/usage`、TUI“查看请求统计”在本地将当前 provider 实例与 
 
 Provider 保留最近 128 条进程内数值记录，累计计数独立保存；启用会话保存后，另有可恢复的会话累计与至多 128 条明细。每次尝试先保存开始标记再结算，退出时未结算的请求与缺少旧统计的历史保持未知；分支继承快照不算新增消费。`uv run --locked sprig --session-usage NAME` 可离线查看，无需原模型或凭据，不输出对话、不改写已有会话数据、不重发请求。统计字段不保存提示、模型文本、工具参数、URL、供应商请求 ID、错误正文、推理或密钥，也不进入模型上下文。保存失败、归属和未知总量的完整规则见[请求统计](docs/request-usage.md)。它仍是请求级观察，完整任务耗时、工具与批准开销、内存及竞品对照需另外评测。
 
-可通过 [编码任务诊断](docs/coding-benchmark.md)在一次性项目中运行定位、跨文件修复、新功能等任务，保留逐次批准并记录任务和工具开销。[客户端对照准备](docs/client-comparison.md)提供固定版本的独立 uv / npm 环境与原生入口检查。[固定 Click 仓库任务](docs/repository-task-benchmark.md)与 [Requests 异常序列化任务](docs/requests-task-benchmark.md)让 Sprig 和 mini 从相同源码、任务和外部验收开始，支持各自行动循环中的失败后修复。离线自检和入口检查不是模型成绩，也不能代替真实竞品对照。
+可通过 [编码任务诊断](docs/coding-benchmark.md)在一次性项目中运行定位、跨文件修复、新功能等任务，保留逐次批准并记录任务和工具开销。[客户端对照准备](docs/client-comparison.md)提供固定版本的独立 uv / npm 环境与原生入口检查。[固定 Click 仓库任务](docs/repository-task-benchmark.md)、[Requests 异常序列化](docs/requests-task-benchmark.md)、[Flask 三项任务](docs/flask-task-benchmark.md)与 [Commander.js 命令行回归](docs/commander-task-benchmark.md)让 Sprig 和 mini 从相同源码、任务和外部验收开始，支持各自行动循环中的失败后修复。离线自检只验证任务起点与验收器。
 
 [三个仓库、五项任务的同模型对照](docs/live-evaluation-paired-20261227.md)列出了客户端退出状态、独立复验、请求用量与审批记录。Sprig 完成了 Flask 配置和蓝图任务，仍未完成路由与 Click。Requests 的一次补测通过 v2 全部 66 项，审查发现它丢失了异常的请求上下文，同一候选在 v3 为 66/74。[开发期观察](docs/live-evaluation-trials-20261227.md)和[更早的验收回放](docs/live-evaluation-requests-20261222.md)也保留原始统计。
 

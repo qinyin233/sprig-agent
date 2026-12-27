@@ -155,7 +155,8 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
         lock_signature = hashlib.sha256((REPO / "uv.lock").read_bytes()).hexdigest()
         driver_signature = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         node_version = None
-        node = shutil.which("node") if case["language"] == "javascript" else None
+        # Repository verifiers select their runtime inside the approved command.
+        node = shutil.which("node") if case_adapter is None and case["language"] == "javascript" else None
         if node:
             version = subprocess.run([node, "--version"], env=command_environment(config), capture_output=True, timeout=5)
             text = version.stdout.decode("ascii", errors="ignore").strip()

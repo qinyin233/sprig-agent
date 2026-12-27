@@ -1,4 +1,4 @@
-"""Pinned Click and Flask tasks. Each client keeps its own approved action loop."""
+"""Pinned Click, Flask and Commander tasks with independent client action loops."""
 
 import argparse
 from datetime import datetime, timezone
@@ -100,8 +100,12 @@ def load_mini():
 
 
 def flask_module(name):
-    path = REPO / "benchmarks/repositories/flask" / (name + ".py")
-    spec = importlib.util.spec_from_file_location("repository_flask_" + name, path)
+    return repository_module("flask/" + name)
+
+
+def repository_module(name):
+    path = REPO / "benchmarks/repositories" / (name + ".py")
+    spec = importlib.util.spec_from_file_location("repository_" + name.replace("/", "_"), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -113,8 +117,10 @@ def main():
     modes.add_argument("--prepare", type=Path)
     modes.add_argument("--self-test", action="store_true")
     modes.add_argument("--run", action="store_true")
-    modes.add_argument("--fetch", action="store_true", help="download one pair of verified Flask source snapshots")
-    parser.add_argument("--repository", choices=("click", "flask-config", "flask-blueprint", "flask-routes"), default="click")
+    modes.add_argument("--fetch", action="store_true", help="download a verified Flask or Commander source pair")
+    parser.add_argument("--repository", default="click", choices=(
+        "click", "flask-config", "flask-blueprint", "flask-routes",
+        "commander", "commander-help", "commander-globals", "commander-unicode"))
     parser.add_argument("--fixture", type=Path, required=True, help="directory for the selected pinned source snapshots")
     parser.add_argument("--client", choices=("sprig", "mini"), default="sprig")
     parser.add_argument("--model", default=os.environ.get("SPRIG_MODEL", "agnes-3.0-flash"))
@@ -165,11 +171,12 @@ def main():
             parser.error("--request-usage requires --stream")
         if args.report and (args.report.exists() or args.report.is_symlink() or not args.report.parent.is_dir()):
             parser.error("--report must be new, with an existing parent")
-        flask = args.repository != "click"
-        if args.fetch and not flask:
+        flask = args.repository.startswith("flask-")
+        commander = args.repository.startswith("commander")
+        if args.fetch and args.repository == "click":
             parser.error("for Click fixtures use benchmark-edit-repo.py --fetch")
         python = (3, 11) if flask else (3, 12)
-        if (args.run or (flask and args.self_test)) and sys.version_info[:2] != python:
+        if not commander and (args.run or (flask and args.self_test)) and sys.version_info[:2] != python:
             parser.error("use the locked comparison environment for this repository")
         if args.run:
             key = environment_api_key(args.base_url, os.environ)
@@ -177,19 +184,25 @@ def main():
                 parser.error("live run requires a process environment API key")
             if not sys.stdin.isatty() or not sys.stdout.isatty():
                 parser.error("live run requires an interactive terminal for fresh approvals")
-        if args.fetch:
+        if commander:
+            module = repository_module("commander/task")
+            if args.fetch:
+                report = module.fetch(args.fixture, bench.suite.digest)
+            else:
+                adapter = module.CommanderTask(args.fixture, args.repository, task_module, repository_module("inventory"))
+        elif args.fetch:
             report = flask_module("task").fetch(args.fixture, args.repository, bench.suite.digest)
         elif flask:
-            adapter = flask_module("task").FlaskTask(args.fixture, args.repository, task_module, flask_module("oracle"))
+            adapter = flask_module("task").FlaskTask(args.fixture, args.repository, task_module, repository_module("inventory"))
         else:
             adapter = task_module.ClickTask(args.fixture.resolve())
         if args.prepare:
             report = prepare(args.prepare, adapter)
         elif args.self_test:
-            report = adapter.self_test() if flask else self_test(adapter, args.fixture.resolve())
+            report = adapter.self_test() if flask or commander else self_test(adapter, args.fixture.resolve())
         elif args.run:
             from importlib.metadata import version
-            if version("pytest") != "8.4.2":
+            if not commander and version("pytest") != "8.4.2":
                 raise ValueError("acceptance dependencies differ from the pin")
             options = {"model": args.model, "base_url": args.base_url, "api_key": key,
                        "max_steps": args.max_steps, "max_context_bytes": args.max_context_bytes,
@@ -198,7 +211,7 @@ def main():
                        "request_timeout": args.request_timeout, "check_before_task": args.check_before_task}
             runtime = {}
             if args.independent_post_check:
-                runtime["post_check"] = adapter.post_check if flask else click_post_check
+                runtime["post_check"] = adapter.post_check if flask or commander else click_post_check
             if flask and args.client == "mini":
                 runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
@@ -217,6 +230,8 @@ def main():
                            request_interval=args.request_interval,
                            emit=lambda text: print(terminal_text(redact(text, key)), file=sys.stderr, flush=True),
                            **runtime)
+            if commander:
+                report["node"] = report.get("independent_post_check", {}).get("node")
         report["recorded_at_utc"] = datetime.now(timezone.utc).isoformat()
         rendered = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         print(rendered, end="")

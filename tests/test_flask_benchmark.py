@@ -17,7 +17,7 @@ spec = importlib.util.spec_from_file_location("flask_driver", REPO / "scripts/be
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
 task = driver.flask_module("task")
-oracle = driver.flask_module("oracle")
+oracle = driver.repository_module("inventory")
 
 
 class FlaskOracleTests(unittest.TestCase):

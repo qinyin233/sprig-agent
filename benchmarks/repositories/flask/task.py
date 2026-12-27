@@ -108,6 +108,7 @@ class FlaskTask:
         bundle["contract.json"] = json.dumps(contract, sort_keys=True).encode()
         bundle["oracle.py"] = (ROOT / "oracle.py").read_bytes()
         bundle["supervised_worker.py"] = (ROOT.parent / "supervised_worker.py").read_bytes()
+        bundle["inventory.py"] = (ROOT.parent / "inventory.py").read_bytes()
         for path in (REPO / "src").rglob("*.py"):
             bundle["runner/" + path.relative_to(REPO / "src").as_posix()] = path.read_bytes()
         self.oracle = MappingProxyType(bundle)
@@ -126,7 +127,7 @@ class FlaskTask:
     def bundle(self, parent, case):
         drivers = ["scripts/benchmark-repository-task.py", "scripts/benchmark-tasks.py",
                    "scripts/benchmark-edit-repo.py", "benchmarks/repositories/click/task.py",
-                   "benchmarks/coding/suite.py", "pyproject.toml", "uv.lock"]
+                   "benchmarks/coding/suite.py", "benchmarks/repositories/inventory.py", "pyproject.toml", "uv.lock"]
         drivers.extend("benchmarks/repositories/flask/" + name for name in
                        ("cases.json", "task.py", "route_contract.py", "oracle.py", "pyproject.toml", "uv.lock"))
         return self.common.verified_bundle(self, parent, case, drivers)

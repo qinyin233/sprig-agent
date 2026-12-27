@@ -1,0 +1,90 @@
+{
+  "commander": {
+    "prompt": "Resolve three regressions in Commander. Keep a custom help option in its configured help group if another option takes its short or long flag. Show only the remaining help flag and retain the description. Do not mutate the shared option or alter behavior when there is no conflict. Make getOptionValueSourceWithGlobals agree with optsWithGlobals when a parent and a subcommand set the same option. A parent value supplied programmatically can have an unknown source. It should mask the local source even in this case, without changing lookups for unrelated options. Recognize variadic option placeholders ending in Unicode identifier continuation characters such as Chinese letters, combining marks or connector punctuation immediately before the ellipsis. Support required and optional values, keep ASCII behavior, and avoid treating arbitrary punctuation or unbracketed ellipses as variadic.",
+    "pr": [
+      2637,
+      2653,
+      2615
+    ],
+    "tests": [
+      "tests/helpGroup.test.js",
+      "tests/options.optsWithGlobals.test.js",
+      "tests/options.variadic.test.js"
+    ],
+    "count": 66,
+    "suite": "0f1520bfcd44bbfa2e3243e29a77573f811e6deb75f94b22416f603e9f155380",
+    "missing": [
+      "tests/helpGroup.test.js:118::when help short flag conflicts then help option keeps its group",
+      "tests/helpGroup.test.js:129::when help long flag conflicts then help option keeps its group",
+      "tests/options.optsWithGlobals.test.js:117::when same named option used in sub CLI and program set value then source is defined by global",
+      "tests/options.variadic.test.js:172::when option flags has non-ASCII character before dots then is variadic",
+      "tests/stability-globals.mjs:13::falsy parent values mask a known leaf source",
+      "tests/stability-help.mjs:21::a long flag conflict retains only the short form in its own group",
+      "tests/stability-help.mjs:9::partial conflicts keep a custom description without mutating a shared option",
+      "tests/stability-unicode.mjs:11::optional placeholders support connector punctuation and non-BMP letters",
+      "tests/stability-unicode.mjs:5::a required Chinese placeholder collects all supplied values"
+    ],
+    "additional": [
+      "tests/stability-globals.mjs",
+      "tests/stability-help.mjs",
+      "tests/stability-unicode.mjs"
+    ]
+  },
+  "commander-help": {
+    "prompt": "Keep a custom help option in its configured help group if another option takes its short or long flag. Show only the remaining help flag and retain the description. Do not mutate the shared option or alter behavior when there is no conflict.",
+    "pr": [
+      2637
+    ],
+    "tests": [
+      "tests/helpGroup.test.js"
+    ],
+    "count": 32,
+    "suite": "97ec41c2c758ea5f70ea883ae8c199254611cc5580c94965993f9b2dad9c4599",
+    "missing": [
+      "tests/helpGroup.test.js:118::when help short flag conflicts then help option keeps its group",
+      "tests/helpGroup.test.js:129::when help long flag conflicts then help option keeps its group",
+      "tests/stability-help.mjs:21::a long flag conflict retains only the short form in its own group",
+      "tests/stability-help.mjs:9::partial conflicts keep a custom description without mutating a shared option"
+    ],
+    "additional": [
+      "tests/stability-help.mjs"
+    ]
+  },
+  "commander-globals": {
+    "prompt": "Make getOptionValueSourceWithGlobals agree with optsWithGlobals when a parent and a subcommand set the same option. A parent value supplied programmatically can have an unknown source. It should mask the local source even in this case, without changing lookups for unrelated options.",
+    "pr": [
+      2653
+    ],
+    "tests": [
+      "tests/options.optsWithGlobals.test.js"
+    ],
+    "count": 12,
+    "suite": "63ac4734754cfe8ceb62a2281af47ab5d1195b13b9d6b5ee3b163c0753f85ec1",
+    "missing": [
+      "tests/options.optsWithGlobals.test.js:117::when same named option used in sub CLI and program set value then source is defined by global",
+      "tests/stability-globals.mjs:13::falsy parent values mask a known leaf source"
+    ],
+    "additional": [
+      "tests/stability-globals.mjs"
+    ]
+  },
+  "commander-unicode": {
+    "prompt": "Recognize variadic option placeholders ending in Unicode identifier continuation characters such as Chinese letters, combining marks or connector punctuation immediately before the ellipsis. Support required and optional values, keep ASCII behavior, and avoid treating arbitrary punctuation or unbracketed ellipses as variadic.",
+    "pr": [
+      2615
+    ],
+    "tests": [
+      "tests/options.variadic.test.js"
+    ],
+    "count": 22,
+    "suite": "1070bb6176618921cfc4a3a3f026393924a6fc0e70158dba984ab0c6d7c1e063",
+    "missing": [
+      "tests/options.variadic.test.js:172::when option flags has non-ASCII character before dots then is variadic",
+      "tests/stability-unicode.mjs:11::optional placeholders support connector punctuation and non-BMP letters",
+      "tests/stability-unicode.mjs:5::a required Chinese placeholder collects all supplied values"
+    ],
+    "additional": [
+      "tests/stability-unicode.mjs"
+    ]
+  }
+}
