@@ -1,11 +1,12 @@
 """Explicit file snapshots, including complete selected UTF-8 lines."""
 from dataclasses import dataclass
-import io
 import os
 
+from .attachment_windows import selected_text
 from .config import redact
 from .search import normalize_read_ranges
-from .tools import MAX_READ, ToolError
+from .text_tail import MAX_TAIL_LINES
+from .tools import ToolError
 from .image_inputs import IMAGE_KEY, MAX_IMAGE_BATCH_BYTES, encode_image, is_image
 from .message_origin import application_message
 
@@ -29,16 +30,54 @@ def line_bounds(start, end):
     return tuple(normalize_read_ranges([[int(start), int(end)]])[0])
 
 
-def _selected_lines(text, selection, ready):
-    lines = []
-    for number, line in enumerate(io.StringIO(text, newline=""), 1):
-        if number % 4096 == 0:
-            ready()
-        if number >= selection.start:
-            lines.append(line)
-        if number == selection.end:
-            return "".join(lines)
-    raise ValueError("file range ends after EOF; choose lines within the file")
+@dataclass(frozen=True, slots=True)
+class TailSelection:
+    path: str
+    count: int
+
+    def __post_init__(self):
+        if type(self.count) is not int or not 1 <= self.count <= MAX_TAIL_LINES:
+            raise ValueError(f"file tail requires 1 to {MAX_TAIL_LINES} lines")
+
+
+def tail_count(value):
+    if not (value.isascii() and value.isdecimal() and len(value) <= 4 and 1 <= int(value) <= MAX_TAIL_LINES):
+        raise ValueError(f"file tail requires 1 to {MAX_TAIL_LINES} lines")
+    return int(value)
+
+
+def selection(path, lines):
+    if not path:
+        raise ValueError("use /add [--tail COUNT | --lines START END | --] PATH")
+    if len(lines) == 1:
+        return TailSelection(path, lines[0])
+    return LineSelection(path, *lines) if lines else path
+
+
+def attachment_query(argument):
+    """Parse only explicit initial options. Keep spaces and quotes in the actual path."""
+    option = argument.split(None, 1)[:1]
+    if option == ["--tail"]:
+        parts = argument.split(None, 2)
+        if len(parts) < 2:
+            raise ValueError("use /add --tail COUNT PATH")
+        count = tail_count(parts[1])
+        return f" --tail {count}", parts[2] if len(parts) > 2 else "", (count,)
+    if option == ["--lines"]:
+        parts = argument.split(None, 3)
+        if len(parts) < 3:
+            raise ValueError("use /add --lines START END PATH")
+        start, end = line_bounds(*parts[1:3])
+        return f" --lines {start} {end}", parts[3] if len(parts) > 3 else "", (start, end)
+    if option == ["--"]:
+        parts = argument.split(None, 1)
+        return " --", parts[1] if len(parts) > 1 else "", ()
+    return "", argument, ()
+
+
+def attachment_argument(argument):
+    _, path, lines = attachment_query(argument)
+    return selection(path, lines)
 
 
 def snapshots(config, tools, paths, check_cancelled):
@@ -48,7 +87,9 @@ def snapshots(config, tools, paths, check_cancelled):
     # Bound both the source scan and the attached content. JSON preflight
     # separately accounts for redaction, escaping and the rest of the request.
     remaining = MAX_BATCH_BYTES
-    scan_remaining = MAX_READ
+    scan_remaining = config.attachment_scan_bytes
+    initial_secrets = config.secrets
+    selections = {}
     range_sources = {}
     size_error = "attachment exceeds the 1 MiB file limit or remaining 2 MiB batch byte limit; no partial content attached"
 
@@ -58,52 +99,74 @@ def snapshots(config, tools, paths, check_cancelled):
         tools.root.ensure_open()
         tools._require_tool("read_file")
 
-    def capture(path, limit):
+    def capture(path, limit, group=()):
         nonlocal scan_remaining
-        raw = bytearray()
         with tools._parent(path) as (parent, name), parent.open_read(name) as handle:
             before = os.fstat(handle.fileno())
             if before.st_size > scan_remaining:
-                raise ValueError("attachment batch exceeds the 8 MiB source scan limit")
+                label = ("8 MiB" if config.attachment_scan_bytes == 8 * 1024 * 1024
+                         else f"{config.attachment_scan_bytes} byte")
+                raise ValueError(f"attachment batch exceeds the {label} source scan limit")
             if not 0 <= before.st_size <= limit:
                 raise ValueError(size_error)
             limit = min(limit, scan_remaining)
-            while True:
-                ready()
-                chunk = handle.read(min(65536, limit - len(raw) + 1))
-                if not chunk:
-                    break
-                raw.extend(chunk)
-                if len(raw) > limit:
-                    raise ValueError("attachment grew beyond its byte limit; no partial content attached")
+            consumed = 0
+
+            def chunks():
+                nonlocal consumed
+                while True:
+                    ready()
+                    chunk = handle.read(min(65536, limit - consumed + 1))
+                    if not chunk:
+                        return
+                    consumed += len(chunk)
+                    if consumed > limit:
+                        raise ValueError("attachment grew beyond its byte limit; no partial content attached")
+                    yield chunk
+
+            if group:
+                intervals = {(s.start, s.end) for s in group if isinstance(s, LineSelection)}
+                tails = {s.count for s in group if isinstance(s, TailSelection)}
+                data = selected_text(chunks(), intervals, tails, policy=tools.policy, secrets=initial_secrets,
+                                     ready=ready, limit=MAX_FILE_BYTES, remaining=remaining, size_error=size_error)
+            else:
+                data = bytearray()
+                for block in chunks():
+                    data.extend(block)
             ready()
             revision = tools._revision(before)
-            if tools._revision(os.fstat(handle.fileno())) != revision or len(raw) != before.st_size:
+            if tools._revision(os.fstat(handle.fileno())) != revision or consumed != before.st_size:
                 raise ValueError("attachment changed while reading; retry the selection")
-        scan_remaining -= len(raw)
-        return raw, revision
+        scan_remaining -= consumed
+        return data, revision
 
     try:
         for selection in paths:
+            if isinstance(selection, (LineSelection, TailSelection)):
+                ready()
+                selections.setdefault(tools._parts(selection.path), []).append(selection)
+        for selection in paths:
             ready()
-            ranged = isinstance(selection, LineSelection)
+            ranged = isinstance(selection, (LineSelection, TailSelection))
             path = selection.path if ranged else selection
             parts = tools._parts(path)
             if ranged:
                 if parts not in range_sources:
-                    raw, revision = capture(path, MAX_READ)
-                    text = tools._decode(raw)
-                    if any(secret in text for secret in config.secrets):
-                        raise ValueError("range attachment source contains a configured secret")
-                    range_sources[parts] = (text, revision)
-                text, revision = range_sources[parts]
-                content = _selected_lines(text, selection, ready)
+                    range_sources[parts] = capture(path, scan_remaining, selections[parts])
+                (windows, endings, total), revision = range_sources[parts]
+                if isinstance(selection, TailSelection):
+                    count = min(selection.count, total)
+                    content = endings[count]
+                    metadata = {"path": path, "tail": selection.count, "total_lines": total,
+                                "lines": [total - count + 1, total] if total else []}
+                else:
+                    content = windows[selection.start, selection.end]
+                    metadata = {"path": path, "lines": [selection.start, selection.end]}
                 size = len(content.encode("utf-8"))
                 if size > min(MAX_FILE_BYTES, remaining):
                     raise ValueError(size_error)
-                bounds = [selection.start, selection.end]
-                frame = {"path": path, "lines": bounds, "content": content}
-                receipt = {"path": path, "lines": bounds, "bytes": size}
+                frame = {**metadata, "content": content}
+                receipt = {**metadata, "bytes": size}
             else:
                 raw, revision = capture(path, min(remaining, MAX_FILE_BYTES))
                 size = len(raw)
@@ -136,6 +199,8 @@ def snapshots(config, tools, paths, check_cancelled):
         for _, parts, _ in versions:
             if config.project_instructions:
                 tools.instructions.register(parts[:-1])
+        if initial_secrets != config.secrets:
+            raise ValueError("protected values changed while preparing the batch; retry the selection")
         frames, summary = redact(frames, config.secrets), redact(summary, config.secrets)
         ready()
     except (OSError, ToolError, ValueError) as error:

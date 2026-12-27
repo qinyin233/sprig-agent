@@ -3,11 +3,13 @@
 import json
 import re
 
-from .attachments import LineSelection, line_bounds
+from .attachments import LineSelection, TailSelection, line_bounds, tail_count
 from .composer import TrackedDraft
 
 
 def file_label(selection):
+    if isinstance(selection, TailSelection):
+        return f"@{json.dumps(selection.path, ensure_ascii=False)}#-{selection.count}"
     if isinstance(selection, LineSelection):
         bounds = str(selection.start) if selection.start == selection.end else f"{selection.start}-{selection.end}"
         return f"@{json.dumps(selection.path, ensure_ascii=False)}#{bounds}"
@@ -15,6 +17,9 @@ def file_label(selection):
 
 
 def range_query(query):
+    tail = re.fullmatch(r"(.*)#-([0-9]+)", query)
+    if tail is not None:
+        return tail[1], (tail_count(tail[2]),)
     match = re.fullmatch(r"(.*)#([0-9]+)(?:-([0-9]+))?", query)
     if match is None:
         return query, ()
@@ -27,8 +32,8 @@ class DraftFiles(TrackedDraft):
         """Return a new draft with bounded metadata; caller installs both atomically."""
         if not 0 <= start <= end <= len(self.text):
             raise ValueError("file selection no longer matches the draft")
-        path = selection.path if isinstance(selection, LineSelection) else selection
-        paths = (item.path if isinstance(item, LineSelection) else item for _, _, item, _ in self.spans)
+        path = selection if isinstance(selection, str) else selection.path
+        paths = (item if isinstance(item, str) else item.path for _, _, item, _ in self.spans)
         if len(self.spans) >= 16 or sum(len(item.encode("utf-8")) for item in paths) + len(path.encode("utf-8")) > 8192:
             raise ValueError("每条消息最多选择 16 个文件，路径合计最多 8 KiB")
         token = file_label(selection)

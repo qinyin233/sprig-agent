@@ -12,7 +12,7 @@ COMMANDS = {
     "repro": "查看固定检查失败；可批准单项复跑或导出 Markdown",
     "config": "生效配置", "models": "模型目录，recent 最近选择，favorites 收藏，reload 刷新", "model": "明确确认后切换配置模型", "context": "上下文预算", "usage": "请求统计，limits 查看会话剩余额度",
     "probe-model": "确认后发送四种固定协议探测；不附带会话和文件",
-    "files": "选择快照或实时引用文件", "add": "附加文件快照", "ref": "添加实时文件引用",
+    "files": "选择快照或实时引用文件", "add": "附加快照，--tail N 选末尾行，--lines A B 选行段", "ref": "添加实时文件引用",
     "refs": "查看或清空实时引用", "unref": "移除实时引用", "map": "项目地图",
     "continue": "继续对话，使用新一轮预算", "retry": "网络中断后用当前任务的剩余轮次继续",
     "new": "新建对话", "cancel": "取消任务", "exit": "退出",

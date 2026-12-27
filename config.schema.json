@@ -518,6 +518,13 @@
           "minimum": 0,
           "maximum": 262144
         },
+        "attachment_scan_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 67108864,
+          "default": 8388608,
+          "description": "Source scan limit per explicit snapshot batch. User or profile only. Sent text and tool limits are unchanged."
+        },
         "deduplicate_reads": {
           "type": "boolean",
           "default": false,
@@ -1922,6 +1929,13 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 262144
+              },
+              "attachment_scan_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 67108864,
+                "default": 8388608,
+                "description": "Source scan limit per explicit snapshot batch. User or profile only. Sent text and tool limits are unchanged."
               },
               "deduplicate_reads": {
                 "type": "boolean",

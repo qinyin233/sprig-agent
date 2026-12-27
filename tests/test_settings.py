@@ -114,6 +114,29 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.syntax_guard"):
                 self.resolve(settings.with_project(project))
 
+    def test_explicit_attachment_scan_limit_is_trusted_and_never_raises_request_or_tool_limits(self):
+        self.write(TEMPLATE + "\n[profiles.logs.context]\nattachment_scan_bytes=33554432\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            default = self.resolve(settings)[0]
+            self.assertEqual(default.attachment_scan_bytes, 8388608)
+            config, details = self.resolve(settings, profile="logs")
+            self.assertEqual(public_config(config, details)["context"]["attachment_scan_bytes"], 33554432)
+            self.assertEqual((config.max_output, config.max_context_bytes), (default.max_output, default.max_context_bytes))
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "logs",
+                                           "--attachment-scan-bytes", "16777216", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["context"]["attachment_scan_bytes"], 16777216)
+            self.assertEqual(json.loads(body)["setting_sources"]["attachment_scan_bytes"], "CLI")
+            project = self.write('[context]\nattachment_scan_bytes=16777216', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set context.attachment_scan_bytes"):
+                self.resolve(settings.with_project(project))
+            for invalid in ("0", "-1", "67108865"):
+                code, _, error = self.invoke(["--config", str(self.path), "--attachment-scan-bytes", invalid,
+                                               "--show-config"])
+                self.assertEqual(code, 1)
+                self.assertIn("attachment-scan-bytes", error)
+
     def test_task_map_opt_in_is_trusted_only_with_profile_and_cli_override(self):
         self.write(TEMPLATE.replace("task_map_bytes = 0", "task_map_bytes = 2048")
                    + "\n[profiles.quiet.context]\ntask_map_bytes=0\n")

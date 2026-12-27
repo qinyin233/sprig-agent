@@ -35,7 +35,7 @@ uv run --locked sprig --tui --workdir .
 - 工具禁用、文件排除、命令环境白名单、会话存储和 TUI 偏好设置
 - [按文件名发现路径](docs/file-glob.md)：glob 模式、目录范围、隐私过滤与有界只读遍历
 - CLI `--file` / TUI `/add` 附加有界快照；`--ref-file` / `/ref` 维护请求前刷新的文件引用
-- CLI `--file-range PATH START END` 或 TUI `@关键词#START-END` + Tab 选择文本行段。见[附件范围与预算](docs/file-snapshots.md#按行选择附件)
+- CLI `--file-range PATH START END` 或 TUI `@关键词#START-END` + Tab 选择文本行段。只看日志最后 30 行可用 `--file-tail PATH 30` 或 `@关键词#-30` + Tab。见[附件范围与预算](docs/file-snapshots.md#按行选择附件)
 - TUI Tab 补全本地命令和文件参数，`/files` 跨搜索勾选多个文件，批量附加快照或实时引用；主输入框保持 Enter 发送
 - [外部编辑器](docs/external-editor.md)：Ctrl+G 编辑完整草稿，逐次批准、私有临时文件与期限；返回后由 Enter 发送，支持 Windows 和 POSIX 的终端交接
 - TUI/chat 用 `/model` 明确确认后切换模型，保留对话并为启用的保存新建私有分支。TUI 中按 F2 查看最近模型，选择器内按 Ctrl+F 临时收藏，详见[模型选择](docs/model-selection.md#收藏和最近切换)。浏览目录不请求模型。
@@ -202,6 +202,8 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 | `--workdir` | `.`，文件工具的工作根目录 |
 | `--file RELATIVE_PATH` | 可重复；附加[完整 UTF-8 快照](docs/file-snapshots.md)或[原生图片](docs/image-inputs.md)，单文件 1 MiB、整批 2 MiB 读取上限，仍受实际请求预算约束；TUI 也可 `/add 路径` |
 | `--file-range PATH START END` | 可重复；指定从 1 开始的闭区间，[附加完整行段](docs/file-snapshots.md#按行选择附件) |
+| `--file-tail PATH N` | 保存最后 1–2,000 行快照。chat/TUI 可用 `/add --tail N 路径`、`/add --lines 起 止 路径` |
+| `--attachment-scan-bytes N` | 每批显式附件的本地源文件扫描上限，默认 8 MiB，最多 64 MiB。选入正文及模型工具上限不变 |
 | `--ref-file PATH` | 可重复，别名 `--reference-file`；小文件在每次请求前刷新，大文件只发送路径和大小；TUI/chat 用 `/ref`、`/unref`、`/refs clear` 管理 |
 | `--config PATH` / `--no-config` | 显式可信 TOML 路径 / 禁用文件；默认用户 `~/.sprig/config.toml`，不搜索仓库 |
 | `--provider` | 选择命名提供商；否则 `SPRIG_PROVIDER` 或配置默认提供商 |

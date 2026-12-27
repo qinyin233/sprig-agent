@@ -142,6 +142,7 @@ env_allowlist = [] # additional named variables; model credentials always remove
 # Same-layer keys here override legacy [agent] context settings.
 files = [] # initial live references, e.g. ["src/main.py"]; workspace-relative POSIX paths
 reference_budget_fallback = false # optionally defer whole reference bodies to targeted reads
+attachment_scan_bytes = 8388608 # 1..67108864 bytes per explicit snapshot batch, independent of the model request limit
 max_bytes = 131072 # actual serialized request bytes, never a token estimate
 deduplicate_reads = false # reference identical lines in later complete reads, retaining the recent tail
 stable_prefix = false # send changing step budgets last for providers that cache prompt prefixes

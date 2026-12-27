@@ -80,6 +80,6 @@ class FilePolicy:
         return False
 
     @staticmethod
-    def check_text(text):
-        if KEY_PATTERN.search(text):
+    def check_text(text, *, start=0):
+        if KEY_PATTERN.search(text, start):
             raise ValueError("file appears to contain credentials; upload through file tools is blocked")

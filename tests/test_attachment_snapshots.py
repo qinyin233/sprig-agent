@@ -300,11 +300,14 @@ class AttachmentSnapshotTests(unittest.TestCase):
                     status = cli.main(['--no-config', '--cli', 'Explain the excerpt', '--model', 'fixture',
                                        '--base-url', url, '--proxy', 'direct', '--wire-api', protocol,
                                        '--workdir', str(self.root), '--file-range', source.name, '2', '3',
+                                       '--file-tail', source.name, '1',
                                        '--max-output', '256', '--max-context-bytes', '16384'])
                 self.assertEqual(status, 0)
                 self.assertEqual(len(captured), 1)
                 self.assertEqual(frames(captured[0]['body']),
-                                 [{'path': source.name, 'lines': [2, 3], 'content': selected}])
+                                 [{'path': source.name, 'lines': [2, 3], 'content': selected},
+                                  {'path': source.name, 'lines': [3, 3], 'tail': 1, 'total_lines': 3,
+                                   'content': '末尾'}])
                 self.assertNotIn('OUTSIDE_RANGE', json.dumps(captured[0]['body']))
 
     def test_range_batch_checks_bytes_and_privacy_outside_selected_lines(self):

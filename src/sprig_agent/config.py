@@ -210,6 +210,7 @@ class Config:
     command_output_limit: int | None = DEFAULT_COMMAND_OUTPUT_LIMIT
     reference_files: tuple = ()
     reference_budget_fallback: bool = field(default=False, kw_only=True)
+    attachment_scan_bytes: int = field(default=8 * 1024 * 1024, kw_only=True)
     preserve_reasoning: bool = False
     check_history_format: str = "tool_calls"
     wire_api: str = "chat_completions"
@@ -326,6 +327,8 @@ class Config:
             raise ValueError("context-keep-recent-messages must be between 6 and 1000")
         if type(self.context_keep_read_bytes) is not int or not 0 <= self.context_keep_read_bytes <= 262144:
             raise ValueError("context-keep-read-bytes must be between 0 and 262144")
+        if type(self.attachment_scan_bytes) is not int or not 1 <= self.attachment_scan_bytes <= 64 * 1024 * 1024:
+            raise ValueError("attachment-scan-bytes must be between 1 and 67108864")
         for name in ("deduplicate_reads", "stable_prefix"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(name.replace("_", "-") + " must be a boolean")

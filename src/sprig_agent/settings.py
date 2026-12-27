@@ -64,6 +64,7 @@ files = [] # e.g. ["CONTRIBUTING.md"], relative to the selected workspace
 # response_language = "English"
 
 [context]
+attachment_scan_bytes = 8388608 # total source bytes checked for explicit file snapshots, maximum 64 MiB
 deduplicate_reads = false # share overlapping search context and repeated complete reads
 stable_prefix = false # send the changing step budget as a trailing application notice
 task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
@@ -146,7 +147,8 @@ GROUP_FIELDS = {
                                          "background", "background_timeout", "model_commands", "command_sandbox", "sandbox_read_dirs", "explore"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
-                "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "files", "reference_budget_fallback"},
+                "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "files", "reference_budget_fallback",
+                "attachment_scan_bytes"},
     "tui": {"theme", "sidebar", "editor_height", "steering_mode", "metrics", "keybindings"},
     "instructions": {"files", "response_language"},
     "skills": {"dirs"},
@@ -164,7 +166,7 @@ CONTEXT_FIELDS = {"max_bytes": "max_context_bytes", "compact": "compact_context"
                   "compact_recent_edits": "compact_recent_edits",
                   "trigger_ratio": "context_trigger_ratio", "keep_recent_messages": "context_keep_recent_messages",
                   "keep_read_bytes": "context_keep_read_bytes", "task_map_bytes": "task_map_bytes", "files": "reference_files",
-                  "reference_budget_fallback": "reference_budget_fallback"}
+                  "reference_budget_fallback": "reference_budget_fallback", "attachment_scan_bytes": "attachment_scan_bytes"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -341,7 +343,7 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot inherit environment or add commands")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
-        for name in ("task_map_bytes", "deduplicate_reads", "stable_prefix"):
+        for name in ("task_map_bytes", "deduplicate_reads", "stable_prefix", "attachment_scan_bytes"):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
         for name in ("recover_output_limit", "recover_context_budget", "max_recovery_summaries",

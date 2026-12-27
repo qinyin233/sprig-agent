@@ -26,7 +26,7 @@ from .input_inbox import delivered_inputs, queue_command
 from .changes import ChangeHistory
 from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
-from .attachments import LineSelection
+from .attachments import attachment_argument, attachment_query, selection as file_selection
 from .mentions import DraftFiles, file_label, mention_query, range_query
 from .model_selection import ModelSwitch
 from .model_probe import probe_model
@@ -806,6 +806,9 @@ class SprigApp(App[int]):
         if selected is None:
             return
         identity, draft, _ = selected
+        self.clear_unchanged_draft(identity, draft)
+
+    def clear_unchanged_draft(self, identity, draft):
         try:
             editor = self.query_one("#" + identity, TaskInput)
         except NoMatches:
@@ -1222,6 +1225,8 @@ class SprigApp(App[int]):
                     self.agent.record_workspace_change(self.messages, result)
                 elif name == "attach":
                     self.messages, result = self.agent.attach_files(arguments["paths"], self.messages)
+                    if "draft" in arguments:
+                        self.ui_call(self.clear_unchanged_draft, *arguments["draft"])
                 elif name == "references":
                     self.messages, result = self.agent.update_references(messages=self.messages, **arguments)
                 elif name == "summary":
@@ -1497,7 +1502,7 @@ class SprigApp(App[int]):
                 if mention is not None:
                     editor.files.sync(draft)
                     try:
-                        selection = LineSelection(value, *lines) if lines else value
+                        selection = file_selection(value, lines)
                         candidate = editor.files.select(*mention, selection)
                     except ValueError as error:
                         self.reject_input(str(error))
@@ -1514,7 +1519,7 @@ class SprigApp(App[int]):
                 if kind != "command" and value != value.strip():
                     self.notify("路径含首尾空白，请用“选择文件”直接添加；输入未修改", severity="warning")
                     return
-                if command == "/resolve" and kind != "command" and value.startswith("--"):
+                if command in {"/resolve", "/add"} and kind != "command" and value.startswith("--"):
                     value = "-- " + value
                 editor.load_text((value if kind == "command" else command + " " + value) + (" " if kind == "command" else ""))
                 editor.move_cursor(editor.document.end)
@@ -1738,6 +1743,13 @@ class SprigApp(App[int]):
             return
         command, separator, query = text.partition(" ")
         if separator and command in {"/add", "/ref", "/resolve"}:
+            if command == "/add":
+                try:
+                    prefix, query, _ = attachment_query(query)
+                except ValueError as error:
+                    self.reject_input(str(error))
+                    return
+                command += prefix
             self.open_picker(query=query, editor=event.editor, command=command)
         elif not separator:
             self.open_picker(commands=True, query=text, editor=event.editor)
@@ -1808,6 +1820,9 @@ class SprigApp(App[int]):
                 return
             if self.slash_command(command) and event.editor.text == event.draft:
                 event.editor.load_text("")
+            return
+        elif not event.literal and command_name == ["/add"]:
+            self.slash_command(command, submission=event)
             return
         elif not event.literal and command.startswith("/"):
             if event.editor.text == event.draft:
@@ -2219,6 +2234,7 @@ class SprigApp(App[int]):
                         "/lsp rename SERVER PATH 行 列 新名称（计算后逐文件批准；可撤销）\n"
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
+                        "/add --tail 30 日志路径 或 /add --lines 5 10 文件路径；只在本轮使用请按 @关键词#-30 加 Tab。\n"
                         "/checks [目录] 查看项目检查建议；启动时用 --use-check ID 选择\n"
                         "/verify [需求名称 检查编号 ...] 逐次批准并运行所选固定检查\n"
                         "/repro [偏移] 看失败消息号；show、source、run、report 消息号；export 消息号 路径\n"
@@ -2607,10 +2623,15 @@ class SprigApp(App[int]):
                 return
             self.start(local=("prune-sessions", {"dry_run": argument == "--dry-run"}))
         elif command == "/add":
-            if not argument:
-                self.append("\n用法：/add 工作区相对文件路径；文件只作为快照加入，下一条消息才请求模型。\n")
+            try:
+                selected = attachment_argument(argument)
+            except ValueError as error:
+                self.reject_input(str(error))
                 return
-            self.start(local=("attach", {"paths": [argument]}))
+            options = {"paths": [selected]}
+            if submission is not None:
+                options["draft"] = (submission.editor.id, submission.draft)
+            self.start(local=("attach", options))
         elif command == "/map" and argument:
             if argument.split(maxsplit=1)[0] == "--task":
                 task = argument[len("--task"):].strip()

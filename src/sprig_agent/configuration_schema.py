@@ -88,6 +88,8 @@ def configuration_schema():
                                                  "description": "With compaction enabled, omit completed edit bodies even in recent messages only to fit an oversized request. Keep full saved history."},
                         "trigger_ratio": number(0, 1), "keep_recent_messages": integer(6, 1000),
                         "keep_read_bytes": integer(0, 262144),
+                        "attachment_scan_bytes": {**integer(1, 67108864), "default": 8388608,
+                            "description": "Source scan limit per explicit snapshot batch. User or profile only. Sent text and tool limits are unchanged."},
                         "deduplicate_reads": {**boolean, "default": False,
                                               "description": "Share overlapping search context and reference identical lines from older reads in a later complete result."},
                         "stable_prefix": {**boolean, "default": False,

@@ -17,20 +17,21 @@ def reverse_spans(text, count, check):
     from each LF in a large Unix log would make the scan quadratic.
     """
     end = cr = lf = len(text)
+    carriage, newline = ("\r", "\n") if isinstance(text, str) else (b"\r", b"\n")
     for index in range(count):
         if not end:
             break
         if not index % 128:
             check()
         stop = end
-        if text[stop - 1] == "\n":
+        if text[stop - 1:stop] == newline:
             stop -= 1
-        if stop and text[stop - 1] == "\r":
+        if stop and text[stop - 1:stop] == carriage:
             stop -= 1
         if cr >= stop:
-            cr = text.rfind("\r", 0, stop)
+            cr = text.rfind(carriage, 0, stop)
         if lf >= stop:
-            lf = text.rfind("\n", 0, stop)
+            lf = text.rfind(newline, 0, stop)
         start = max(cr, lf) + 1
         yield start, end
         end = start

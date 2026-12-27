@@ -10,7 +10,7 @@ import uuid
 
 from . import __version__
 from .agent import Agent, SYSTEM_PROMPT
-from .attachments import LineSelection, line_bounds
+from .attachments import LineSelection, TailSelection, attachment_argument, line_bounds, tail_count
 from .changes import ChangeError, ChangeHistory
 from .config import TOOL_NAMES, redact, terminal_text
 from .diagnostics import diagnose
@@ -316,6 +316,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
                 emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
+                emit("/add [--tail COUNT | --lines START END | --] PATH attaches a snapshot locally for the next request and conversation history.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
                 emit("Enter a task to continue. /continue resumes with a fresh step budget. "
@@ -405,6 +406,12 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit(json.dumps(agent.tools.skills.catalog(), ensure_ascii=False))
             elif task.startswith("/skill "):
                 emit(json.dumps(agent.tools.skill(**skill_arguments(task.partition(" ")[2])), ensure_ascii=False))
+            elif task.split(None, 1)[:1] == ["/add"]:
+                if not history_ready:
+                    raise ValueError("recover the conversation before adding a snapshot")
+                selected = attachment_argument(task[len("/add"):].strip())
+                messages, result = agent.attach_files([selected], messages)
+                emit(json.dumps(result, ensure_ascii=False))
             elif task == "/refs":
                 emit(json.dumps(redact(agent.reference_state(), agent.config.secrets), ensure_ascii=False, indent=2))
             elif task == "/refs clear" or task.startswith(("/ref ", "/unref ")):
@@ -579,6 +586,8 @@ def main(argv=None):
     parser.add_argument("--file", action="append", default=[], metavar="RELATIVE_PATH", help="attach a complete workspace text or image snapshot before the task; repeatable, privacy and context limits apply")
     parser.add_argument("--file-range", nargs=3, action="append", default=[], metavar=("PATH", "START", "END"),
                         help="attach inclusive 1-based lines of a workspace text file before the task; repeatable")
+    parser.add_argument("--file-tail", nargs=2, action="append", default=[], metavar=("PATH", "COUNT"),
+                        help="attach the last 1..2000 complete lines of a workspace text file; repeatable")
     parser.add_argument("--reference-file", "--ref-file", dest="reference_files", action="append", metavar="PATH",
                         help="explicit live workspace file reference; refresh small complete files, attach path/size only for larger files")
     parser.add_argument("--reference-budget-fallback", action=argparse.BooleanOptionalAction, default=None,
@@ -633,6 +642,8 @@ def main(argv=None):
     parser.add_argument("--context-trigger-ratio", type=float, help="compact at this fraction of the request byte cap (default 0.8; 0 is eager), only when compaction is enabled")
     parser.add_argument("--context-keep-recent-messages", type=int, help="protect 6..1000 recent messages from compaction")
     parser.add_argument("--context-keep-read-bytes", type=int, help="retain up to 0..262144 encoded bytes of historical complete reads within the request cap; 0 disables retention")
+    parser.add_argument("--attachment-scan-bytes", type=int,
+                        help="scan 1..67108864 bytes per explicit file snapshot batch (default 8 MiB)")
     parser.add_argument("--deduplicate-reads", action=argparse.BooleanOptionalAction, default=None,
                         help="share overlapping search context and duplicate lines in earlier complete reads")
     parser.add_argument("--stable-prefix", action=argparse.BooleanOptionalAction, default=None,
@@ -714,6 +725,7 @@ def main(argv=None):
     feedback_context.enter_context(feedback_scope(None))
     try:
         args.file.extend(LineSelection(path, *line_bounds(start, end)) for path, start, end in args.file_range)
+        args.file.extend(TailSelection(path, tail_count(count)) for path, count in args.file_tail)
         manage_sessions = args.list_sessions or args.delete_session or args.prune_sessions or args.session_usage is not None
         worktree_path = args.create_worktree or args.remove_worktree or args.integrate_worktree or args.merge_worktree
         manage_worktrees = args.list_worktrees or worktree_path is not None
