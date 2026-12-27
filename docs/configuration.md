@@ -161,6 +161,7 @@ proxy = "system"
 
 [providers.USTC.models.fast]
 id = "deepseek-flash"
+favorite = true # 在本地选择器中优先显示，不改变启动模型
 max_context_bytes = 65536
 
 [providers.USTC.models.fast.generation]
@@ -337,9 +338,10 @@ cancel = ["f6"]
 quit = ["ctrl+f10"]
 new_conversation = ["ctrl+shift+n"]
 external_editor = ["f8"]
+recent_models = ["f2"]
 ```
 
-支持上述七个动作，每动作至多四个键。用户/profile 按动作合并，较高层的同名数组整体替换；设置 `help=[]` 仅关闭该动作的附加别名。F1–F12 可单独绑定；字母、数字、home/end/pageup/pagedown/up/down/left/right 需带 Ctrl 或 Alt，可另加 Shift。修饰键顺序归一化，跨层重复或冲突也报错；终端是否报告某个组合仍取决于终端。`/keys` 查看生效别名。配置采用启动快照，修改后重启；规则/语言以外的界面偏好不改变会话绑定。
+每个动作至多四个键。[最近模型](model-selection.md#收藏和最近切换)默认使用未被其他动作占用的 F2，设置 `recent_models=[]` 可以关闭。用户/profile 按动作合并，较高层的同名数组整体替换；设置 `help=[]` 仅关闭该动作的附加别名。F1–F12 可单独绑定；字母、数字、home/end/pageup/pagedown/up/down/left/right 需带 Ctrl 或 Alt，可另加 Shift。修饰键顺序归一化，跨层重复或冲突也报错；终端是否报告某个组合仍取决于终端。`/keys` 查看生效别名。配置采用启动快照，修改后重启；规则/语言以外的界面偏好不改变会话绑定。
 
 Enter、Shift+Enter、Ctrl+J、Esc、Tab、Ctrl+C/Q/L/G 和选择/剪贴板键保持固定，不提供审批动作绑定。模态审批中，取消/退出别名走原有取消流程，其余别名无效；不会因快捷键批准操作。新对话仍执行已有确认。项目层不能改变可信键位。
 

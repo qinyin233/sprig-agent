@@ -12,7 +12,8 @@ from .credentials import RuntimeCredentials
 from .usage_limits import LIMIT_FIELDS, MAX_LIMIT
 
 TOOL_NAMES = ("list_files", "glob", "read_file", "search", "grep", "project_map", "edit_file", "run", "run_check", "update_plan", "edit_lines", "patch_files", "file_action", "read_history", "read_log", "question", "skill", "mcp", "web_fetch", "job", "lsp", "git_status", "git_diff", "explore")
-SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "new_conversation", "external_editor")
+SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "new_conversation", "external_editor",
+                    "recent_models")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
 GENERATION_FIELDS = ("max_tokens", "thinking", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")

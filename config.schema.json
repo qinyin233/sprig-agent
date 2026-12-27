@@ -1047,6 +1047,14 @@
                 "type": "string",
                 "pattern": "^(?:(?:ctrl|alt|shift)\\+)*(?:f(?:[1-9]|1[0-2])|[a-z0-9]|home|end|pageup|pagedown|up|down|left|right)$"
               }
+            },
+            "recent_models": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "string",
+                "pattern": "^(?:(?:ctrl|alt|shift)\\+)*(?:f(?:[1-9]|1[0-2])|[a-z0-9]|home|end|pageup|pagedown|up|down|left|right)$"
+              }
             }
           },
           "additionalProperties": false
@@ -1370,6 +1378,10 @@
                   "type": "integer",
                   "minimum": 4096,
                   "maximum": 2097152
+                },
+                "favorite": {
+                  "type": "boolean",
+                  "description": "Show this alias first in the local model picker. Does not select or contact it."
                 }
               },
               "additionalProperties": false,
@@ -2434,6 +2446,14 @@
                     }
                   },
                   "external_editor": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:(?:ctrl|alt|shift)\\+)*(?:f(?:[1-9]|1[0-2])|[a-z0-9]|home|end|pageup|pagedown|up|down|left|right)$"
+                    }
+                  },
+                  "recent_models": {
                     "type": "array",
                     "maxItems": 4,
                     "items": {

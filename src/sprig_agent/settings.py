@@ -389,7 +389,9 @@ def _validate(data, directory, *, project=False):
         for alias, model in models.items():
             if not IDENTIFIER.fullmatch(alias):
                 raise ValueError("invalid model alias")
-            _table(model, {"id", "generation", "max_context_bytes"}, "model")
+            _table(model, {"id", "generation", "max_context_bytes", "favorite"}, "model")
+            if type(model.get("favorite", False)) is not bool:
+                raise ValueError("model favorite must be a boolean")
             if not _text(model.get("id"), limit=200) or model["id"] in ids:
                 raise ValueError("each model alias requires a unique nonempty id")
             ids.add(model["id"])
@@ -468,6 +470,7 @@ class Settings:
     def catalog(self):
         return tuple({"provider": name, "alias": alias, "id": model["id"],
                       "generation": model.get("generation", {}),
+                      **({"favorite": True} if model.get("favorite") else {}),
                       **({"max_context_bytes": model["max_context_bytes"]} if "max_context_bytes" in model else {})}
                      for name, entry in self.data.get("providers", {}).items()
                      for alias, model in entry.get("models", {}).items())

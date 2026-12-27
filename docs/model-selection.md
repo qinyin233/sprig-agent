@@ -4,7 +4,7 @@ TUI 和连续 chat 可以在空闲时切换启动配置中的提供商/模型，
 
 ## 操作
 
-- TUI 侧栏“切换模型”或 `/model` 打开本地选择器；搜索、↑↓、Enter 选取，随后明确确认，Esc 关闭。按钮不清空主输入草稿。最多显示 20 个匹配项，更多时提示细化查询。
+- 在 TUI 侧栏点“切换模型”或输入 `/model`。输入关键词搜索，↑↓ 移动，Enter 进入确认，Esc 关闭并保留主输入草稿。每页 20 个匹配项，PgUp 和 PgDn 翻页。
 - `/models` 查看启动时的配置目录；`/model PROVIDER/ALIAS` 明确选择某个别名。
 - `/model PROVIDER` 选择该提供商配置的默认模型；`/model @startup` 恢复启动时的模型/传输/生成设置。
 - 连续 chat 用 `/models` 列表和 `/model KEY` 选择，使用原有终端确认提示。单次非交互 CLI 继续使用启动参数，不等待模型选择输入。
@@ -12,6 +12,34 @@ TUI 和连续 chat 可以在空闲时切换启动配置中的提供商/模型，
 例如，已有 `[providers.ustc.models.flash]` 时可输入 `/model ustc/flash`。别名必须在配置目录中，不能通过此命令指定任意 URL 或未知模型。TUI 命令补全选择 `/model` 只填回输入，不自动执行；主输入保持 Enter 发送，Shift+Enter / Ctrl+J 换行。
 
 选择菜单、拒绝、取消和本地预检不会发出模型请求。执行中不切换配置，`/model` 不成为模型任务或引导；可先取消并等待任务结束。确认窗内仍可发送普通新要求，旧切换提案被放弃，交给原模型继续处理。
+
+## 收藏和最近切换
+
+经常使用的模型可以固定在列表前面。把 `favorite = true` 放在私有 `config.toml` 已有的模型表内，置于该模型的 `.generation` 小节之前。配置里的默认提供商、默认模型和启动优先级保持原值。
+
+```toml
+[providers.USTC.models.fast]
+id = "deepseek-flash"
+favorite = true
+```
+
+| 目的 | TUI | 连续 chat |
+| --- | --- | --- |
+| 看目录 | `/model` 打开选择器，`/models` 输出列表 | `/models` |
+| 临时收藏或取消 | 选择器里按 Ctrl+F，或输入与 chat 相同的命令 | `/models favorite USTC/fast`、`/models unfavorite USTC/fast` |
+| 只看收藏 | `/models favorites` | `/models favorites` |
+| 看最近选择 | `/models recent` | `/models recent` |
+| 切回之前的模型 | F2 打开最近的列表，优先显示上一个目标，Enter 打开确认窗 | `/model KEY` |
+
+列表以完整别名为单位，提供商默认项、明确别名和 `@startup` 是不同目标。全部列表把收藏放在前面，每组再按最近顺序和配置次序展示。输入完整别名或模型 ID 时，精确匹配优先。相同 ID 可能属于不同提供商，请核对确认窗。按 Ctrl+F 后星标立即变化，光标下的目标保持原位，下次打开再重新排序。
+
+最近记录最多十个，初始含 `@startup`。只有切换确认、预算预检和保存等步骤全部完成后才记录。仅浏览、拒绝、取消、重复选择相同配置、发送普通消息都不会增加记录。首次按 F2 时还没有可切回的目标，会打开全部列表。已有的 F2 键位优先。可在可信 `[tui.keybindings]` 设置 `recent_models = ["f8"]` 改键，或 `recent_models = []` 关闭。
+
+临时偏好只存在于当前进程。它们不会改写配置、写入对话或发送给模型。成功执行 [`/models reload`](model-catalog-refresh.md) 后重新读取收藏、重置最近列表，只保留 `@startup` 这一固定目标，避免同名别名指向新服务。刷新失败则维持旧目录。当前连接保持不变。已打开的旧选择器不能切换或收藏新目录中的同名目标。配置凭据遮盖了别名或模型 ID 时，该目标不会出现在选择器。
+
+### 实现参考
+
+对照了 OpenCode 的[模型选择器](https://github.com/anomalyco/opencode/blob/57e1f9a2ed4cb9c6c03c2f6e1eec20e9fa1d3862/packages/tui/src/component/dialog-model.tsx#L168-L227)、[最近目标和收藏的状态更新](https://github.com/anomalyco/opencode/blob/57e1f9a2ed4cb9c6c03c2f6e1eec20e9fa1d3862/packages/tui/src/context/local.tsx#L409-L489)和[模型键位](https://github.com/anomalyco/opencode/blob/57e1f9a2ed4cb9c6c03c2f6e1eec20e9fa1d3862/packages/tui/src/config/v1/keybind.ts#L131-L138)。Sprig 沿用自己的[配置与确认流程](../src/sprig_agent/model_selection.py)。[终端和配置测试](../tests/test_model_preferences.py)覆盖 80×24、翻页、草稿、拒绝、保存失败和刷新后的旧选择器。
 
 ## 配置和凭据
 

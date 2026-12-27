@@ -124,7 +124,9 @@ def configuration_schema():
                         "pattern": r"^(?:(?:ctrl|alt|shift)\+)*(?:f(?:[1-9]|1[0-2])|[a-z0-9]|home|end|pageup|pagedown|up|down|left|right)$"}} for action in SHORTCUT_ACTIONS})}),
     }
     interface = {"enum": ["cli", "chat", "tui"]}
-    model = obj({"id": model_name, "generation": generation, "max_context_bytes": integer(4096, 2097152)}, required=["id"])
+    model = obj({"id": model_name, "generation": generation, "max_context_bytes": integer(4096, 2097152),
+                 "favorite": {**boolean, "description": "Show this alias first in the local model picker. Does not select or contact it."}},
+                required=["id"])
     headers = {"type": "object", "maxProperties": 16, "propertyNames": {"type": "string", "pattern": r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$"}, "additionalProperties": text}
     provider = obj({
         "model": model_name, "base_url": text, "api_key": {**text, "writeOnly": True}, "api_key_env": environment,

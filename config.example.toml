@@ -39,6 +39,7 @@ api_key_env = "USTC_API_KEY" # name your process environment variable here
 
 [providers.USTC.models.fast]
 id = "deepseek-flash"
+# favorite = true # pin the alias in /model without changing the active provider or model
 
 [providers.USTC.models.fast.generation]
 max_tokens = 2048
@@ -180,6 +181,7 @@ focus_input = ["f3"]
 # cancel = ["f6"]
 # quit = ["ctrl+f10"]
 # new_conversation = ["ctrl+shift+n"] # still asks before clearing a conversation
+# recent_models = ["f2"] # default when unassigned, [] disables the recent picker shortcut
 
 [profiles.review]
 provider = "agnes"

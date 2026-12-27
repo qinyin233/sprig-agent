@@ -38,7 +38,7 @@ uv run --locked sprig --tui --workdir .
 - CLI `--file-range PATH START END` 或 TUI `@关键词#START-END` + Tab 选择文本行段。见[附件范围与预算](docs/file-snapshots.md#按行选择附件)
 - TUI Tab 补全本地命令和文件参数，`/files` 跨搜索勾选多个文件，批量附加快照或实时引用；主输入框保持 Enter 发送
 - [外部编辑器](docs/external-editor.md)：Ctrl+G 编辑完整草稿，逐次批准、私有临时文件与期限；返回后由 Enter 发送，支持 Windows 和 POSIX 的终端交接
-- TUI/chat 用 `/model` 明确确认后切换配置模型，保留对话并为启用的保存新建私有分支；选择本身不请求模型
+- TUI/chat 用 `/model` 明确确认后切换模型，保留对话并为启用的保存新建私有分支。TUI 中按 F2 查看最近模型，选择器内按 Ctrl+F 临时收藏，详见[模型选择](docs/model-selection.md#收藏和最近切换)。浏览目录不请求模型。
 - 全屏终端 TUI、连续对话、项目代码地图、分目录 `AGENTS.md` 规则与本地 Git 查看
 - 交互式需求澄清：选项、多选和自填，Enter 确认、中途引导；答案不批准操作，见[提问流程](docs/questions.md)
 - TUI 等待模型时按 Enter 发送新要求，结束旧请求并用剩余轮次接管。支持持久化和明确恢复，`/pending manage` 可查看、编辑、移除和排序。见[待处理输入](docs/pending-inputs.md)

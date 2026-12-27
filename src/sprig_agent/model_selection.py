@@ -15,16 +15,23 @@ from .settings import Settings, TRANSPORT_FIELDS, credential_snapshot, default_c
 
 
 class ModelSelection:
+    RECENT_LIMIT = 10
+
     def __init__(self, settings, options, environment, initial):
         settings = Settings(settings.path, copy.deepcopy(settings.data), settings.project_path, copy.deepcopy(settings.project_data))
         self._options, self._initial = copy.deepcopy(options), initial
         reload_path = None if options.get("no_config") else settings.path or default_config_path()
         self._reload_path = Path(os.path.abspath(reload_path)) if reload_path else None
         targets, catalog = {}, []
+        self._favorites = set()
+        self._recent = ("@startup",)
+        self._active = "@startup"
         for provider, entry in settings.data.get("providers", {}).items():
             for alias, model in entry.get("models", {}).items():
                 key = provider + "/" + alias
                 targets[key] = (provider, alias)
+                if model.get("favorite"):
+                    self._favorites.add(key)
                 catalog.append({"key": key, "provider": provider, "alias": alias, "id": model["id"]})
             if entry.get("model"):
                 targets[provider] = (provider, entry["model"])
@@ -33,8 +40,56 @@ class ModelSelection:
         catalog.insert(0, {"key": "@startup", "provider": initial.provider_name, "alias": "startup", "id": initial.model})
         self._snapshot = (settings, dict(environment), targets, catalog)
 
-    def catalog(self):
-        return redact(copy.deepcopy(self._snapshot[3]), self._initial.secrets)
+    def catalog(self, view="all"):
+        if view not in ("all", "favorites", "recent"):
+            raise ValueError("use all, favorites or recent to filter the model catalog")
+        visits = {key: i for i, key in enumerate(self._recent, 1)}
+        rows = []
+        for item in self._snapshot[3]:
+            key = item["key"]
+            if ((view == "favorites" and key not in self._favorites)
+                    or (view == "recent" and key not in visits)):
+                continue
+            row = dict(item)
+            if key == self._active:
+                row["active"] = True
+            if key in self._favorites:
+                row["favorite"] = True
+            if key in visits:
+                row["recent"] = visits[key]
+            rows.append(row)
+        # Keep the user's configuration order for otherwise tied entries.
+        rows.sort(key=lambda row: (view != "recent" and not row.get("favorite"),
+                                   row.get("recent", self.RECENT_LIMIT + 1)))
+        visible = redact(rows, self._initial.secrets)
+        # A credential can overlap a model id, alias, or even a field name.
+        # Never offer a masked or unidentifiable destination as a selector.
+        return [safe for row, safe in zip(rows, visible)
+                if safe.get("key") == row["key"] and safe.get("id") == row["id"]]
+
+    def set_favorite(self, key, value):
+        if (type(value) is not bool or not isinstance(key, str)
+                or not any(row["key"] == key for row in self.catalog())):
+            raise ValueError("choose an exact visible model key from /models")
+        if value:
+            self._favorites.add(key)
+        else:
+            self._favorites.discard(key)
+        return value
+
+    def preference_command(self, argument):
+        if argument in ("recent", "favorites"):
+            return {"models": self.catalog(argument), "view": argument, "network_contacted": False}
+        action, _, key = argument.partition(" ")
+        if action not in ("favorite", "unfavorite"):
+            raise ValueError("use /models recent, favorites, favorite KEY, unfavorite KEY or reload")
+        key = key.strip()
+        favorite = self.set_favorite(key, action == "favorite")
+        return {"key": key, "favorite": favorite, "saved_to_disk": False, "network_contacted": False}
+
+    def _activated(self, key):
+        self._active = key
+        self._recent = (key, *(other for other in self._recent if other != key))[:self.RECENT_LIMIT]
 
     def refresh(self, original, environ=None):
         snapshot, config, version = self._snapshot, original.config, original.tools._conversation_version
@@ -60,6 +115,12 @@ class ModelSelection:
             raise ValueError("cannot refresh model catalog; check the original private configuration and credential limits locally (values withheld)") from None
         fresh()
         config._runtime_credentials.remember_many(secrets, names)
+        # A reused alias may now have a different endpoint, id or credentials.
+        # Keep only the immutable startup destination across a successful reload.
+        self._favorites = candidate._favorites
+        self._recent = candidate._recent
+        if self._active != "@startup":
+            self._active = None
         self._snapshot = candidate._snapshot  # Publish settings, credentials and rows together.
         return {"models_refreshed": True, "models": self.catalog(), "active_model_changed": False,
                 "network_contacted": False, "task_executed": False}
@@ -101,6 +162,7 @@ class ModelSwitch:
         original._check_cancelled()
         self.original = original
         self.selection, self.catalog_snapshot = selection, getattr(selection, "_snapshot", None)
+        self.key = key
         self.version = original.tools._conversation_version
         self.config = selection.resolve(original.config, key)
         changing = MODEL_CONFIG_FIELDS - {"secret_values", "credential_env_vars", "setting_sources"}
@@ -193,4 +255,5 @@ class ModelSwitch:
             if store is not None:
                 store.close()
             raise
+        self.selection._activated(self.key)
         return self.agent, self.history, store, self.name

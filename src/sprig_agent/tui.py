@@ -39,7 +39,7 @@ from .conflict_ui import ConflictScreen
 from .requirement_board import RequirementBoard
 from .message_origin import application_origin, user_request
 from .provider import Provider, ProviderError
-from .picker import PickerScreen
+from .picker import ModelPickerScreen, PickerScreen
 from .question_ui import QuestionScreen
 from .runtime import runtime_label, work_label
 from .session import SessionError, SessionStore, validate_history
@@ -380,7 +380,11 @@ class SprigApp(App[int]):
         self.config = config
         self.model_selection = model_selection
         self.provider_factory = provider_factory or Provider
-        self.set_keymap({"sprig." + action: ",".join(keys) for action, keys in config.tui_keybindings if keys})
+        shortcuts = dict(config.tui_keybindings)
+        if model_selection is not None and all("f2" not in keys for keys in shortcuts.values()):
+            shortcuts.setdefault("recent_models", ("f2",))
+        self.model_keys = shortcuts.get("recent_models", ())
+        self.set_keymap({"sprig." + action: ",".join(keys) for action, keys in shortcuts.items() if keys})
         self.initial_task = task
         self.session_dir = Path(session_dir or Path.home() / ".local/state/sprig-agent/sessions")
         self.session_name = save_session or resume
@@ -1584,7 +1588,7 @@ class SprigApp(App[int]):
         else:
             self.start(local=("model-catalog-refresh", {}))
 
-    def choose_model(self, target=""):
+    def choose_model(self, target="", *, view="all"):
         if self.busy or isinstance(self.screen, ModalScreen):
             self.notify("请等待当前任务结束后切换模型", severity="warning")
             return
@@ -1594,13 +1598,19 @@ class SprigApp(App[int]):
         if target:
             self.start(local=("model-switch", {"target": target}))
             return
-        choices = [(row["key"], ("当前  " if row["provider"] == self.config.provider_name and row["id"] == self.config.model else "")
-                    + row["key"] + "  " + row["id"]) for row in self.model_selection.catalog()]
+        picker = ModelPickerScreen(self.model_selection, view)
+        if not picker.local_choices:
+            self.notify("当前没有可见收藏。在 /model 中用 Ctrl+F 临时收藏。" if view == "favorites" else
+                        "当前没有可见的模型，请检查私有配置中的模型和凭据。")
+            return
+
         def selected(result):
             if result and not self.busy:
+                if not picker.current():
+                    self.notify("模型目录已刷新，请重新选择", severity="warning")
+                    return
                 self.choose_model(result[1])
-        self.push_screen(PickerScreen(commands=True, choices=choices,
-                                     title="选择配置中的模型；Enter 后确认，Esc 保留当前模型和草稿"), selected)
+        self.push_screen(picker, selected)
 
     def choose_fork(self, target=""):
         if self.busy or isinstance(self.screen, ModalScreen):
@@ -2061,6 +2071,8 @@ class SprigApp(App[int]):
             self.new_conversation()
         elif action == "external_editor":
             self.action_external_editor()
+        elif action == "recent_models":
+            self.choose_model(view="previous")
 
     def action_external_editor(self):
         from .external_editor import DraftEditor
@@ -2237,7 +2249,9 @@ class SprigApp(App[int]):
                         "选择不会发送任务；Enter 发送时读取文件，修改/删除标记撤销选择；/ref 用于后续轮次实时引用。\n"
                         "长粘贴只折叠显示；F4 或“展开粘贴”查看编辑，完整正文仍计入请求预算。\n"
                         "/model 打开配置模型选择；/model 提供商/别名 或 @startup 明确切换，需确认且不发送请求。恢复仍校验绑定。\n"
-                        "/models reload 或侧栏刷新模型目录：重读原私有配置，当前模型保持；新目标仍需选择确认。\n"
+                        "/models reload 刷新模型目录并清除临时偏好，当前连接保持。\n"
+                        "/models recent 最近选择，/models favorites 查看收藏。用 /model 中的 Ctrl+F 临时收藏。\n"
+                        "/models favorite KEY 或 /models unfavorite KEY 只在当前进程内调整收藏。\n"
                         "/probe-model 确认后向当前网关发送最多四个固定测试请求；保留会话与任务状态。\n"
                         "/timeline 或 /fork 选择历史轮次；/fork current 或 消息号 明确建立分支。文件不回滚，草稿保留，Enter 才请求模型。\n"
                         "/revise [消息号] 编辑旧请求；编辑区 Enter 后确认建立该请求之前的分支并发送。主草稿保留。\n")
@@ -2257,6 +2271,7 @@ class SprigApp(App[int]):
             return
         if command == "/keys":
             self.append("\n[快捷键] Enter 发送；Shift+Enter / Ctrl+J 换行；F4 展开粘贴；Ctrl+G 外部编辑；Ctrl+C 取消；Ctrl+Q 退出；Ctrl+L 输入。审批默认拒绝。\n"
+                        + ("最近模型 " + " / ".join(self.model_keys) + "，仍需确认。\n" if self.model_keys else "")
                         + json.dumps(dict(self.config.tui_keybindings), ensure_ascii=False, indent=2) + "\n")
             return
         if command == "/files":
@@ -2357,13 +2372,23 @@ class SprigApp(App[int]):
             return True
         if command == "/models":
             if argument:
-                if argument != "reload":
+                if argument == "reload":
+                    self.refresh_models()
+                    return
+                if argument in ("favorites", "recent"):
+                    self.choose_model(view=argument)
+                    return
+                try:
+                    if self.busy or isinstance(self.screen, ModalScreen) or self.model_selection is None:
+                        raise ValueError("请在空闲时操作模型目录")
+                    result = self.model_selection.preference_command(argument)
+                except ValueError:
                     editor = self.query_one("#task", TaskInput)
                     if not editor.text and not isinstance(self.screen, ModalScreen):
                         editor.load_text(text)
-                    self.reject_input("用 /models 列出目录，或 /models reload 刷新；未请求模型")
+                    self.reject_input("请在空闲时用 /models 查看目录，或用 /models favorite KEY 调整收藏。未请求模型")
                 else:
-                    self.refresh_models()
+                    self.append("\n[临时模型偏好，刷新或退出后重置]\n" + json.dumps(result, ensure_ascii=False) + "\n")
                 return
             catalog = self.model_selection.catalog() if self.model_selection is not None else self.config.model_catalog
             self.append("\n[配置中的模型；未联网]\n" + json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")

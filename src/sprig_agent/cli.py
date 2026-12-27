@@ -299,6 +299,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/timeline [OFFSET] lists local user turns; /fork current or /fork MESSAGE confirms a new branch through that whole turn. Workspace files are not rolled back and actions are not replayed. Only the next task or /continue requests the model.")
                 emit('/revise MESSAGE "JSON replacement text" confirms a branch before that request, then sends the edited literal text. Use --tui for the independent editor. The original session is preserved, workspace files stay current, and new actions require fresh approval.')
                 emit("/models lists the configured snapshot; /models reload rereads the original private configuration and process credential snapshot without changing the active model. /model KEY explicitly confirms a local model change; @startup restores original startup settings. No request is sent until the next task.")
+                emit("/models recent and /models favorites filter that list. /models favorite KEY and /models unfavorite KEY affect only this process until reload.")
                 emit("/probe-model asks approval for up to four fixed protocol probes of the current model, without conversation or file content.")
                 emit("/mcp shows local server state; /mcp connect|disconnect|tools|resources|templates|prompts SERVER asks fresh approval for remote requests; /mcp result ID [OFFSET] reads retained local data without replay.")
                 emit("/skills lists configured skill metadata; /skill NAME [PATH [OFFSET PAGE_SHA256]] previews local UTF-8 guidance without a model call or script execution. Quote resource paths containing spaces.")
@@ -336,7 +337,13 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     except (OSError, ValueError, RecursionError) as error:
                         emit("Model catalog refresh failed: " + redact(str(error), agent.config.secrets))
             elif task.startswith("/models "):
-                emit("Use /models or /models reload; no model request sent.")
+                if model_selection is None:
+                    emit("Model preferences unavailable for this startup. No model request sent.")
+                else:
+                    try:
+                        emit(json.dumps(model_selection.preference_command(task[8:].strip()), ensure_ascii=False))
+                    except ValueError as error:
+                        emit(redact(str(error), agent.config.secrets) + ". No model request sent.")
             elif task == "/models" or task == "/model":
                 emit(json.dumps({"models": model_selection.catalog() if model_selection else agent.config.model_catalog,
                                  "network_contacted": False}, ensure_ascii=False))

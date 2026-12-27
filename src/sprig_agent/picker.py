@@ -220,3 +220,92 @@ class PickerScreen(ModalScreen[tuple[str, str | tuple[str, ...]] | None]):
         self.cancel_scan.set()
         if self.query_timer is not None:
             self.query_timer.stop()
+
+
+class ModelPickerScreen(PickerScreen):
+    """An explicit destination chooser. Editing favorites never selects a model."""
+
+    BINDINGS = [Binding("ctrl+f", "favorite", "临时收藏", priority=True),
+                Binding("pageup", "page(-1)", "上一页", priority=True),
+                Binding("pagedown", "page(1)", "下一页", priority=True)]
+    PAGE_SIZE = 20
+
+    def __init__(self, selection, view="all"):
+        self.selection = selection
+        self.snapshot = selection._snapshot
+        self.view = view
+        self.page_number = 0
+        self.last_query = None
+        titles = {"all": "选择模型", "favorites": "收藏的模型", "recent": "最近切换", "previous": "切回最近模型"}
+        super().__init__(commands=True, choices=self._choices(),
+                         title=titles[view] + "   Enter 确认切换   Ctrl+F 临时收藏或取消   Esc 返回")
+
+    def _choices(self):
+        if self.view == "previous":
+            rows = self.selection.catalog("recent")
+            if not any(not row.get("active") for row in rows):
+                rows = self.selection.catalog()
+            rows.sort(key=lambda row: bool(row.get("active")))
+        else:
+            rows = self.selection.catalog(self.view)
+        self.favorites = {row["key"] for row in rows if row.get("favorite")}
+        self.ids = {row["key"]: row["id"] for row in rows}
+        return [(row["key"], ("当前  " if row.get("active") else "")
+                 + row["key"] + "  " + row["id"]
+                 + (f"  最近 {row['recent']}" if row.get("recent") else ""))
+                for row in rows]
+
+    def refresh_candidates(self):
+        query = self.query_one("#picker-query", Input).value.removeprefix("/").strip().casefold()
+        if query != self.last_query:
+            self.last_query = query
+            self.page_number = 0
+        hits = [(key, label) for key, label in self.local_choices if query in label.casefold()]
+        if query:
+            hits.sort(key=lambda row: (row[0].casefold() != query, self.ids[row[0]].casefold() != query))
+        pages = max(1, (len(hits) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        self.page_number = max(0, min(self.page_number, pages - 1))
+        start = self.page_number * self.PAGE_SIZE
+        page = hits[start:start + self.PAGE_SIZE]
+        self.values = [key for key, _ in page]
+        labels = [("★ " if key in self.favorites else "  ") + self.app.safe(label) for key, label in page]
+        options = self.query_one("#picker-options", OptionList)
+        options.clear_options().add_options(labels)
+        options.highlighted = 0 if self.values else None
+        status = f"{len(hits)} 个匹配"
+        if pages > 1:
+            status += f"   {self.page_number + 1}/{pages} 页   PgUp / PgDn 翻页"
+        self.query_one("#picker-status", Static).update(status + "   选择后需确认，不请求模型")
+
+    def action_page(self, direction):
+        self.page_number += direction
+        self.refresh_candidates()
+
+    def current(self):
+        return self.snapshot is self.selection._snapshot
+
+    def action_favorite(self):
+        if not self.current():
+            self.app.notify("模型目录已刷新，请重新选择", severity="warning")
+            self.dismiss(None)
+            return
+        index = self.query_one("#picker-options", OptionList).highlighted
+        if index is None or not 0 <= index < len(self.values):
+            return
+        key = self.values[index]
+        try:
+            marked = self.selection.set_favorite(key, key not in self.favorites)
+        except ValueError:
+            self.app.notify("此目标无法收藏", severity="warning")
+            return
+        # Keep labels and positions stable until the picker reopens. In a
+        # favorites-only view this also lets the user undo a mistaken toggle.
+        if marked:
+            self.favorites.add(key)
+        else:
+            self.favorites.discard(key)
+        self.refresh_candidates()
+        if key in self.values:
+            self.query_one("#picker-options", OptionList).highlighted = self.values.index(key)
+        status = "临时收藏" if marked else "取消收藏"
+        self.query_one("#picker-status", Static).update(status + "，刷新目录或退出后重置。当前模型未变。")
