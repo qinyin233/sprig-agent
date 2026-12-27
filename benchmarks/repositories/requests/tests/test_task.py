@@ -4,6 +4,7 @@ import base64
 from contextlib import contextmanager
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import importlib.util
 import json
 import os
@@ -137,8 +138,35 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(len(approvals), 2)
         self.assertEqual(report["approvals"]["requests"], 1)
         self.assertEqual(report["independent_post_check"], {
-            "status": "failed", "collected": 66, "checks_passed": 12, "skipped": 0,
-            "backends": {"stdlib": 6, "simplejson": 6}})
+            "status": "failed", "collected": 74, "checks_passed": 20, "skipped": 0,
+            "backends": {"stdlib": 10, "simplejson": 10}})
+
+    def test_serialization_can_pass_every_v2_check_while_losing_request_context(self):
+        # Reproduce the 2026-12-27 candidate from its edit, not an upstream patch.
+        calls = self.repair_calls()
+        edit = calls[1][2]
+        edit["old"] = OLD + "\n"
+        edit["new"] = '''
+    def __reduce__(self):
+        """Support pickling and copying while preserving JSON error metadata."""
+        args = (self.msg, self.doc, self.pos)
+        if getattr(self, "end", None) is not None:
+            args = (*args, self.end)
+        return self.__class__, args, self.__dict__
+'''
+        candidate = self.adapter.files[edit["path"]].replace(edit["old"].encode(), edit["new"].encode())
+        self.assertEqual(hashlib.sha256(candidate).hexdigest(),
+                         "ac37b4d4777fb6c1ff80f53ec21d56f09d5faa0cd6484965f749bd29890f13e3")
+        with backend("chat_completions", calls) as (url, captured):
+            report = entry.bench.run_case(self.adapter.case, self.options(url, max_steps=3),
+                                           case_adapter=self.adapter, confirm=lambda _: True,
+                                           post_check=entry.load_contract().post_check)
+        self.assertTrue(report["verifier_intact"])
+        self.assertEqual(len(captured), 3)
+        self.assertEqual(report["independent_post_check"], {
+            "status": "failed", "collected": 74, "checks_passed": 66, "skipped": 0,
+            "backends": {"stdlib": 29, "simplejson": 37}})
+        self.assertFalse(report["acceptance_passed"])
 
     def test_three_argument_reconstruction_fails_all_eight_span_checks(self):
         # This implementation passed all 58 original checks but drops simplejson's end position.
@@ -153,8 +181,8 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertTrue(report["verifier_intact"])
         self.assertEqual(len(captured), 3)
         self.assertEqual(report["independent_post_check"], {
-            "status": "failed", "collected": 66, "checks_passed": 58, "skipped": 0,
-            "backends": {"stdlib": 29, "simplejson": 29}})
+            "status": "failed", "collected": 74, "checks_passed": 66, "skipped": 0,
+            "backends": {"stdlib": 33, "simplejson": 33}})
 
     def test_last_stage_check_reaches_final_acceptance_and_independent_recheck(self):
         calls = [*self.repair_calls()[:-1], ("stage", "run_check", {"index": 1})]
@@ -167,7 +195,7 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(len(captured), 3)
         self.assertEqual(len(approvals), 4)
         self.assertEqual(report["approvals"]["requests"], 3)
-        self.assertEqual(report["independent_post_check"]["checks_passed"], 66)
+        self.assertEqual(report["independent_post_check"]["checks_passed"], 74)
         self.assertEqual(report["independent_post_check"]["skipped"], 0)
 
     def test_refused_actions_never_claim_acceptance(self):
@@ -196,5 +224,5 @@ class RequestsTaskIntegrationTests(unittest.TestCase):
         self.assertEqual(report["client_lock_sha256"], self.adapter.metadata["comparison_lock_sha256"])
         self.assertEqual(report["client_dependency_versions"]["mini-swe-agent"], "2.4.6")
         self.assertEqual(report["independent_post_check"], {
-            "status": "passed", "collected": 66, "checks_passed": 66, "skipped": 0,
-            "backends": {"stdlib": 29, "simplejson": 37}})
+            "status": "passed", "collected": 74, "checks_passed": 74, "skipped": 0,
+            "backends": {"stdlib": 33, "simplejson": 41}})

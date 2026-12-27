@@ -22,7 +22,13 @@
 
 任务文字只描述症状和预期行为，不包含文件位置、继承顺序分析或修复代码。参考源码只用于校准；候选输入保持修复前版本。外部验收保留上游新增回归函数及许可证，再加入针对 pickle 协议 0–5、不同文档、复制、异常继承、正常 JSON、无效 JSON 和真正 `spawn` 进程池的检查。进程池同时覆盖返回异常、抛出异常，以及出错后再次执行有效任务。
 
-验收协议 v2 保留原来 58 项检查，另为 simplejson 的错误结束位置增加 8 项。标准库 json 执行 29 项，simplejson 执行 37 项，共 66 项，要求零跳过。初始源码固定通过 12/66，参考修复通过 66/66。自检核对每个后端的失败标识、JSON 字段类型、检查数量和退出码。标准库后端不能上报只属于 simplejson 的测试标识。这套验收只覆盖指定行为。
+验收协议 v3 共 74 项，标准库 json 33 项，simplejson 41 项，要求零跳过。初始源码应通过 20/74，参考修复应通过 74/74。自检核对每个后端的失败标识、JSON 字段类型、检查数量和退出码。标准库后端不能上报只属于 simplejson 的测试标识。
+
+两个后端各加四项独立检查，覆盖不带附加参数、显式提供请求、从状态码 400 的响应取出请求，以及显式请求覆盖响应所带请求。检查 `JSONDecodeError` 构造后的对象身份，不额外要求 pickle 保留 HTTP 请求对象。
+
+2026 年 12 月 27 日的一份真实候选在重写序列化逻辑时删除了 `InvalidJSONError.__init__`。序列化、继承和进程池相关检查均通过，异常却缺少 `request` 和 `response`。在[隔离回放](../benchmarks/repositories/requests/tests/test_task.py)中核对原补丁文件摘要后，该候选从 v2 的 66/66 变为 v3 的 66/74。这里对同一份源码重新评分，没有重新请求模型。
+
+[v2 源码](https://github.com/qinyin233/sprig-agent/tree/454f7003915babcda108bd566370fda5e7496642)在 v1 的 58 项基础上，另为 simplejson 的错误结束位置增加 8 项。v2 的初始实现、参考修复各为 12/66 和 66/66。
 
 报告中的 `repository_task.protocol` 区分版本。v1 的 `backend_checks` 为整数 29，v2 使用按后端命名的对象。要复现历史基准，可使用 [v1 源码](https://github.com/qinyin233/sprig-agent/tree/dcfa58f0b131cf97d55a8225cd1513c0e1853467)。[2026-12-22 的实测和回放](live-evaluation-requests-20261222.md)解释了为什么同一份改动能通过原来的 58 项，仍会损失异常信息。
 
@@ -54,7 +60,7 @@ uv run --project benchmarks/repositories/requests --locked python -I -B scripts/
 
 凭据使用 `SPRIG_API_KEY` / `OPENAI_API_KEY`；Agnes HTTPS 原点也接受 `AGNES_API_KEY`。不要在命令参数、文件或报告中写入密钥。两条真实入口要求交互式终端，不提供自动批准参数。Windows mini 需要 Git Bash，POSIX 需要 Bash；POSIX 使用相同命令及相应外部路径。
 
-给两个 `--run` 命令都加上 `--independent-post-check`，可在客户端结束后为一次性候选单独请求固定验收。即使客户端用尽轮次或因提供商错误提前退出，仍可取得 66 项检查的通过数和两个后端各自的结果。拒绝、取消或不完整输出保留相应状态。后置检查单列在报告的 `independent_post_check` 中，原运行的完成状态和审批计数照常记录。
+给两个 `--run` 命令都加上 `--independent-post-check`，可在客户端结束后为一次性候选单独请求固定验收。即使客户端用尽轮次或因提供商错误提前退出，仍可取得 74 项检查的通过数和两个后端各自的结果。拒绝、取消或不完整输出保留相应状态。后置检查单列在报告的 `independent_post_check` 中，原运行的完成状态和审批计数照常记录。
 
 可以显式指定 `--wire-api`、`--stream`、`--max-steps`、`--max-tokens`、`--max-context-bytes`、`--request-timeout`、`--request-interval` 以及生成参数。`--no-thinking` 只表示不加入 Sprig 预设；服务是否关闭推理取决于明确的提供商参数。详见[模型生成设置](model-generation.md)。比较需要对齐实际参数和环境，mini 不支持的运行控制会被拒绝。
 

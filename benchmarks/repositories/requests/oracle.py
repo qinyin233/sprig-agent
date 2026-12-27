@@ -20,7 +20,8 @@ IDS = tuple([f"pickle:p{protocol}:doc{index}" for protocol in range(6) for index
     "upstream:regression", "copy:copy", "copy:deepcopy", "pool:return", "pool:raise", "json:inheritance",
     "json:valid:0", "json:valid:1", "json:valid:2", "pickle:request-exception", "json:invalid"])
 SPAN_IDS = tuple(f"pickle:p{protocol}:span" for protocol in range(6)) + ("copy:span", "deepcopy:span")
-BACKEND_IDS = {"stdlib": IDS, "simplejson": IDS + SPAN_IDS}
+CONTEXT_IDS = ("context:empty", "context:request", "context:response", "context:override")
+BACKEND_IDS = {"stdlib": IDS + CONTEXT_IDS, "simplejson": IDS + SPAN_IDS + CONTEXT_IDS}
 FAILED_BEFORE = tuple(sorted(name for name in IDS if name.startswith(("pickle:p", "upstream:", "copy:", "pool:"))))
 
 
@@ -73,6 +74,24 @@ def check_span(transfer):
         assert str(value) == str(expected)
         for field in ("msg", "doc", "pos", "lineno", "colno", "end", "endlineno", "endcolno"):
             assert getattr(value, field) == getattr(expected, field)
+
+
+def check_context(case):
+    """Exercise original construction independently of pickle reconstruction."""
+    request = requests.PreparedRequest()
+    response = requests.Response()
+    response.status_code = 400  # Falsey responses still carry a request.
+    response.request = request
+    override = requests.PreparedRequest()
+    options, expected_request, expected_response = {
+        "context:empty": ({}, None, None),
+        "context:request": ({"request": request}, request, None),
+        "context:response": ({"response": response}, request, response),
+        "context:override": ({"response": response, "request": override}, override, response),
+    }[case]
+    value = requests.exceptions.JSONDecodeError(*DOCUMENTS[1], **options)
+    assert value.request is expected_request
+    assert value.response is expected_response
 
 
 def pool_work(kind):
@@ -156,6 +175,8 @@ def verify_worker(backend):
             checks.append((f"pickle:p{protocol}:span", check))
         checks.extend([("copy:span", lambda: check_span(copy.copy)),
                        ("deepcopy:span", lambda: check_span(copy.deepcopy))])
+    for name in CONTEXT_IDS:
+        checks.append((name, lambda name=name: check_context(name)))
     assert tuple(name for name, _ in checks) == BACKEND_IDS[backend]
     failed = []
     with redirect_stdout(Discard()), redirect_stderr(Discard()):

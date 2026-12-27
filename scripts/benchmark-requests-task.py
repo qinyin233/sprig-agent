@@ -74,9 +74,9 @@ def self_test(adapter, fixture):
             counts = adapter.metadata["backend_checks"]
             total = adapter.metadata["expected_checks"]
             expected = {"schema": 1, "valid": True, "passed": passed, "collected": total,
-                "checks_passed": total if passed else 12, "skipped": 0,
+                "checks_passed": total if passed else 20, "skipped": 0,
                 "backends": [{"schema": 1, "backend": name, "collected": counts[name],
-                              "checks_passed": counts[name] if passed else 6,
+                              "checks_passed": counts[name] if passed else 10,
                               "failed": [] if passed else expected_failures[name], "skipped": 0, "passed": passed}
                              for name in ("stdlib", "simplejson")]}
             if (not intact() or data != expected
