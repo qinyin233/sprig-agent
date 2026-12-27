@@ -6,6 +6,7 @@ from threading import Event
 from typing import Callable
 
 from .config import Config
+from .investigation_controls import InvestigationControl, Stopped
 from .metrics import RequestMeasurement
 from .provider import Provider, ProviderError
 from .tools import ToolError
@@ -26,12 +27,14 @@ class Turn:
     size: int
     number: int
     total: int
+    control: InvestigationControl
     attempted: bool = False
 
 
 def _serial(parent, turn):
     provider, options = parent.provider, {}
     try:
+        turn.control.stage("request", turn.number)
         turn.check_scope()
         if isinstance(provider, Provider):
             provider = Provider(turn.config)
@@ -47,8 +50,10 @@ def _serial(parent, turn):
         else:
             turn.attempted = True
         return provider.complete(turn.messages, turn.offered, **options)
-    except (Steered, ProviderError, OSError, ToolError, ValueError) as error:
+    except (Stopped, Steered, ProviderError, OSError, ToolError, ValueError) as error:
         return error
+    finally:
+        turn.control.stage("received", turn.number)
 
 
 def _send(turn, provider, stop):
@@ -65,9 +70,12 @@ def _send(turn, provider, stop):
             turn.attempted = True
 
     try:
+        turn.control.stage("request", turn.number)
         return provider.complete(turn.messages, turn.offered, check_cancelled=check, on_measurement=validate)
-    except (Steered, ProviderError, OSError, ToolError, ValueError) as error:
+    except (Stopped, Steered, ProviderError, OSError, ToolError, ValueError) as error:
         return error
+    finally:
+        turn.control.stage("received", turn.number)
 
 
 def _settle(parent, turns, providers, observe):
@@ -116,7 +124,7 @@ def complete_round(parent, turns):
                 for index, (turn, provider) in enumerate(zip(turns, providers, strict=True)):
                     try:
                         turn.check_scope()  # After the last approval and the durable start.
-                    except (Steered, OSError, ToolError, ValueError) as error:
+                    except (Stopped, Steered, OSError, ToolError, ValueError) as error:
                         results[index] = error
                         continue
                     pending[pool.submit(_send, turn, provider, stop)] = index

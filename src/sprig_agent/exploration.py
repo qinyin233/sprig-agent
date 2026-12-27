@@ -6,13 +6,14 @@ from dataclasses import dataclass, replace
 from functools import partial
 import json
 from pathlib import PurePosixPath
-import re
 import uuid
 
 from .config import TOOL_NAMES, redact
 from .context import request_size
 from .context_edits import omit_invalid_arguments
 from .exploration_round import Steered, Turn, complete_round
+from .investigation_controls import Stopped
+from .investigation_history import IDENTITY, observe, previous_report
 from .model_json import argument_receipts, tool_arguments
 from .json_budget import encoded_size
 from .provider import ProviderError, validate_message
@@ -24,7 +25,6 @@ MAX_REQUESTS = 3
 MAX_CALLS_PER_RESPONSE = 4
 EXPLORE_BUDGET_ERROR = "request budget cannot fit an investigation report"
 FINAL_PROMPT = "\nFinal request. Summarize the available evidence in plain text."
-IDENTITY = re.compile(r"[0-9a-f]{32}")
 EXPLORE_SCHEMA = schema("explore", "Approved scoped read-only investigation. Resume a completed report by investigation_id without changing scope.",
                         {"task": {"type": "string"}, "path": {"type": "string"},
                          "requests": {"type": "integer", "minimum": 1, "maximum": MAX_REQUESTS},
@@ -40,10 +40,16 @@ def available(config):
 
 
 class _ScopedTools(Tools):
-    def __init__(self, config, parent_tools, scope, directory, cancel_event):
+    def __init__(self, config, parent_tools, scope, directory, cancel_event, check=None):
         self.scope, self.directory = scope, directory
         self.parent_tools = parent_tools
+        self.check_owner = check or parent_tools._check_cancelled
+        self.source_reads = []
         super().__init__(config, lambda _: False, cancel_event=cancel_event)
+
+    def _check_cancelled(self):
+        super()._check_cancelled()
+        self.check_owner()
 
     def _directory(self, parts, *, root=None, identities=None):
         if parts[:len(self.scope)] != self.scope:
@@ -82,11 +88,15 @@ def _read(child, parts, name, arguments):
     except (ToolError, ValueError):
         return {"error": "path is invalid or outside the approved exploration directory"}
     result = child.execute(name, arguments)
-    result.pop("read_id", None)
+    if name == "read_file":
+        observe(child.source_reads, result)
+    else:
+        result.pop("read_id", None)
+        result.pop("sha256", None)
     result.pop("match_reads", None)
     for window in result.get("files", ()):
         if isinstance(window, dict):
-            window.pop("read_id", None)
+            observe(child.source_reads, window)
     return result
 
 
@@ -95,7 +105,7 @@ def _report(text, count, identity, truncated):
             "findings": text, "truncated": truncated}
 
 
-def _findings(tools, content, count, identity, wire_budget):
+def _findings(tools, content, count, identity, wire_budget, reads):
     limit = min(tools.config.max_output, 4096)
     text = redact(content, tools.config.secrets).strip()
 
@@ -107,6 +117,11 @@ def _findings(tools, content, count, identity, wire_budget):
                 and (wire_budget is None or tools._result_wire_size(row) <= wire_budget))
 
     if 0 < len(text) <= limit and fits(full := render(len(text))):
+        # Preserve the complete finding first. Receipts never displace text.
+        for index in range(len(reads), 0, -1):
+            candidate = {**full, "source_reads": reads[:index]}
+            if fits(candidate):
+                return candidate
         return full
     fitted = tools._largest_prefix(1, min(len(text) - 1, limit), render, fits)
     return fitted or {"approved": True, "status": "incomplete", "model_calls": count}
@@ -142,38 +157,6 @@ def _read_budget(child, system, messages, pending, next_tools, check, upcoming=(
     if pending[0]["function"]["name"] == "read_file":
         return read_budget(free, count, size, upcoming, child.estimate_read_file, read_costs)
     return size + free // count
-
-
-def _previous_report(parent, identity):
-    """Use only complete explore results closed in this conversation."""
-    origin, findings, calls = None, None, {}
-    for row in parent._current_history or ():
-        parent._check_cancelled()
-        if row["role"] != "tool":
-            calls = {call["id"]: call["function"]["arguments"] for call in row.get("tool_calls", ())
-                     if call["function"]["name"] == "explore"}
-            continue
-        call = calls.get(row["tool_call_id"])
-        content = row["content"]
-        if call is None or not isinstance(content, str) or len(content) > 4096 or identity not in content:
-            continue
-        result = json.loads(content)
-        if (not isinstance(result, dict) or result.get("investigation_id") != identity
-                or result.get("approved") is not True or result.get("status") != "complete"
-                or not isinstance(result.get("findings"), str) or not result["findings"].strip()):
-            continue
-        arguments = json.loads(call)
-        if not isinstance(arguments, dict) or not isinstance(arguments.get("task"), str):
-            break
-        if origin is None and "resume" not in arguments:
-            origin = arguments.get("path", "."), arguments["task"]
-        elif origin is None or arguments.get("resume") != identity or "path" in arguments:
-            break
-        findings = {"findings": result["findings"], "truncated": result.get("truncated") is not False}
-    else:
-        if origin is not None and findings is not None:
-            return origin[0], {"original_task": origin[1], **findings}
-    raise ToolError("no complete investigation with that ID in this conversation")
 
 
 @dataclass
@@ -294,7 +277,7 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
     try:
         if identity is not None:
             try:
-                path, prior = _previous_report(parent, identity)
+                path, prior = previous_report(parent, identity)
             except (ToolError, ValueError, RecursionError):
                 return {"error": "no complete investigation with that ID in this conversation"}
         if len(task.encode("utf-8")) > 2048:
@@ -305,15 +288,23 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
         if redact(path, config.secrets) != path:
             raise ToolError("exploration directory contains a protected value")
         with tools._command_directory(parts) as (directory, chain):
-            return (yield from _run(parent, redact(task, config.secrets), parts, directory, chain, requests,
-                                    report_id, prior, wire_budget, batch, steering_before))
+            control = parent.investigations.prepare(batch.label if batch else "1/1", requests)
+            try:
+                result = yield from _run(parent, redact(task, config.secrets), parts, directory, chain, requests,
+                                         report_id, prior, wire_budget, batch, steering_before, control)
+            finally:
+                stopped = control.close()
+            if stopped:
+                return {"approved": True, "status": "incomplete", "model_calls": result["model_calls"],
+                        "error": "investigation stopped by user"}
+            return result
     except Steered:
         return {"skipped": True, "model_calls": 0, "error": "superseded by user guidance"}
     except (OSError, ToolError, ValueError):
         return {"error": "exploration directory, task or request is unavailable"}
 
 
-def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget, batch, steering_before):
+def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget, batch, steering_before, control):
 
     tools, config = parent.tools, parent.config
     version = tools._conversation_version
@@ -322,6 +313,7 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
     def check():
         parent._check_cancelled()
         tools._check_cancelled()
+        control.check()
         if parent._new_steering(steering_before):
             raise Steered
         if (parent.config is not config or parent.tools is not tools or tools.config is not config
@@ -374,12 +366,13 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
     if not tools.request_approval(redact(description, config.secrets)):
         return {"approved": False, "model_calls": 0}
 
+    control.approved()
     count, seen = 0, set()
     if batch is not None:
         batch.reserved = requests
     try:
         check_scope()
-        with closing(_ScopedTools(child_config, tools, parts, directory, parent.cancel_event)) as child:
+        with closing(_ScopedTools(child_config, tools, parts, directory, parent.cancel_event, check)) as child:
             child.instructions.register(parts)
             for step in range(requests):
                 check_scope()
@@ -389,7 +382,8 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                 if size > child_config.max_context_bytes:
                     return {"approved": True, "status": "incomplete", "model_calls": count, "error": "exploration context budget exceeded"}
                 check_scope()
-                turn = Turn(child_config, messages, offered, check, check_scope, size, step + 1, requests)
+                control.stage("queued", step + 1)
+                turn = Turn(child_config, messages, offered, check, check_scope, size, step + 1, requests, control)
                 try:
                     reply = yield turn
                 finally:
@@ -399,10 +393,11 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                                                 wire_api=child_config.wire_api), config.secrets)
                 calls = reply.get("tool_calls", [])
                 if not calls:
-                    return _findings(tools, reply.get("content") or "", count, identity, wire_budget)
+                    return _findings(tools, reply.get("content") or "", count, identity, wire_budget, child.source_reads)
                 identities = {call["id"] for call in calls}
                 if not offered or len(calls) > MAX_CALLS_PER_RESPONSE or identities & seen:
                     break
+                control.stage("reading", step + 1)
                 seen.update(identities)
                 messages.append(reply)
                 next_tools = schemas if step + 2 < requests else []
@@ -420,6 +415,9 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(result, ensure_ascii=False)})
                 messages = omit_invalid_arguments(messages, check)
+    except Stopped:
+        # close() serializes a late stop with delivery of the report.
+        return {"model_calls": count}
     except Steered:
         return {"approved": True, "status": "incomplete", "model_calls": count, "error": "superseded by user guidance"}
     except (ProviderError, OSError, ToolError, ValueError) as error:

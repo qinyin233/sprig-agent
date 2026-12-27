@@ -65,7 +65,7 @@ uv run --locked sprig --tui --workdir .
 - 运行诊断后，Sprig 可为内容未变的文件[重新核对并提供读取标识](docs/read-bound-edits.md#运行诊断后继续编辑)，跨文件修改仍逐个文件审批
 - 可选私有命令日志保留，模型和用户按会话句柄分页回查省略内容，见[日志回查](docs/command-logs.md)
 
-在可信配置中启用 `execution.explore` 后，Sprig 可以把局部代码调查交给同一模型的独立上下文。完成后可凭调查标识在原目录续查，恢复已保存的会话也能使用。每次均展示任务、目录和请求上限，并重新批准。配置 `execution.explore_parallelism = 2` 可让两项独立调查的模型请求并行。TUI 中按 Enter 发送引导可中断等待并调整方向。详见[只读调查](docs/exploration.md)。
+在可信配置中启用 `execution.explore` 后，Sprig 可以把局部代码调查交给同一模型的独立上下文。完成后可凭调查标识在原目录续查，恢复已保存的会话也能使用。每次均展示任务、目录和请求上限，并重新批准。配置 `execution.explore_parallelism = 2` 可让两项独立调查的模型请求并行。TUI 中按 Enter 发送引导可中断等待并调整方向。输入 `/investigations` 可查看进度，`/investigations stop ID` 单独停止一项。空闲时可用 `/investigations verify ID` 在本地复查已记录的文件版本。详见[只读调查](docs/exploration.md)。
 
 </details>
 

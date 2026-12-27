@@ -38,6 +38,7 @@ from .summary import (HISTORY_PAGE_BUDGET_ERROR, HISTORY_SCHEMA, MAX_SUMMARY, PR
 from .command_logs import LOG_PAGE_BUDGET_ERROR, READ_LOG_SCHEMA
 from .exploration import (EXPLORE_BUDGET_ERROR, EXPLORE_SCHEMA, available as exploration_available,
                           batch_error as exploration_batch_error, explore, explore_batch)
+from .investigation_controls import Investigations
 from .work_progress import INSPECTIONS, WorkProgress, request_guidance
 from .read_budget import read_budget, read_cost_cache
 from .input_inbox import INPUT_ID, UserInput, delivered_inputs
@@ -179,6 +180,7 @@ class Agent:
         self.cancel_event = cancel_event
         self.receive_input = receive_input or (lambda: [])
         self.steering_ids = steering_ids or (lambda: None)
+        self.investigations = Investigations()
         self.on_request_ready = on_request_ready
         self.on_event = on_event
         self.runtime_state = None

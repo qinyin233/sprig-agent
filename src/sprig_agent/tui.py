@@ -23,6 +23,7 @@ from .prompt_templates import expand_prompt, prompt_catalog
 from .input_inbox import (InputInbox, UserInput, InputChanged, input_state, input_preview, new_input,
                           change_inputs, check_input_growth, input_change_prompt, input_page, input_revision, pending_command)
 from .input_inbox import delivered_inputs, queue_command
+from .investigation_controls import lines as investigation_lines
 from .changes import ChangeHistory
 from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
@@ -358,6 +359,7 @@ class SprigApp(App[int]):
     #chat { width: 1fr; padding: 0 1; }
     .pane-title { height: 1; text-style: bold; color: $accent; }
     #transcript { height: 1fr; border: round $primary; }
+    #investigations { height: auto; max-height: 3; display: none; color: $accent; }
     #terminal-title { height: 1; display: none; color: $accent; }
     #terminal-frame { height: 1fr; display: none; border: round $primary; }
     #task { height: 5; border: round $accent; }
@@ -505,6 +507,7 @@ class SprigApp(App[int]):
             with Vertical(id="chat"):
                 yield Static("对话", classes="pane-title", markup=False)
                 yield TextArea(read_only=True, show_cursor=False, id="transcript")
+                yield Static("", id="investigations", markup=False)
                 yield Static('', id='terminal-title', markup=False)
                 yield TextArea(read_only=True, show_cursor=False, soft_wrap=False, id='terminal-frame')
                 yield TaskInput(placeholder="Enter 发送，Shift+Enter 换行；@关键词 + Tab 选本轮文件；执行中可追加文字", id="task")
@@ -600,6 +603,8 @@ class SprigApp(App[int]):
     def refresh_jobs(self):
         if not self._ui_ready or self._unmounted or not self.is_running:
             return
+        if self.busy and self.config.explore_enabled:
+            self.refresh_investigations()
         rows = self.tools.jobs.observations()
         self._job_seen.intersection_update(row["job_id"] for row in rows)
         for row in rows:
@@ -608,6 +613,38 @@ class SprigApp(App[int]):
                 self.append("\n[后台任务状态；不是验收结果] " + json.dumps(row) + "；/job output ID 查看内存输出，log_id 可用 /log 回查。\n")
                 self.event("后台命令已结束；当前工作区仍需独立检查")
         self.refresh_terminal_view()
+
+    def refresh_investigations(self):
+        rows = self.agent.investigations.snapshot()
+        panel = self.query_one("#investigations", Static)
+        if rows:
+            text = "/investigations  " + "   ".join(investigation_lines(rows, compact=True))
+            if text != str(panel.content):
+                panel.update(text)
+        panel.display = bool(rows)
+
+    def investigation_command(self, text):
+        words = text.split()
+        board = self.agent.investigations
+        if len(words) == 1 and self.busy:
+            rows = board.snapshot()
+            detail = "\n".join(investigation_lines(rows))
+            self.append("\n[只读调查] " + (detail + "\n停止单项可输入 /investigations stop ID"
+                                       if rows else "当前没有已获批准的进行中调查") + "\n")
+        elif words[1:2] != ["stop"]:
+            if self.busy:
+                self.append("\n[只读调查] 查看和复核历史需等待任务结束。输入 /investigations 查看当前进度。\n")
+            else:
+                self.start(local=("investigation-history", words[1:]))
+            return
+        elif len(words) == 3 and len(text.splitlines()) == 1:
+            if board.stop(words[2]):
+                self.append(f"\n[只读调查] 已请求停止 {words[2]}。其他调查和主任务继续，已发出的请求仍可能计费。\n")
+            else:
+                self.append("\n[只读调查] 没有该项。输入 /investigations 查看当前 ID。\n")
+        else:
+            self.append("\n[只读调查] 用法为 /investigations 或 /investigations stop ID。\n")
+        self.refresh_investigations()
 
     def refresh_check_files(self, *, show_status=False):
         if (not self._ui_ready or self._unmounted or self.busy or self.task_status != 0
@@ -795,6 +832,7 @@ class SprigApp(App[int]):
         self.query_one("#model", Button).disabled = busy or self.model_selection is None
         self.query_one("#reload-models", Button).disabled = busy or self.model_selection is None
         if not busy:
+            self.query_one("#investigations", Static).display = False
             self.action_focus_task()
 
     def request_ready(self):
@@ -1085,7 +1123,7 @@ class SprigApp(App[int]):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
             "conversation-revise", "model-catalog-refresh", "change-review", "conflict-review", "requirement-board",
-            "model-probe", "check-repro", "history-search"}
+            "model-probe", "check-repro", "history-search", "investigation-history"}
         try:
             if local:
                 name, arguments = local
@@ -1231,6 +1269,11 @@ class SprigApp(App[int]):
                     self.messages, result = self.agent.update_references(messages=self.messages, **arguments)
                 elif name == "summary":
                     result = self.agent.summarize(self.messages, **arguments)
+                elif name == "investigation-history":
+                    from .investigation_history import lookup
+                    result = lookup(self.messages, self.tools, arguments)
+                    self.emit("[本地调查记录，版本相同不代表结论正确]\n" + json.dumps(result, ensure_ascii=False))
+                    return 0, "调查记录查看完成"
                 elif name == "history-search":
                     from .summary import lookup_history
                     result = lookup_history(self.messages or [], arguments, budget=min(self.config.max_output, 8192),
@@ -1418,7 +1461,8 @@ class SprigApp(App[int]):
             "requirement-board", "requirement-verify", "requirement-revert"} else None
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
-            "model-catalog-refresh", "change-review", "conflict-review", "resolve", "model-probe", "check-repro", "check-setup", "history-search"}
+            "model-catalog-refresh", "change-review", "conflict-review", "resolve", "model-probe", "check-repro", "check-setup", "history-search",
+            "investigation-history"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -1790,6 +1834,9 @@ class SprigApp(App[int]):
             return
         command = "" if templated else task.strip()
         command_name = command.split(None, 1)[:1]
+        if command_name == ["/investigations"] and (event.files or event.literal or len(task.splitlines()) != 1):
+            self.reject_input("本地调查指令只接收一行且不附加文件。发送正文可用 //investigations 开头。")
+            return
         queue_mode = getattr(event, 'queue_paste_mode', None)
         if command_name == ['/queue'] and (not event.literal or queue_mode is not None):
             if event.files:
@@ -2162,6 +2209,9 @@ class SprigApp(App[int]):
     def slash_command(self, text, *, submission=None):
         command, _, argument = text.partition(" ")
         argument = argument.strip()
+        if text.split(None, 1)[:1] == ["/investigations"]:
+            self.investigation_command(text)
+            return
         if text.split(None, 1) and text.split(None, 1)[0] == "/queue":
             command = "/queue"
         if text.split(None, 1)[:1] == ["/requirements"]:
@@ -2220,6 +2270,8 @@ class SprigApp(App[int]):
         if command == "/help":
             self.append("\n本地命令（不发送给模型）：\n"
                         "/help /keys /plan /status /config /models /context /usage /usage limits /cancel /exit\n"
+                        "/investigations 查看进行中的只读调查，/investigations stop ID 只停止一项\n"
+                        "空闲时 /investigations [list [OFFSET] | show ID | verify ID] 本地列出、查看或复核历史文件版本\n"
                         "/editor 或 Ctrl+G（可信配置的外部编辑器；返回草稿，不自动发送）\n"
                         "/skills（已配置技能摘要） /skill NAME [PATH [OFFSET PAGE_SHA256]]（本地预览，不运行脚本）\n"
                         "/mcp（本地状态） /mcp connect|disconnect|tools|resources|templates|prompts SERVER（逐次确认请求）\n"

@@ -289,6 +289,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 from .prompt_templates import prompt_catalog
                 emit(json.dumps(prompt_catalog(agent.config, int(task[9:].strip()) if task[9:].strip() else 0), ensure_ascii=False))
             elif task == "/help":
+                emit("/investigations [list [OFFSET] | show ID | verify ID] reviews completed reports and compares source fingerprints locally. It cannot verify model claims.")
                 emit("/prompts [OFFSET] lists configured task templates; /NAME arguments sends an expanded ordinary task. Expansion never runs commands or changes the model. Numbered arguments use quotes with literal backslashes; $$ escapes a dollar.")
                 emit('/queue TEXT only stores a queued task; /queue add "JSON text" preserves whitespace; /queue run explicitly starts sequential model calls with a fresh per-item step limit. Ctrl+C pauses subsequent items. /pending delivery ID steer|queue changes mode after fresh confirmation.')
                 emit('/pending lists local inputs and IDs; show ID [CHAR_OFFSET] pages full text; edit ID "JSON text", drop ID, move ID POSITION or delivery ID steer|queue asks fresh local approval. manage opens the --tui manager. apply delivers guidance locally and retains queued items, discard confirms removal; /continue resumes current work, /queue run explicitly starts queued work.')
@@ -493,6 +494,15 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 else:
                     raise ValueError("Use /summary, /summary create [END], or /summary clear")
                 emit(json.dumps(redact(result, agent.config.secrets), ensure_ascii=False, indent=2))
+            elif task.split(None, 1)[:1] == ["/investigations"]:
+                from .investigation_history import lookup
+                try:
+                    result = lookup(messages, agent.tools, task.split()[1:])
+                    emit(json.dumps(result, ensure_ascii=False))
+                except KeyboardInterrupt:
+                    emit("Local investigation review cancelled.")
+                except ValueError as error:
+                    emit(redact(str(error), agent.config.secrets))
             elif task.split(None, 1)[:1] == ["/history"]:
                 from .summary import history_command, lookup_history
                 try:
