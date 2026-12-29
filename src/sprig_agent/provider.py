@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
+from . import __version__
 from .config import redact
 from .pdf_inputs import PDF_KEY
 from .json_budget import JsonBudgetExceeded
@@ -222,7 +223,7 @@ class Provider:
 
     def _headers(self, *, stream=False):
         config = self.config
-        headers = {"Content-Type": "application/json", "User-Agent": "sprig-agent/0.1.0", **dict(config.headers)}
+        headers = {"Content-Type": "application/json", "User-Agent": f"sprig-agent/{__version__}", **dict(config.headers)}
         if config.wire_api == "messages" and not any(key.lower() == "anthropic-version" for key in headers):
             headers["anthropic-version"] = "2023-06-01"
         if stream:

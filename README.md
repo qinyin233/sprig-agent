@@ -2,6 +2,8 @@
 
 Sprig 是运行在终端里的编程助手，支持 Windows、macOS 和 Linux。用自然语言描述问题，审阅模型提出的修改，逐次决定是否写入和执行命令。
 
+[下载 GitHub Release](https://github.com/qinyin233/sprig-agent/releases/latest) · [v0.2.0 更新与安装](docs/releases/v0.2.0.md) · [终端操作](docs/tui-reading.md) · [配置模型](docs/configuration.md) · [同模型任务实测](docs/live-evaluation-opencode-20261229.md)
+
 ## 第一次使用
 
 在 Sprig 仓库根目录打开终端，安装 [uv](https://docs.astral.sh/uv/) 后运行以下命令。已有个人配置时跳过 `--init-config`。首次创建后，按[配置指南](docs/configuration.md)在 `~/.sprig/config.toml` 选择提供商和模型，并设置配置引用的密钥环境变量。
@@ -75,6 +77,14 @@ uv run --locked sprig --tui --workdir .
 </details>
 
 ## 安装
+
+只想使用 Sprig 时，可以从 [GitHub Releases](https://github.com/qinyin233/sprig-agent/releases) 下载 wheel，核对同一版本的 `SHA256SUMS` 后用 uv 安装。以下命令适用于 v0.2.0 的下载目录。
+
+```sh
+uv tool install --python 3.13 ./sprig_agent-0.2.0-py3-none-any.whl
+sprig --version
+sprig --help start
+```
 
 使用 [uv](https://docs.astral.sh/uv/) 管理 Python、虚拟环境和锁文件。在项目根目录执行，Windows PowerShell 与 POSIX 终端相同：
 

@@ -22,6 +22,12 @@ uv run --locked sprig --cli --max-context-bytes 2097152 --pdf-pages "docs/需求
 
 ## 只发送选中的页面
 
+从 v0.2.0 的 GitHub Release 安装 wheel 时，可在下载并校验后使用以下命令。[uv 的 `--with`](https://docs.astral.sh/uv/concepts/tools/#including-additional-dependencies)把渲染组件装入 Sprig 自己的工具环境。仅发送完整 PDF 时可以省去该组件。
+
+```sh
+uv tool install --python 3.13 --reinstall --with pypdfium2==5.16.1 ./sprig_agent-0.2.0-py3-none-any.whl
+```
+
 页码从 1 开始，包含首尾两页。一次可发送相邻的 1 至 4 页，只看第 3 页就填 `3 3`。对话里输入 `/pdf --pages 2 3 需求` 再按 Tab 可以选择文件。按页模式面向支持图片输入的模型。它使用 [pypdfium2](https://pypdfium2.readthedocs.io/en/stable/python_api.html) 在本地把页面渲染成静态图片。开发环境的 `uv sync --locked` 已安装该组件。作为工具安装时请选择 `pdf` 可选依赖，例如从仓库根目录执行 `uv tool install ".[pdf]"`。
 
 1. 首次审批框说明要在本地运行的解释器、脚本摘要、文件摘要、页码和限制。**仅打开可信文档**。这是本机用户权限下的原生解析器，可能访问其他文件或网络。只读模式、禁用 `run` 或启用命令沙箱时，程序会拒绝启动渲染。缺少依赖、遇到无效页码、操作取消或渲染失败都不会改发原件。

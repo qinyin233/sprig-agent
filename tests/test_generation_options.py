@@ -344,6 +344,44 @@ class GenerationOptionsTests(unittest.TestCase):
                         Agent(config, Provider(config), tools, lambda _: None).run("Inspect")
                 self.assertEqual(len(captured), 1)
 
+    def test_reads_between_two_truncations_do_not_unlock_checked_recovery(self):
+        from itertools import product
+        from tests.test_glob_protocols import answer
+        from tests.test_native_protocols import backend
+
+        target = self.root / "code.py"
+        target.write_bytes(b"value = 32\n")
+        protocols = ("chat_completions", "messages", "responses")
+        for protocol, stream, cap in product(protocols, (False, True), (1, 2, 3)):
+            with self.subTest(protocol=protocol, stream=stream, cap=cap):
+                captured, saved, displayed = [], [], []
+                replies = []
+                for step in range(1, 6):
+                    if step in (3, 5):
+                        proposal = (f"discard{step}", "edit_file", {
+                            "path": target.name, "old": "value = 32", "new": "discarded_value = 90"})
+                        replies.append(output_limited(protocol, stream, proposal))
+                    else:
+                        read = (f"read{step}", "read_file", {"path": target.name, "line_numbers": True})
+                        replies.append(answer(protocol, stream, calls=[read]))
+                replies.append(answer(protocol, stream, text="unexpected extra request"))
+                approve = Mock(return_value=False)
+                with backend(protocol, replies, captured, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=stream,
+                                  max_steps=8, max_tokens=8192, max_context_bytes=524288,
+                                  recover_output_limit=True, max_output_recoveries=cap, focus_after_inspections=2)
+                    with closing(Tools(cfg, approve)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, displayed.append,
+                                      lambda history: saved.append(json.dumps(history)))
+                        with self.assertRaises(ProviderError) as stopped:
+                            agent.run("Review this file and update value")
+                self.assertEqual(stopped.exception.code, "output_limit")
+                self.assertEqual(len(captured), 5)
+                self.assertIn("previous model response exceeded", json.dumps(captured[3]["body"]))
+                self.assertNotIn("discarded_value", json.dumps([captured, saved, displayed]))
+                approve.assert_not_called()
+                self.assertEqual(target.read_bytes(), b"value = 32\n")
+
     def test_recovery_delivers_pending_guidance_and_honors_cancel(self):
         from tests.test_native_protocols import backend
 

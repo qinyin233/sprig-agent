@@ -15,6 +15,7 @@ import time
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
+from sprig_agent import __version__
 from sprig_agent.config import Config
 from sprig_agent.tools import Tools
 
@@ -23,7 +24,7 @@ task_bench = importlib.util.module_from_spec(task_spec)
 task_spec.loader.exec_module(task_bench)
 CLIENT_ROOT = REPO / "benchmarks" / "clients"
 CHILD = CLIENT_ROOT / "probe_child.py"
-VERSIONS = {"sprig": "0.1.0", "aider": "0.86.2", "opencode": "1.18.34", "pi": "1.0.0", "mini": "2.4.6"}
+VERSIONS = {"sprig": __version__, "aider": "0.86.2", "opencode": "1.18.34", "pi": "1.0.0", "mini": "2.4.6"}
 FLAGS = {"sprig": ("--tui", "--metrics", "--check"), "aider": ("--model", "--openai-api-base", "--no-check-update"),
          "opencode": ("--model", "--agent"), "pi": ("--provider", "--model", "--offline"),
          "mini": ("--model", "--task", "--environment-class")}

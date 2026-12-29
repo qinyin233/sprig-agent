@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from . import __version__
 from .config import redact
 from .transport import HTTPHandler, HTTPSHandler, IOBudget
 
@@ -244,7 +245,7 @@ class WebFetcher:
             recheck()
             public_url(url, self.config.credential_secrets)
             budget = PublicBudget(idle, total, check)
-            request = urllib.request.Request(url, headers={"User-Agent": "Sprig/0.1.0", "Accept": "text/html, text/plain, text/markdown, application/json, application/xml", "Accept-Encoding": "identity"}, method="GET")
+            request = urllib.request.Request(url, headers={"User-Agent": f"Sprig/{__version__}", "Accept": "text/html, text/plain, text/markdown, application/json, application/xml", "Accept-Encoding": "identity"}, method="GET")
             request._sprig_io_budget = budget
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), HTTPHandler(), HTTPSHandler())
             try:

@@ -14,7 +14,7 @@
 | 默认分支 | `dev` |
 | 固定提交 | `9d90d892dcbfc52b47e95b2ea31b8aba877128fd` |
 | Sprig 对照基线 | `0aa8afce7144bd05ef824e35b4bce57eccccb1ae`，源码调研提交只修改文档，后续实施另记 |
-| 本地只读研究副本 | `C:\Users\25079\AppData\Local\Temp\sprig-opencode-source-20261020-c465e7f4` |
+| 本地只读研究副本 | 系统临时目录中的独立克隆，按上方固定提交核对 |
 | 获取方式 | `git clone --depth 1 --filter=blob:none`，随后记录 HEAD 与 `origin/HEAD` |
 | 仓库声明版本 | `2.0.32`；包管理器 `bun@1.4.2` |
 | 许可证 | MIT；若后续直接复制代码，必须保留版权与许可声明 |

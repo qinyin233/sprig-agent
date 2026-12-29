@@ -5,6 +5,7 @@ import os
 import re
 import time
 
+from . import __version__
 from .mcp_process import Process
 from .mcp_schema import bounded
 
@@ -248,7 +249,7 @@ class Client:
     def initialize(self, budget, *, require_sync=True):
         result = self.exchange("initialize", {"processId": os.getpid(), "rootUri": self.root_uri,
             "workspaceFolders": [{"uri": self.root_uri, "name": "workspace"}],
-            "clientInfo": {"name": "sprig-agent", "version": "0.1.0"},
+            "clientInfo": {"name": "sprig-agent", "version": __version__},
             "capabilities": {"general": {"positionEncodings": ["utf-16"]}, "offsetEncoding": ["utf-16"],
                 "workspace": {"applyEdit": False, "configuration": False, "didChangeWatchedFiles": {"dynamicRegistration": False},
                     "workspaceEdit": {"documentChanges": True, "resourceOperations": [], "failureHandling": "abort", "normalizesLineEndings": False},

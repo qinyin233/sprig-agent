@@ -51,7 +51,7 @@ recover_output_limit = true
 
 在 TUI 输入新要求并按 Enter 后，下一次请求以新要求为准。旧会话中的应用提示也只在发送时精简，保存的历史和用户输入原文保持不变。如果加入新要求后仍超过请求上限，Sprig 会按原有上下文策略处理。无法容纳时会在发出任务请求前停止。
 
-[OpenCode 的步骤处理](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/step.ts#L420-L423)单独识别输出截断，[会话循环](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/llm.ts#L480-L507)检查最近三条用户或助手消息，连续三次截断后停止。Sprig 保留用户显式开启、每轮任务至多一次的自动恢复策略。
+[OpenCode 的步骤处理](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/step.ts#L420-L423)单独识别输出截断，[会话循环](https://github.com/anomalyco/opencode/blob/e654298e91eaaa9c7f85722807dbd5a3b9f2ac2d/packages/core/src/session/runner/llm.ts#L480-L507)检查最近三条用户或助手消息，连续三次截断后停止。Sprig 由用户开启恢复。默认每轮任务至多一次。上限提高到两次或三次时，只有紧接新的编辑检查失败才允许额外恢复。
 
 在 Windows 的[本地 HTTP 回归测试](../tests/test_generation_options.py)中，将请求上限设为包含中文长文本的首个只读请求的实际字节数。三个协议分别测试 JSON 和 SSE。[旧版](https://github.com/qinyin233/sprig-agent/commit/444cd756db5f329b702bee7a94e9c42563d33711)的 6 次重试都因提示多占 373 或 376 字节而未发出。修复后 6 次均可发出，请求比首个请求少 71 或 74 字节，任务原文和工具列表完整。[最后一轮编辑测试](../tests/test_final_repair.py)另外核对了新提案的审批和验收。这些用例使用固定响应，不能据此推算真实模型在 Click 上的成绩。
 

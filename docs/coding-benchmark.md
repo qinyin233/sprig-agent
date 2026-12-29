@@ -49,7 +49,8 @@ JavaScript 任务需要 Node.js。CI 显式安装 Node 24，在 Windows、Linux�
 固定 Aider、OpenCode、Pi、mini-SWE-agent 的环境与跨平台元数据/帮助检查见 [客户端对照准备](client-comparison.md)。[mini SDK 任务入口](mini-task-runner.md)已接入七个相同初始代码/验收任务，保留 mini 自己的行动循环和逐动作批准。两边默认限制实际 JSON 请求体 131,072 字节，关闭自动重试；共同运行环境现在显式依赖 Sprig 的完整运行库，实际 Windows/WSL 检查与旧环境未核实条件见[环境记录](comparison-runtime.md)。[2026-10-15 实测](live-evaluation-20261015.md)中两边均完成简单跨文件分页修复；代理路由、批准等待和一次样本不足以构成速度排名。合成历史仍未对齐，复杂任务完整成绩仍缺失。
 
 ```powershell
-uv run --locked python scripts/benchmark-tasks.py --prepare C:\Users\25079\AppData\Local\Temp\sprig-comparison-01 --case py-pagination
+$target = Join-Path ([IO.Path]::GetTempPath()) ("sprig-comparison-" + [guid]::NewGuid().ToString("N"))
+uv run --locked python scripts/benchmark-tasks.py --prepare "$target" --case py-pagination
 ```
 
 指定一个新的空目标路径，已有项目不会被覆盖。结果给出 `workspace`、固定 `acceptance_argv` 和摘要；候选工作区仅含初始文件与 `TASK.md`，不会执行候选命令或请求模型。为 Sprig 和每个竞品分别准备新的副本，核对相同输入摘要；在各自正常界面完成同一任务，使用相同模型、受信服务、预算和验收定义，保持 Sprig 的逐次批准。竞争产品使用自己的正常工具流程，不能强迫它们遵循 Sprig 的脚本调用顺序。

@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+from . import __version__
 from .mcp_config import MODERN
 from .mcp_protocol import LISTEN, McpError, Subscription
 from .mcp_schema import bounded
@@ -13,7 +14,7 @@ from .streaming import events
 from .transport import HTTPHandler, HTTPSHandler, IOBudget, IdleTimeout, RequestDeadline
 
 MAX_REPLY = 1024 * 1024
-CLIENT_INFO = {"name": "sprig-agent", "version": "0.1.0"}
+CLIENT_INFO = {"name": "sprig-agent", "version": __version__}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -100,7 +101,7 @@ class HttpClient:
 
     def _headers(self, method, params, mirrored):
         headers = {**dict(self.server.headers), "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                   "MCP-Protocol-Version": self.server.protocol_version, "User-Agent": "sprig-agent/0.1.0"}
+                   "MCP-Protocol-Version": self.server.protocol_version, "User-Agent": f"sprig-agent/{__version__}"}
         if self.modern:
             headers["Mcp-Method"] = method
             if method in ("tools/call", "resources/read", "prompts/get"):
