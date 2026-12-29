@@ -498,10 +498,10 @@ uv run sprig '接下来验证修改' --workdir ./my-project --resume small-fix
 
 ## 安全地验证
 
-先运行本地测试，无需 API 密钥：
+先运行本地测试，无需 API 密钥。维护者可以再按[发布检查](docs/releasing.md)核对源码包和 wheel。
 
 ```sh
-uv run python -m unittest discover -s tests -v
+uv run --locked python -m unittest discover -s tests -q
 ```
 
 2026-10-02 已在原生 Windows 上使用 Agnes 3.0 Flash 完成普通和流式 API 的端到端测试：读取临时项目、修复函数、执行固定验收命令并保存恢复会话。[验证记录](docs/validation.md)列出实际测试范围，不代表任意兼容服务都能正常工作。

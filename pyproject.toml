@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "An approval-first coding agent with streaming CLI and terminal UI"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Sprig contributors" }]
 dependencies = [
     "google-re2==1.1.20251105",
@@ -29,7 +30,6 @@ dependencies = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows :: Windows 10",
@@ -39,6 +39,11 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
+
+[project.urls]
+Source = "https://github.com/qinyin233/sprig-agent"
+Issues = "https://github.com/qinyin233/sprig-agent/issues"
+Releases = "https://github.com/qinyin233/sprig-agent/releases"
 
 [project.scripts]
 sprig = "sprig_agent.cli:main"

@@ -1,13 +1,16 @@
 include .python-version uv.lock
 include config.example.toml config.schema.json
 recursive-include docs *.md *.json
+include tests/__init__.py
 include tests/fixtures/mcp_stdio_server.py
+include tests/fixtures/mcp_watch.py
 include tests/fixtures/lsp_server.py
 include tests/fixtures/owned_session.py
 include tests/fixtures/external_editor_terminal.py
 recursive-include examples/skills *.md
 recursive-include scripts *.py *.ps1
 recursive-include benchmarks/coding *.py *.json
+include benchmarks/context_memory.py
 include benchmarks/context/replay.py
 include benchmarks/clients/probe_child.py
 include benchmarks/clients/mini_help.py
@@ -16,6 +19,9 @@ include benchmarks/clients/bash_command.py
 include benchmarks/clients/mini_transport.py
 include benchmarks/clients/request_pacing.py
 include benchmarks/clients/tool_diagnostics.py
+include benchmarks/clients/opencode_task.py benchmarks/clients/opencode_tools.py
+include benchmarks/clients/pi_task.py benchmarks/clients/pi-worker.mjs
+include benchmarks/clients/repository_broker.py
 recursive-include benchmarks/clients/tests *.py
 include benchmarks/clients/aider/pyproject.toml benchmarks/clients/aider/uv.lock benchmarks/clients/aider/.python-version
 include benchmarks/clients/mini/pyproject.toml benchmarks/clients/mini/uv.lock benchmarks/clients/mini/.python-version
@@ -23,7 +29,14 @@ include benchmarks/clients/node/package.json benchmarks/clients/node/package-loc
 include benchmarks/repositories/click/pyproject.toml benchmarks/repositories/click/uv.lock benchmarks/repositories/click/.python-version
 include benchmarks/repositories/click/task.py benchmarks/repositories/click/oracle.py
 recursive-include benchmarks/repositories/click/tests *.py
+include benchmarks/repositories/commander/cases.json benchmarks/repositories/commander/reporter.mjs
+include benchmarks/repositories/commander/task.py benchmarks/repositories/commander/oracle.py
+include benchmarks/repositories/commander/contracts/*.mjs
+include benchmarks/repositories/flask/pyproject.toml benchmarks/repositories/flask/uv.lock benchmarks/repositories/flask/.python-version
+include benchmarks/repositories/flask/*.py benchmarks/repositories/flask/cases.json
 include benchmarks/repositories/requests/pyproject.toml benchmarks/repositories/requests/uv.lock benchmarks/repositories/requests/.python-version
 include benchmarks/repositories/requests/task.py benchmarks/repositories/requests/oracle.py
 recursive-include benchmarks/repositories/requests/tests *.py
 include benchmarks/repositories/supervised_worker.py
+include benchmarks/repositories/inspection_context.py benchmarks/repositories/inventory.py
+include benchmarks/repositories/navigation_checks.py benchmarks/repositories/search_comparison.py
