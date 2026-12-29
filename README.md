@@ -17,6 +17,7 @@ uv run --locked sprig --tui --workdir .
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 浏览长回复 | 上翻暂停跟随，Ctrl+F [查找已显示的文字](docs/tui-reading.md)，Alt+End 回到底部。Ctrl+B 展开或收起侧栏 |
 | 用一组常用设置开始编码 | `uv run --locked sprig --tui --preset coding` 开启[语法保护、上下文优化和截断恢复](docs/configuration.md#编码预设)。若已配置固定验收命令，还会在编辑后询问是否运行 |
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
 | 让模型首轮看到相关定义 | 启动时加 [`--task-map-bytes 2048`](docs/task-map.md#首轮地图)，会向提供商发送部分路径、声明名和行号，默认关闭 |

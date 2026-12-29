@@ -372,7 +372,7 @@ TUI 使用 `/prune --dry-run` 和 `/prune`。预览只显示候选名称、大�
 `[tui]` 支持：
 
 - `theme`：textual-dark/textual-light/nord/gruvbox/dracula/monokai/tokyo-night/solarized-dark/solarized-light。
-- `sidebar`：显示侧栏，默认 true；隐藏后仍可用 slash 命令。
+- `sidebar` 默认为 true，窗口至少 100 列时自动展开，较窄时收起。设为 false 时默认收起。手动切换后本次运行保持选择。见[终端阅读与查找](tui-reading.md)。
 - `editor_height`：3–12，默认 5；Enter 发送、Shift+Enter/Ctrl+J 换行。
 - `steering_mode`：all（默认）或 one-at-a-time，决定在 agent 安全边界一次注入全部或一条已排队的新要求；不会放行待审批操作。
 - `metrics`：退出时输出本地用量统计；CLI `--metrics` / `--no-metrics` 可覆盖。
@@ -383,6 +383,8 @@ TUI 使用 `/prune --dry-run` 和 `/prune`。预览只显示候选名称、大�
 [tui.keybindings]
 help = ["f1"]
 toggle_sidebar = ["ctrl+b"]
+find_output = ["ctrl+f"]
+latest_output = ["alt+end"]
 focus_input = ["f3"]
 cancel = ["f6"]
 quit = ["ctrl+f10"]
@@ -390,6 +392,8 @@ new_conversation = ["ctrl+shift+n"]
 external_editor = ["f8"]
 recent_models = ["f2"]
 ```
+
+侧栏、查找、回到最新输出这三个动作默认使用表中的按键。指定自己的数组即可替换，空数组关闭快捷键。其他动作已经占用某个默认键时，Sprig 保留你的设置。三个功能也可点击按钮使用。
 
 每个动作至多四个键。[最近模型](model-selection.md#收藏和最近切换)默认使用未被其他动作占用的 F2，设置 `recent_models=[]` 可以关闭。用户/profile 按动作合并，较高层的同名数组整体替换；设置 `help=[]` 仅关闭该动作的附加别名。F1–F12 可单独绑定；字母、数字、home/end/pageup/pagedown/up/down/left/right 需带 Ctrl 或 Alt，可另加 Shift。修饰键顺序归一化，跨层重复或冲突也报错；终端是否报告某个组合仍取决于终端。`/keys` 查看生效别名。配置采用启动快照，修改后重启；规则/语言以外的界面偏好不改变会话绑定。
 

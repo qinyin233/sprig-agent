@@ -633,6 +633,10 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
         # before computing a point, then click the button interior (its border
         # can be clipped by the scrolling viewport).
         button = pilot.app.screen.query_one(selector)
+        if any(parent.id == "sidebar" and not parent.display for parent in button.ancestors):
+            # A narrow terminal starts on the conversation. Open the actual panel before clicking.
+            await self.click(pilot, "#toggle-sidebar")
+            await self.until(pilot, lambda: pilot.app.screen.query_one("#sidebar").display)
         button.focus(scroll_visible=False)
         await self.until(pilot, lambda: pilot.app.screen.focused is button)
         await pilot.wait_for_scheduled_animations()

@@ -5,8 +5,12 @@ import json
 from pathlib import Path
 import sys
 import threading
+from urllib.parse import urlsplit
 
+from rich.cells import cell_len
+from rich.text import Text
 from textual import on, work
+from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -14,10 +18,11 @@ from textual.css.query import NoMatches
 from textual.document._edit import Edit
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Button, Footer, Header, Input, RichLog, Static, TabbedContent, TabPane, TextArea
+from textual.widgets import Button, Footer, Input, RichLog, Static, TabbedContent, TabPane, TextArea
 from textual.worker import get_current_worker
 
 from .agent import Agent
+from .tui_output import OutputSearch, Transcript
 from .usage_limits import limit_label
 from .prompt_templates import expand_prompt, prompt_catalog
 from .input_inbox import (InputInbox, UserInput, InputChanged, input_state, input_preview, new_input,
@@ -357,22 +362,27 @@ class SprigApp(App[int]):
                   id="sprig." + action, show=False, priority=True) for action in SHORTCUT_ACTIONS),
     ]
     CSS = """
-    #context { height: auto; max-height: 3; padding: 0 1; color: $text-muted; }
+    #context { height: auto; max-height: 3; padding: 0 1; color: $text; background: $boost; }
     #body { height: 1fr; }
     #chat { width: 1fr; padding: 0 1; }
     .pane-title { height: 1; text-style: bold; color: $accent; }
-    #transcript { height: 1fr; border: round $primary; }
+    #conversation-bar { height: 1; }
+    #conversation-bar Button { height: 1; width: auto; min-width: 6; margin-left: 1; padding: 0 1; }
+    #latest-output { display: none; }
+    #transcript { height: 1fr; border: none; padding: 0; scrollbar-size: 1 1; }
     #investigations { height: auto; max-height: 3; display: none; color: $accent; }
     #terminal-title { height: 1; display: none; color: $accent; }
     #terminal-frame { height: 1fr; display: none; border: round $primary; }
     #task { height: 5; border: round $accent; }
-    #task-buttons { height: 3; }
-    #task-buttons Button { width: 1fr; min-width: 8; margin-right: 1; }
+    #task-buttons { height: 1; }
+    #task-buttons Button { width: 1fr; min-width: 5; margin-right: 1; padding: 0; }
+    #task-buttons #toggle-sidebar { margin-right: 0; }
     #sidebar { width: 30; border-left: solid $primary; padding: 0 1; }
-    #state { height: auto; min-height: 2; color: $success; }
+    #state { height: 1; width: 1fr; color: $accent; text-style: bold; text-wrap: nowrap; text-overflow: ellipsis; }
     #task-state { height: auto; min-height: 2; color: $text-muted; }
     #side-tabs { height: 1fr; }
     #operations Button { width: 1fr; margin-bottom: 1; }
+    #operations > Button { height: 1; min-height: 1; border: none; padding: 0 1; content-align: left middle; }
     #session-name { margin-top: 1; }
     #session-buttons { height: 4; }
     #session-buttons Button { min-width: 8; width: 1fr; }
@@ -386,9 +396,14 @@ class SprigApp(App[int]):
         self.model_selection = model_selection
         self.provider_factory = provider_factory or Provider
         shortcuts = dict(config.tui_keybindings)
+        for action, key in (("toggle_sidebar", "ctrl+b"), ("find_output", "ctrl+f"), ("latest_output", "alt+end")):
+            if all(key not in keys for keys in shortcuts.values()):
+                shortcuts.setdefault(action, (key,))
         if model_selection is not None and all("f2" not in keys for keys in shortcuts.values()):
             shortcuts.setdefault("recent_models", ("f2",))
         self.model_keys = shortcuts.get("recent_models", ())
+        self.shortcuts = shortcuts
+        self._sidebar_override = None
         self.set_keymap({"sprig." + action: ",".join(keys) for action, keys in shortcuts.items() if keys})
         self.initial_task = task
         self.initial_pdf = initial_pdf
@@ -499,30 +514,64 @@ class SprigApp(App[int]):
                 self.store.close()
             raise
 
-    def _context_label(self):
+    def _context_label(self, width=None):
         mode = "只读模式" if self.config.read_only else "编辑模式"
-        policy = " | 模型命令仅固定检查" if self.config.model_commands == "checks-only" else ""
-        return self.safe(f"{self.config.model}{policy} | {self.config.base_url}\n"
-                         f"{self.config.workdir} | {mode} | 验收命令: {len(self.config.checks)}")
+        policy = ""
+        if not self.config.read_only:
+            if not self.config.tool_enabled("run"):
+                policy = " · run 已关闭"
+            elif self.config.model_commands == "checks-only":
+                policy = " · 模型命令仅固定检查"
+            if self.config.command_sandbox != "off":
+                policy += " · " + self.config.command_sandbox
+        space = max(28, (width or self.size.width) - 2)
+        heading = "Sprig  ·  "
+        separator = "  ·  "
+        room = space - cell_len(heading + separator)
+        host = self.safe(self.config.base_url)
+        if cell_len(host) > room - 6:
+            host = self.safe(urlsplit(self.config.base_url).netloc)
+        if cell_len(host) > room - 6:
+            shortened = Text(host)
+            shortened.truncate(room - 6, overflow="ellipsis")
+            host = shortened.plain
+        model = Text(self.safe(self.config.model).replace("\n", " "))
+        model.truncate(room - cell_len(host), overflow="ellipsis")
+        label = f"{mode}{policy}  ·  验收 {len(self.config.checks)}  ·  "
+        path = self.safe(self.config.workdir).replace("\n", "\\n")
+        budget = max(8, space - cell_len(label))
+        if cell_len(path) > budget:
+            tail = []
+            cells = 1
+            for character in reversed(path):
+                cells += cell_len(character)
+                if cells > budget:
+                    break
+                tail.append(character)
+            path = "…" + "".join(reversed(tail))
+        return f"{heading}{model.plain}{separator}{host}\n{label}{path}"
 
     def compose(self) -> ComposeResult:
-        yield Header()
         yield Static(self._context_label(), id="context", markup=False)
         with Horizontal(id="body"):
             with Vertical(id="chat"):
-                yield Static("对话", classes="pane-title", markup=False)
-                yield TextArea(read_only=True, show_cursor=False, id="transcript")
+                with Horizontal(id="conversation-bar"):
+                    yield Static("就绪", id="state", markup=False)
+                    yield Button("↓ 最新", id="latest-output", compact=True, variant="primary")
+                    yield Button("查找", id="find-output", compact=True)
+                yield OutputSearch()
+                yield Transcript()
                 yield Static("", id="investigations", markup=False)
                 yield Static('', id='terminal-title', markup=False)
                 yield TextArea(read_only=True, show_cursor=False, soft_wrap=False, id='terminal-frame')
                 yield TaskInput(placeholder="Enter 发送，Shift+Enter 换行；@关键词 + Tab 选本轮文件；执行中可追加文字", id="task")
                 with Horizontal(id="task-buttons"):
-                    yield Button("发送 / Enter", id="send", variant="primary")
-                    yield Button("选择文件", id="files")
-                    yield Button("展开粘贴 / F4", id="expand-paste")
-                    yield Button("取消 / Ctrl+C", id="cancel", disabled=True)
+                    yield Button("发送 Enter", id="send", variant="primary", compact=True)
+                    yield Button("选择文件", id="files", compact=True)
+                    yield Button("展开 F4", id="expand-paste", compact=True)
+                    yield Button("取消 Ctrl+C", id="cancel", disabled=True, compact=True)
+                    yield Button("侧栏", id="toggle-sidebar", compact=True)
             with Vertical(id="sidebar"):
-                yield Static("就绪", id="state", markup=False)
                 yield Static(self.safe("任务结果：" + self.task_message), id="task-state", markup=False)
                 with TabbedContent(id="side-tabs"):
                     with TabPane("操作", id="actions-tab"):
@@ -566,8 +615,7 @@ class SprigApp(App[int]):
         self._ui_ready = True
         if self.config.tui_theme:
             self.theme = self.config.tui_theme
-        self.query_one("#sidebar").display = self.config.tui_sidebar
-        self.query_one("#task").styles.height = self.config.tui_editor_height
+        self._fit_workspace(self.size.width, self.size.height)
         for name in ("diff", "git"):
             self.query_one("#" + name, Button).disabled = (self.config.read_only or not self.config.tool_enabled("run")
                 or name == "git" and not self.config.tool_enabled("git_status"))
@@ -580,7 +628,13 @@ class SprigApp(App[int]):
         self.set_interval(2, self.refresh_check_files)
         self.action_focus_task()
         self.refresh_plan()
-        self.append("Sprig 就绪。任务、读取内容和工具结果会发送到所示服务。\n写入和命令逐次确认；命令没有沙箱。\n")
+        self.append("Sprig 就绪。任务、读取内容和工具结果会发送到所示服务。\n")
+        if self.config.read_only:
+            self.append("只读模式已开启。文件写入和命令执行已禁用。\n")
+        elif self.config.command_sandbox != "off":
+            self.append(f"写入和命令逐次确认。命令沙箱设置为 {self.config.command_sandbox}，请核对每次审批的执行范围。\n")
+        else:
+            self.append("写入和命令逐次确认。命令没有沙箱。\n")
         self.append("输入 /help 查看本地命令；Enter 发送，Shift+Enter / Ctrl+J 换行。\n")
         if self.config.preserve_reasoning or self.config.wire_api != "chat_completions":
             self.append("已启用推理协议兼容：推理字段不显示，会随后续请求发送；启用会话保存时一并保存（不加密）。\n")
@@ -596,6 +650,61 @@ class SprigApp(App[int]):
                 self.query_one("#task", TextArea).load_text(prefix + self.initial_task)
             else:
                 self.start(self.initial_task, context_files=(self.initial_pdf,) if self.initial_pdf else ())
+
+    def on_resize(self, event):
+        if self._ui_ready and not self._unmounted:
+            self._fit_workspace(event.size.width, event.size.height)
+
+    def _refresh_context(self, width=None):
+        banner = self.query_one("#context", Static)
+        banner.update(self._context_label(width))
+        banner.tooltip = Text(self.safe(f"{self.config.model}\n{self.config.base_url}\n{self.config.workdir}"))
+
+    def _fit_workspace(self, width, height):
+        self._refresh_context(width)
+        enabled = self._sidebar_override
+        if enabled is None:
+            enabled = self.config.tui_sidebar and width >= 100
+        sidebar = self.query_one("#sidebar")
+        if not enabled and sidebar.has_focus_within and not isinstance(self.screen, ModalScreen):
+            self.action_focus_task()
+        sidebar.display = enabled
+        sidebar.styles.width = min(30, max(20, width - 50))
+        self.query_one(Footer).display = width >= 100 and height >= 28
+        editor = self.query_one(TaskInput)
+        editor.styles.height = max(3, min(self.config.tui_editor_height, height - 13))
+        available = width - (sidebar.styles.width.value if enabled else 0) - 2
+        narrow = available < 65
+        for name, short, label in (("send", "发送", "发送 Enter"), ("files", "文件", "选择文件"),
+                                   ("expand-paste", "展开", "展开 F4"), ("cancel", "取消", "取消 Ctrl+C")):
+            self.query_one("#" + name, Button).label = short if narrow else label
+        toggle = self.query_one("#toggle-sidebar", Button)
+        toggle.label = "收起" if enabled else "侧栏"
+        find = self.query_one("#find-output", Button)
+        find.label = "查找" if narrow or self.shortcuts.get("find_output") != ("ctrl+f",) else "查找 Ctrl+F"
+        if not narrow and self.shortcuts.get("toggle_sidebar") == ("ctrl+b",):
+            toggle.label = ("收起" if enabled else "侧栏") + " Ctrl+B"
+
+    def toggle_sidebar(self):
+        self._sidebar_override = not self.query_one("#sidebar").display
+        self._fit_workspace(self.size.width, self.size.height)
+
+    @on(Transcript.FollowingChanged)
+    def _update_output_controls(self):
+        view = self.query_one(Transcript)
+        self.query_one("#latest-output").display = view.display and not view.following
+        self.query_one("#find-output").display = view.display
+
+    def latest_output(self):
+        self.query_one(OutputSearch).dismiss_search(focus=False)
+        self.query_one(Transcript).show_latest()
+        self.action_focus_task()
+
+    def _reset_output(self):
+        self.transcript = ""
+        self._transcript_trimmed = False
+        self.query_one(OutputSearch).dismiss_search(focus=False)
+        self.query_one(Transcript).reset_view()
 
     def refresh_plan(self):
         if not self._ui_ready or self._unmounted or not self.is_running:
@@ -722,12 +831,15 @@ class SprigApp(App[int]):
         frame.load_text('')
         frame.display = False
         self.query_one('#transcript', TextArea).display = True
+        self._update_output_controls()
 
     def open_terminal_view(self, job_id):
         owner = self.tools.jobs
         frame = owner.terminal_frame(job_id)
         self._terminal_view = (owner, job_id)
+        self.query_one(OutputSearch).dismiss_search(focus=False)
         self.query_one('#transcript', TextArea).display = False
+        self._update_output_controls()
         self.query_one('#terminal-title', Static).display = True
         self.query_one('#terminal-frame', TextArea).display = True
         self.show_terminal_frame(frame)
@@ -775,14 +887,17 @@ class SprigApp(App[int]):
         previous = self.transcript[len(self.TRANSCRIPT_MARKER):] if self._transcript_trimmed else self.transcript
         combined = previous + text
         self._transcript_trimmed = self._transcript_trimmed or len(combined) > self.TRANSCRIPT_LIMIT
-        view = self.query_one("#transcript", TextArea)
+        view = self.query_one(Transcript)
+        shift = 0
         if self._transcript_trimmed:
+            shift = len(self.transcript) + len(text) - self.TRANSCRIPT_LIMIT
             self.transcript = self.TRANSCRIPT_MARKER + combined[-(self.TRANSCRIPT_LIMIT - len(self.TRANSCRIPT_MARKER)):]
-            view.load_text(self.transcript)
+            view.push_text(text, reset=self.transcript, shift=shift, marker_length=len(self.TRANSCRIPT_MARKER))
         else:
             self.transcript = combined
-            view.insert(text, location=view.document.end)
-        view.scroll_end(animate=False)
+            view.push_text(text)
+        if view.finding:
+            self.query_one(OutputSearch).refresh_matches(shift=shift)
 
     def flush_output(self):
         with self._output_condition:
@@ -826,7 +941,10 @@ class SprigApp(App[int]):
         self.event(f"[{event.sequence}] " + label)
 
     def set_state(self, text):
-        self.query_one("#state", Static).update(self.safe(text))
+        state = self.query_one("#state", Static)
+        value = self.safe(text)
+        state.update(value)
+        state.tooltip = Text(value)
 
     @property
     def last_status(self):
@@ -853,7 +971,8 @@ class SprigApp(App[int]):
         self.query_one("#reload-models", Button).disabled = busy or self.model_selection is None
         if not busy:
             self.query_one("#investigations", Static).display = False
-            self.action_focus_task()
+            if not self.query_one(OutputSearch).display:
+                self.action_focus_task()
 
     def request_ready(self):
         if self._ui_ready and not self._unmounted:
@@ -1585,6 +1704,9 @@ class SprigApp(App[int]):
             screen.set_focus(self.query_one("#task", TextArea))
 
     def action_submit(self):
+        if not isinstance(self.screen, ModalScreen) and self.query_one(OutputSearch).has_focus_within:
+            self.query_one(OutputSearch).jump(1)
+            return
         if isinstance(self.screen, QuestionScreen):
             self.screen.send_guidance()
         elif isinstance(self.screen, ConflictScreen):
@@ -1831,9 +1953,7 @@ class SprigApp(App[int]):
         self.query_one("#session-name", Input).value = self.session_name or ""
         self.refresh_plan()
         self.set_task_result(2, "已建立对话分支，工作区未回滚，尚未重新验收")
-        self.transcript = ""
-        self._transcript_trimmed = False
-        self.query_one("#transcript", TextArea).load_text("")
+        self._reset_output()
         self.append("已建立历史分支。工作区文件保持现状，" + ("接下来发送已确认的编辑请求。\n" if candidate.replaced else "下一次 Enter 才请求模型。\n"))
         self.show_history()
         result = {"forked": True, "session": self.session_name, "through_message": candidate.through,
@@ -1856,7 +1976,7 @@ class SprigApp(App[int]):
         latest_user = next((row for row in reversed(self.messages or []) if user_request(row)), {})
         self._draft_submission = pending_draft if pending_draft is not None and latest_user.get("content") == redact(pending_draft[2], self.config.secrets) else None
         self.query_one("#session-name", Input).value = self.session_name or ""
-        self.query_one("#context", Static).update(self._context_label())
+        self._refresh_context()
         self.refresh_plan()
         self.set_task_result(2, "模型已切换，尚未重新验收")
         self.event("模型已切换；下一次任务才请求目标模型，旧操作不重放")
@@ -2187,9 +2307,7 @@ class SprigApp(App[int]):
                 self.pending_tasks = []
                 self.recovered_inputs = self.store.loaded_inputs
                 self._input_retry = None
-                self.transcript = ""
-                self._transcript_trimmed = False
-                self.query_one("#transcript", TextArea).load_text("")
+                self._reset_output()
                 self.append("已恢复本地会话。输入新任务或点击继续。\n")
                 self.show_history()
                 if self.recovered_inputs["pending"]:
@@ -2228,9 +2346,7 @@ class SprigApp(App[int]):
             self.recovered_inputs = input_state()
             self._input_retry = None
             self.query_one("#session-name", Input).value = ""
-            self.transcript = ""
-            self._transcript_trimmed = False
-            self.query_one("#transcript", TextArea).load_text("")
+            self._reset_output()
             self.set_task_result(2, "新对话，尚未运行任务")
             self.set_state("就绪")
             self.append("新对话已就绪；工作区和已保存会话保留。修改备份仍可查看。\n")
@@ -2244,7 +2360,10 @@ class SprigApp(App[int]):
         if isinstance(self.screen, ModalScreen):
             if action in {"cancel", "quit"}:
                 (self.action_cancel if action == "cancel" else self.action_quit)()
-            return
+                return
+            # A priority app binding otherwise consumes the key even when
+            # it does nothing. Let the modal handle its own keys (e.g. Ctrl+F).
+            raise SkipAction
         if action == "cancel":
             self.action_cancel()
         elif action == "quit":
@@ -2252,8 +2371,11 @@ class SprigApp(App[int]):
         elif action == "focus_input":
             self.action_focus_task()
         elif action == "toggle_sidebar":
-            sidebar = self.query_one("#sidebar")
-            sidebar.display = not sidebar.display
+            self.toggle_sidebar()
+        elif action == "find_output":
+            self.query_one(OutputSearch).open_search()
+        elif action == "latest_output":
+            self.latest_output()
         elif action == "help":
             self.slash_command("/help")
         elif action == "new_conversation" and not self.busy:
@@ -2515,7 +2637,7 @@ class SprigApp(App[int]):
         if command == "/keys":
             self.append("\n[快捷键] Enter 发送；Shift+Enter / Ctrl+J 换行；F4 展开粘贴；Ctrl+G 外部编辑；Ctrl+C 取消；Ctrl+Q 退出；Ctrl+L 输入。审批默认拒绝。\n"
                         + ("最近模型 " + " / ".join(self.model_keys) + "，仍需确认。\n" if self.model_keys else "")
-                        + json.dumps(dict(self.config.tui_keybindings), ensure_ascii=False, indent=2) + "\n")
+                        + json.dumps(self.shortcuts, ensure_ascii=False, indent=2) + "\n")
             return
         if command == "/files":
             self.open_picker()
@@ -2910,6 +3032,12 @@ class SprigApp(App[int]):
             return
         if identity == "send":
             self.action_submit()
+        elif identity == "toggle-sidebar":
+            self.toggle_sidebar()
+        elif identity == "find-output":
+            self.query_one(OutputSearch).open_search()
+        elif identity == "latest-output":
+            self.latest_output()
         elif identity == "files":
             self.open_picker()
         elif identity == "expand-paste":

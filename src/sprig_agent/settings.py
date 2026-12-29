@@ -91,6 +91,8 @@ enabled = false # opt-in public HTTP(S) documents; every fetch needs fresh appro
 # [tui.keybindings]
 # help = ["f1"]
 # toggle_sidebar = ["ctrl+b"]
+# find_output = ["ctrl+f"]
+# latest_output = ["alt+end"]
 
 # Optional reusable task text; /review ARGUMENTS sends an ordinary task.
 # [prompts.review]
