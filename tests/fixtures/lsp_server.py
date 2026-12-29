@@ -98,6 +98,8 @@ while True:
             capabilities.pop("workspaceSymbolProvider")
         if active == "no_rename":
             capabilities.pop("renameProvider")
+        if (state / "format.json").exists() and active != "no_format":
+            capabilities.update(documentFormattingProvider=True, documentRangeFormattingProvider={})
         if active == 'no_code_actions':
             capabilities.pop('codeActionProvider')
         if (state / "hierarchy.json").exists() and active != "no_hierarchy":
@@ -174,6 +176,8 @@ while True:
                 result = []
         elif method == "textDocument/prepareRename":
             result = None if active == 'rename_prepare_null' else {"range":span(),"placeholder":"symbol"}
+        elif method in ("textDocument/formatting", "textDocument/rangeFormatting"):
+            result = json.loads((state / "format.json").read_text(encoding="utf-8"))
         elif method == "textDocument/rename":
             rename_file=state/'rename.json'
             result=json.loads(rename_file.read_text(encoding='utf-8')) if rename_file.exists() else None

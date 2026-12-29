@@ -37,6 +37,8 @@ TUI 和 `--chat` 均提供本地入口，不请求模型：
 /lsp symbols cpp "src/main.cpp"
 /lsp workspace_symbols cpp "choose"
 /lsp diagnostics cpp "src/main.cpp"
+/lsp format cpp "src/main.cpp" --tab-size 2
+/lsp format cpp "src/main.cpp" 12 1 15 1 --tabs --tab-size 4
 /lsp rename cpp "src/main.cpp" 12 8 "new_name"
 /lsp code_actions cpp "src/main.cpp" 12 8
 /lsp code_actions cpp "src/main.cpp" 12 1 14 8
@@ -46,6 +48,14 @@ TUI 和 `--chat` 均提供本地入口，不请求模型：
 ```
 
 行、列均从 1 开始，列按 Unicode 字符计算；内部协商 UTF-16 并处理代理对和 CR/LF 换行。模型工具 `lsp` 提供相同操作，三种模型协议共用后端；文件查询可以省略 server，只有后缀恰好匹配一个启用服务器时才自动选择。工作区查询必须明确 server 和 query，不接受 path 或行列。默认无服务器时不向模型提供该工具。
+
+## 审阅格式化建议
+
+在 TUI 或 chat 输入 `/lsp format cpp "src/main.cpp" --tab-size 2`，按 Enter 后核对服务器和将同步的完整文档。第一步批准只允许请求建议。收到结果后 Sprig 会关闭这个服务器，再单独展示文件差异供批准。已经符合格式的文件不弹写入窗口。可以用 `/undo` 撤销最近一次写入。配置的语言服务器以当前用户身份运行，可能独立读取文件或产生副作用，只使用可信的本地安装和项目。
+
+若只希望格式化第 12 至 14 行，在文件名之后加上 `12 1 15 1`，即第 12 行第一个字符至第 15 行开头，结束位置不计入。范围必须非空。在选区外有修改或在排除的末端有插入时，整份提案都会被拒绝。一些服务器会扩展到整个语句或函数，此时可检查后明确扩大选区。缩进默认建议四个空格，`--tab-size` 可选 1 到 16，`--tabs` 建议使用制表符，项目格式配置可能影响最终结果。
+
+Sprig 按 [LSP 3.17 整个文档格式化](https://github.com/microsoft/language-server-protocol/blob/f0e04f524315ea1e9d431437c6a566abdc1b59cb/_specifications/lsp/3.17/language/formatting.md)和[范围格式化](https://github.com/microsoft/language-server-protocol/blob/f0e04f524315ea1e9d431437c6a566abdc1b59cb/_specifications/lsp/3.17/language/rangeFormatting.md)两项能力分别协商。仅接受当前同步文档上的普通文本编辑，最多 512 个，拒绝重叠、无效 UTF-16 位置和 BOM 变化。格式化结果不提供独立文档版本，Sprig 绑定请求前的内容摘要，拒绝过期提案。写入走一般批次预检和批准流程。模型发起的改动会进入已启用的编辑后检查，格式化本身不代表验收通过。
 
 ## 追踪一次调用
 
@@ -102,7 +112,7 @@ uv run --locked python scripts/verify-lsp-calls.py --clangd (Get-Command clangd)
 
 支持静态 pull diagnostics，以及版本匹配的 push diagnostics。过期版本丢弃；无版本报告标明 version_confirmed=false。没有收到报告会标为未知或超时，不能把缺少诊断当作检查通过。诊断及服务器说明都是外部数据，不能代替 Sprig 的固定验收命令。
 
-客户端主动请求的[跨文件符号重命名](lsp-rename.md)在计算提案后关闭服务器，再逐文件批准完整差异并复用普通编辑的备份与版本门禁。[代码操作](lsp-code-actions.md)先结合当前诊断列出普通文本修复/重构提案，选中后重新批准，支持同一连接的延迟解析，再关闭服务器并逐文件审阅。服务器请求的编辑、命令和动态注册均拒绝；workspace/configuration 只返回空值，progress/create 返回空响应。结果中的 Markdown、命令、链接和数据字段均不执行。没有 formatting、executeCommand、动态能力注册、工作区文件监视、调用层级和延迟符号解析；服务要求这些能力时可能不可用。尚无语义检索数据库或完整调用图。
+客户端主动请求的[跨文件符号重命名](lsp-rename.md)在计算提案后关闭服务器，再逐文件批准完整差异并复用普通编辑的备份与版本门禁。[代码操作](lsp-code-actions.md)先结合当前诊断列出普通文本修复/重构提案，选中后重新批准，支持同一连接的延迟解析，再关闭服务器并逐文件审阅。服务器请求的编辑、命令和动态注册均拒绝；workspace/configuration 只返回空值，progress/create 返回空响应。结果中的 Markdown、命令、链接和数据字段均不执行。暂不支持 executeCommand、动态能力注册、工作区文件监视和延迟符号解析。服务要求这些能力时可能不可用。尚无语义检索数据库或完整调用图。
 
 ## 限额、取消和恢复
 

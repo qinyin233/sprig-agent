@@ -2434,6 +2434,7 @@ class SprigApp(App[int]):
                         "/lsp call_hierarchy SERVER PATH 行 列 查看候选\n"
                         "/lsp incoming_calls|outgoing_calls SERVER PATH 行 列 [TARGET_ID] 查询调用方或被调用方\n"
                         "/lsp rename SERVER PATH 行 列 新名称（计算后逐文件批准；可撤销）\n"
+                        "/lsp format SERVER PATH [起始行 起始列 结束行 结束列] [--tabs] [--tab-size N] 格式化，单独审阅差异\n"
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
                         "/add --tail 30 日志路径 或 /add --lines 5 10 文件路径；只在本轮使用请按 @关键词#-30 加 Tab。\n"

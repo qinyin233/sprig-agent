@@ -257,10 +257,11 @@ class Agent:
         if isinstance(tools, Tools) and config.lsp_servers and config.model_tool_enabled("lsp") and config.tool_enabled("read_file") and not config.read_only:
             lsp_schema=copy.deepcopy(LSP_SCHEMA)
             if not config.tool_enabled('edit_file'):
-                lsp_schema['function']['parameters']['properties']['action']['enum'].remove('rename')
-                lsp_schema['function']['parameters']['properties']['action']['enum'].remove('apply_code_action')
-                lsp_schema['function']['parameters']['properties'].pop('new_name')
-                lsp_schema['function']['parameters']['properties'].pop('action_id')
+                properties = lsp_schema["function"]["parameters"]["properties"]
+                for action in ("rename", "format", "apply_code_action"):
+                    properties["action"]["enum"].remove(action)
+                for field in ("new_name", "tab_size", "insert_spaces", "action_id"):
+                    properties.pop(field)
                 lsp_schema['function']['description']='Approved configured language-server queries only; file editing disabled. 1-based Unicode positions. result_id+offset pages cached observations.'
             self.schemas.append(lsp_schema)
         self._job_notified = set()
@@ -3082,7 +3083,7 @@ class Agent:
                             self.references.observed = [row for row in self.references.observed
                                                         if row["path"] in selected and row["path"] != arguments.get("destination")]
                     file_change = (name in {"edit_file", "edit_lines", "file_action"}
-                                   or name == "lsp" and result.get("action") in {"rename", "apply_code_action"})
+                                   or name == "lsp" and result.get("action") in {"rename", "apply_code_action", "format"})
                     command_change = name == "run" and result.get("command_changes", {}).get("recorded", 0) > 0
                     if (name == "patch_files" and type(result.get("changed_files")) is int
                             and result["changed_files"] > 0 and not result.get("outcome")):

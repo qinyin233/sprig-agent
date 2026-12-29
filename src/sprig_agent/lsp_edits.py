@@ -5,9 +5,9 @@ from .edit_batch import path_key
 from .lsp_client import LspError
 
 
-def replacement(text, edits, check):
+def replacement(text, edits, check, *, selection=None):
     if not isinstance(edits, list) or len(edits) > 512:
-        raise LspError('LSP rename edits must be an array of at most 512 text edits')
+        raise LspError('LSP edits must be an array of at most 512 text edits')
     starts, ends, previous = [0], [], 0
     for match in re.finditer(r'\r\n|\r|\n', text):
         check()
@@ -17,37 +17,41 @@ def replacement(text, edits, check):
         if (not isinstance(point, dict) or set(point) != {'line', 'character'}
                 or type(point['line']) is not int or type(point['character']) is not int
                 or not 0 <= point['line'] < len(starts) or point['character'] < 0):
-            raise LspError('invalid LSP rename position')
+            raise LspError('invalid LSP edit position')
         line = text[starts[point['line']]:ends[point['line']]].encode('utf-16-le')
         if point['character'] * 2 > len(line):
-            raise LspError('LSP rename position exceeds the current line; no clamping')
+            raise LspError('LSP edit position exceeds the current line; no clamping')
         try:
             return starts[point['line']] + len(line[:point['character'] * 2].decode('utf-16-le'))
         except UnicodeError:
-            raise LspError('LSP rename range splits a UTF-16 surrogate pair') from None
+            raise LspError('LSP edit range splits a UTF-16 surrogate pair') from None
+    if selection is not None:
+        lower, upper = offset(selection["start"]), offset(selection["end"])
     spans = []
     for index, edit in enumerate(edits):
         check()
         if (not isinstance(edit, dict) or set(edit) != {'range', 'newText'} or not isinstance(edit['newText'], str)
                 or not isinstance(edit['range'], dict) or set(edit['range']) != {'start', 'end'}):
-            raise LspError('LSP rename accepts plain text edits only; annotations and commands are unsupported')
+            raise LspError('LSP accepts plain text edits only; annotations and commands are unsupported')
         start, stop = offset(edit['range']['start']), offset(edit['range']['end'])
         if stop < start:
-            raise LspError('LSP rename range is reversed')
+            raise LspError('LSP edit range is reversed')
+        if selection is not None and (start < lower or start >= upper or stop > upper):
+            raise LspError('LSP format would modify text outside the requested range')
         spans.append((start, stop, index, edit['newText']))
     spans.sort(key=lambda row:(row[0], row[1], row[2]))
     chunks = []
     for start, stop, _, new in spans:
         check()
         if start < previous:
-            raise LspError('LSP rename text edits overlap')
+            raise LspError('LSP text edits overlap')
         chunks.extend((text[previous:start],new));previous=stop
     chunks.append(text[previous:])
     after=''.join(chunks)
     if len(after.encode('utf-8')) > 512*1024 or '\0' in after:
-        raise LspError('LSP rename result exceeds 512 KiB or contains binary text')
+        raise LspError('LSP edit result exceeds 512 KiB or contains binary text')
     if text.startswith('\ufeff') != after.startswith('\ufeff'):
-        raise LspError('LSP rename must preserve the UTF-8 BOM')
+        raise LspError('LSP edits must preserve the UTF-8 BOM')
     return after
 
 

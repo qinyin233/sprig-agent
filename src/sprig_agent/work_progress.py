@@ -42,7 +42,7 @@ class WorkSummary:
 
 def _edit(name, arguments):
     return name in FILE_CHANGES or (name == "lsp" and isinstance(arguments, dict)
-                                    and arguments.get("action") in ("rename", "apply_code_action"))
+                                    and arguments.get("action") in ("rename", "apply_code_action", "format"))
 
 
 def _confirmed_change(result):

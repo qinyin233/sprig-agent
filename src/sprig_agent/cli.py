@@ -311,6 +311,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 from .prompt_templates import prompt_catalog
                 emit(json.dumps(prompt_catalog(agent.config, int(task[9:].strip()) if task[9:].strip() else 0), ensure_ascii=False))
             elif task == "/help":
+                emit("/lsp format SERVER PATH [LINE COLUMN END_LINE END_COLUMN] [--tabs] [--tab-size N] requests a formatting proposal. Review the full diff separately.")
                 emit("/investigate [--path DIR | --resume ID] [--requests N] QUESTION [--also ...] runs separately approved read-only investigations. Reports stay local.")
                 emit("/investigations [list [OFFSET] | show ID | verify ID] reviews completed reports and compares source fingerprints locally. It cannot verify model claims.")
                 emit("/investigations share ID attaches one private report for the next request after approval.")

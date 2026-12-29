@@ -23,10 +23,10 @@ METHODS = {"definition": ("textDocument/definition", "definitionProvider"),
            "symbols": ("textDocument/documentSymbol", "documentSymbolProvider"),
            **{action: ("textDocument/prepareCallHierarchy", "callHierarchyProvider") for action in CALL_ACTIONS}}
 LSP_SCHEMA = {"type": "function", "function": {"name": "lsp",
-    "description": "Approved configured language servers; 1-based Unicode positions. rename and apply_code_action require separate per-file diff approvals, versions and undo. code_actions lists proposals for path/position or end_line/end_column range; apply_code_action uses action_id only, never server commands. workspace_symbols: server+query. result_id+offset pages observations, never replays edits.",
+    "description": "Approved configured language servers; 1-based Unicode positions. rename, format and apply_code_action require separate per-file diff approvals, versions and undo. format uses path and optional line,column,end_line,end_column (exclusive), default 4 spaces. code_actions lists proposals for path/position or range; apply_code_action uses action_id only, never server commands. workspace_symbols: server+query. result_id+offset pages observations.",
     "parameters": {"type": "object", "properties": {
         "action": {"enum": ["status", "definition", "references", "implementation", "hover", *CALL_ACTIONS,
-                            "symbols", "workspace_symbols", "diagnostics", "rename", "code_actions",
+                            "symbols", "workspace_symbols", "diagnostics", "rename", "format", "code_actions",
                             "apply_code_action", "disconnect", "result"]},
         "server": {"type": "string", "maxLength": 64}, "path": {"type": "string", "maxLength": 4096},
         "target_id": {"type": "string", "pattern": "^call-[a-f0-9]{24}$",
@@ -37,6 +37,8 @@ LSP_SCHEMA = {"type": "function", "function": {"name": "lsp",
         "column": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "end_line": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "end_column": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "tab_size": {"type": "integer", "minimum": 1, "maximum": 16},
+        "insert_spaces": {"type": "boolean"},
         "action_id": {"type": "string", "maxLength": 43},
         "result_id": {"type": "string", "maxLength": 40}, "offset": {"type": "integer", "minimum": 0, "maximum": MAX_FRAME}},
         "required": ["action"], "additionalProperties": False}}}
@@ -90,11 +92,13 @@ def _range_on_lines(lines, value):
 
 
 class LanguageServers:
-    def __init__(self, config, check, approve, prepare, document, apply_rename=None, apply_code_action=None):
+    def __init__(self, config, check, approve, prepare, document, apply_rename=None, apply_code_action=None,
+                 apply_format=None):
         self.config, self.check, self.approve = config, check, approve
         self.prepare, self.document = prepare, document
         self.apply_rename = apply_rename
         self.apply_code_action = apply_code_action
+        self.apply_format = apply_format
         from .lsp_actions import CodeActions
         self.code_actions = CodeActions(self)
         self.clients, self.results = {}, OrderedDict()
@@ -141,7 +145,7 @@ class LanguageServers:
         raise LspError('LSP file URI is outside the workspace')
 
     def control(self, action="status", server=None, path=None, line=None, column=None, query=None, result_id=None, offset=0, new_name=None,
-                end_line=None, end_column=None, action_id=None, target_id=None):
+                end_line=None, end_column=None, action_id=None, target_id=None, tab_size=None, insert_spaces=None):
         if not self.operation.acquire(blocking=False):
             raise LspError("another LSP operation is active; wait or cancel it")
         epoch = self.epoch
@@ -155,6 +159,21 @@ class LanguageServers:
             check()
             if not self.config.tool_enabled("lsp"):
                 raise LspError("LSP tool is disabled")
+            format_range = False
+            if action == "format":
+                if not self.config.tool_enabled("edit_file") or not callable(self.apply_format):
+                    raise LspError("LSP format requires enabled file editing")
+                if (tab_size is not None and (type(tab_size) is not int or not 1 <= tab_size <= 16)
+                        or insert_spaces is not None and type(insert_spaces) is not bool):
+                    raise LspError("format expects tab_size from 1 to 16 and boolean insert_spaces")
+                formatting = {"tabSize": 4 if tab_size is None else tab_size,
+                              "insertSpaces": True if insert_spaces is None else insert_spaces}
+                bounds = line, column, end_line, end_column
+                format_range = any(value is not None for value in bounds)
+                if format_range and not all(type(value) is int for value in bounds):
+                    raise LspError("format a complete file or supply line, column, end_line and end_column")
+            elif tab_size is not None or insert_spaces is not None:
+                raise LspError("tab_size and insert_spaces are only valid for format")
             if target_id is not None and (not CALL_ACTIONS.get(action) or not isinstance(target_id, str)
                                           or not re.fullmatch(r"call-[a-f0-9]{24}", target_id)):
                 raise LspError("target_id requires incoming_calls or outgoing_calls and a returned call target")
@@ -164,8 +183,8 @@ class LanguageServers:
                 if self.config.read_only or not self.config.tool_enabled('read_file') or self.config.max_output < 1024:
                     raise LspError('applying code actions requires writable mode, read_file and max_output >= 1024')
                 return self.code_actions.apply(action_id, check, scope)
-            if action_id is not None or action != 'code_actions' and (end_line is not None or end_column is not None):
-                raise LspError('action_id is only valid for apply_code_action; range end is only valid for code_actions')
+            if action_id is not None or action not in ('code_actions', 'format') and (end_line is not None or end_column is not None):
+                raise LspError('action_id is only valid for apply_code_action; range end needs code_actions or format')
             if action == 'rename':
                 if not self.config.tool_enabled('edit_file') or not callable(self.apply_rename):
                     raise LspError('LSP rename requires enabled file editing')
@@ -184,7 +203,7 @@ class LanguageServers:
                     raise LspError("LSP result accepts only result_id and offset")
                 return self._page(result_id, offset, check)
             workspace = action == "workspace_symbols"
-            if result_id is not None or offset or action not in {*METHODS, "diagnostics", "disconnect", "workspace_symbols", "rename", "code_actions"}:
+            if result_id is not None or offset or action not in {*METHODS, "diagnostics", "disconnect", "workspace_symbols", "rename", "format", "code_actions"}:
                 raise LspError("invalid LSP action or query parameters")
             if workspace:
                 if not isinstance(server, str) or any(value is not None for value in (path, line, column)):
@@ -228,14 +247,16 @@ class LanguageServers:
                 raise LspError("file suffix is not declared for the selected language server")
             primary = None if workspace else self.document(path)
             positioned = action in {"definition", "references", "implementation", "hover", "rename", "code_actions", *CALL_ACTIONS}
-            point = position(primary["text"], line, column) if positioned else None
+            point = position(primary["text"], line, column) if positioned or format_range else None
             selection = None
-            if action == 'code_actions':
+            if action == 'code_actions' or format_range:
                 if (end_line is None) != (end_column is None):
                     raise LspError('code_actions requires both end_line and end_column or neither')
                 stop = point if end_line is None else position(primary['text'], end_line, end_column)
                 selection = {'start': point, 'end': stop}
                 location_range(primary['text'], selection)
+                if format_range and point == stop:
+                    raise LspError("format range must not be empty")
             if point is None and (line is not None or column is not None):
                 raise LspError("this LSP operation does not use line/column")
             preparation = scope.enter_context(self.prepare(selected.process_config()))
@@ -282,6 +303,9 @@ class LanguageServers:
                     + "\nExternal server has current-user filesystem/network authority; NOT an OS sandbox and may act before queries or while idle."
                     + ("\nRename new_name: "+json.dumps(new_name,ensure_ascii=False)+". Compute a text-edit proposal; each file needs a separate full-diff approval. Unversioned targets bind current bytes after the response, not a proven server-index snapshot. Server closes before file approvals."
                        if action=='rename' else
+                       "\nFormat options: " + json.dumps(formatting) +
+                       ". Sprig accepts only plain edits to this target. Server closes before a separate full-diff approval."
+                       if action=='format' else
                        '\nSelection: '+json.dumps(selection)+'. Refresh bounded file diagnostics and list plain-edit proposals. Optional resolve needs later fresh selection approval; no writes or commands now.'
                        if action=='code_actions' else
                        call_approval(action, target_id) if action in CALL_ACTIONS else "\nSemantic observations only.")
@@ -307,7 +331,11 @@ class LanguageServers:
                 for document in prepared.values():
                     client.sync(document, suffixes.get(Path(document["path"]).suffix.lower(), "plaintext"), budget)
                 params = {"query": query} if workspace else {"textDocument": {"uri": primary["uri"]}}
-                if point is not None and action != 'code_actions':
+                if action == 'format':
+                    params["options"] = formatting
+                    if format_range:
+                        params["range"] = selection
+                elif point is not None and action != 'code_actions':
                     params["position"] = point
                 if action == 'code_actions':
                     params.update(range=selection, context={'diagnostics': [], 'triggerKind': 1})
@@ -317,6 +345,8 @@ class LanguageServers:
                     raw = client.diagnostic_report(primary['uri'], budget)
                 else:
                     method, capability = (("workspace/symbol", "workspaceSymbolProvider") if workspace else
+                        ("textDocument/rangeFormatting", "documentRangeFormattingProvider") if format_range else
+                        ("textDocument/formatting", "documentFormattingProvider") if action == "format" else
                         ("textDocument/rename","renameProvider") if action=='rename' else
                         ('textDocument/codeAction','codeActionProvider') if action=='code_actions' else METHODS[action])
                     provider = client.capabilities.get(capability)
@@ -347,9 +377,18 @@ class LanguageServers:
                 for document in prepared.values():
                     if self.document(document["path"])["sha256"] != document["sha256"]:
                         raise LspError("LSP source changed during the query; stale results discarded")
-                if action=='rename':
-                    from .lsp_edits import prepare as prepare_edits
-                    plans=prepare_edits(raw,self.path_from_uri,self.document,client.documents,budget.check)
+                if action in ('rename', 'format'):
+                    from .lsp_edits import prepare as prepare_edits, replacement
+                    if action == 'format':
+                        # Both formatting RPCs return plain TextEdit[], never WorkspaceEdit.
+                        # Bind even a whole-document replacement to the original snapshot.
+                        after = (primary["text"] if raw is None else
+                                 replacement(primary["text"], raw, budget.check, selection=selection))
+                        plans = [{"document": primary, "after": after, "version_confirmed": False}]
+                        apply = self.apply_format
+                    else:
+                        plans = prepare_edits(raw, self.path_from_uri, self.document, client.documents, budget.check)
+                        apply = self.apply_rename
                     budget.check()
                     with self.lock:
                         client.close()
@@ -361,7 +400,7 @@ class LanguageServers:
                         client.check_directory()
 
                     application_guard()
-                    return self.apply_rename(plans, application_guard)
+                    return apply(plans, application_guard)
                 if action == 'code_actions':
                     value, paths = self.code_actions.catalog(raw, selected, client, prepared, budget.check)
                     value['diagnostics_context'] = diagnostic_context
@@ -595,6 +634,25 @@ def local_arguments(text):
         return {"action": parts[0], "server": parts[1], "query": parts[2]}
     if parts[0]=='rename' and len(parts)==6:
         return {'action':'rename','server':parts[1],'path':parts[2],'line':int(parts[3]),'column':int(parts[4]),'new_name':parts[5]}
+    if parts[0] == "format" and len(parts) >= 3:
+        args = {"action": "format", "server": parts[1], "path": parts[2]}
+        rest = parts[3:]
+        if rest and not rest[0].startswith("--"):
+            if len(rest) < 4 or not all(re.fullmatch(r"[1-9][0-9]{0,6}", value) for value in rest[:4]):
+                raise LspError("format needs four positive 1-based range coordinates")
+            args.update(zip(("line", "column", "end_line", "end_column"), map(int, rest[:4])))
+            rest = rest[4:]
+        while rest:
+            if rest[0] == "--tabs" and "insert_spaces" not in args:
+                args["insert_spaces"] = False
+                rest = rest[1:]
+            elif (rest[0] == "--tab-size" and "tab_size" not in args and len(rest) >= 2
+                  and re.fullmatch(r"[1-9]|1[0-6]", rest[1])):
+                args["tab_size"] = int(rest[1])
+                rest = rest[2:]
+            else:
+                raise LspError("Use /lsp format SERVER PATH [LINE COLUMN END_LINE END_COLUMN] [--tabs] [--tab-size 1-16]")
+        return args
     if parts[0] == 'apply_code_action' and len(parts) == 2:
         return {'action': parts[0], 'action_id': parts[1]}
     if parts[0] == 'code_actions' and len(parts) in (5, 7):

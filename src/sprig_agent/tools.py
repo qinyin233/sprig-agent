@@ -268,7 +268,7 @@ class Tools:
         self.web = WebFetcher(config, self._check_mcp, self.request_approval)
         self.jobs = Jobs(config, self._check_mcp)
         self.lsp_manager = LanguageServers(config, self._check_mcp, self.request_approval, self._prepare_stdio_process,
-                                           self._lsp_document, self._lsp_rename, self._lsp_code_action)
+                                           self._lsp_document, self._lsp_rename, self._lsp_code_action, self._lsp_format)
         self._jobs_revision = self.jobs.revision
 
     def _check_mcp(self):
@@ -889,8 +889,11 @@ class Tools:
     def _lsp_code_action(self, plans, guard):
         return self._lsp_text_edits(plans, guard, 'apply_code_action')
 
+    def _lsp_format(self, plans, guard):
+        return self._lsp_text_edits(plans, guard, 'format')
+
     def _lsp_text_edits(self, plans, guard, action):
-        label = 'rename' if action == 'rename' else 'code action'
+        label = 'code action' if action == 'apply_code_action' else action
         requests=[]
         for plan in plans:
             doc=plan['document']
