@@ -39,6 +39,62 @@ class ChangeReviewTuiTests(unittest.IsolatedAsyncioTestCase):
         await self.until(pilot, lambda: not app.busy and isinstance(app.screen, ChangeReviewScreen))
         return app.screen
 
+    async def test_selected_repair_requires_separate_approval_and_preserves_draft(self):
+        from tests.test_import_review import BEFORE, AFTER, FIRST, PREFIX
+        provider = ui.ScriptedProvider([])
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            self.seed(app, BEFORE, AFTER, 'api.py')
+            self.seed(app, path='other')
+            main = app.query_one('#task', TaskInput)
+            main.load_text('unsent')
+            original = copy.deepcopy(app.messages)
+            await self.click(pilot, '#review-changes')
+            screen = await self.opened(app, pilot)
+            self.assertTrue(screen.query_one('#review-repair').disabled)
+            records = screen.query_one('#review-records', OptionList)
+            records.focus()
+            await pilot.press('up', 'enter')
+            await self.until(pilot, lambda: not app.busy and screen.view and screen.view['path'] == 'api.py')
+            self.assertFalse(screen.query_one('#review-repair').disabled)
+            records.focus()
+            await pilot.press('down', 'alt+r')
+            self.assertIs(app.screen, screen)
+            self.assertTrue(screen.query_one('#review-repair').disabled)
+            await pilot.press('up')
+            await self.click(pilot, '#review-repair')
+            await self.until(pilot, lambda: isinstance(app.screen, ui.ApprovalScreen))
+            self.assertEqual((self.root / 'api.py').read_bytes(), AFTER.encode())
+            await self.click(pilot, '#approve')
+            await self.until(pilot, lambda: not app.busy)
+            self.assertEqual((self.root / 'api.py').read_bytes(), AFTER.replace(PREFIX, PREFIX + FIRST).encode())
+            self.assertEqual((self.root / 'other').read_bytes(), b'new\n')
+            self.assertEqual(main.text, 'unsent')
+            self.assertEqual(provider.calls, [])
+            self.assertEqual(original, app.messages[:-1])
+            self.assertEqual(app.messages[-1]['sprig_origin'], 'application')
+            self.assertIn('acceptance results are stale', app.messages[-1]['content'])
+            self.assertNotIn('PrivateOld', app.messages[-1]['content'])
+
+    async def test_shortcut_cannot_repair_a_pending_or_stale_selection(self):
+        from tests.test_import_review import BEFORE, AFTER
+        provider = ui.ScriptedProvider([])
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            self.seed(app, BEFORE, AFTER, 'api.py')
+            await self.send_text(pilot, '/changes review')
+            screen = await self.opened(app, pilot)
+            with patch.object(app.tools, 'approve', side_effect=self.fail) as approve:
+                with patch.object(app, 'has_pending_requirements', return_value=True):
+                    await pilot.press('alt+r')
+                    self.assertIs(app.screen, screen)
+                (self.root / 'api.py').write_bytes(b'# external change\n')
+                await pilot.press('alt+r')
+                await self.until(pilot, lambda: app.screen is not screen and not app.busy)
+                approve.assert_not_called()
+            self.assertEqual((self.root / 'api.py').read_bytes(), b'# external change\n')
+            self.assertEqual(provider.calls, [])
+
     async def test_sidebar_review_and_close_keep_main_draft_files_pastes_history_and_status(self):
         provider = ui.ScriptedProvider([])
         app = self.app(provider)

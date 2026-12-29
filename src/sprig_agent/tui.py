@@ -25,6 +25,7 @@ from .input_inbox import (InputInbox, UserInput, InputChanged, input_state, inpu
 from .input_inbox import delivered_inputs, queue_command
 from .investigation_controls import lines as investigation_lines
 from .changes import ChangeError, ChangeHistory
+from .change_receipts import RECORD_ID
 from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
 from .attachments import attachment_argument, attachment_query, selection as file_selection
@@ -1670,8 +1671,14 @@ class SprigApp(App[int]):
         def closed(selection):
             if self._change_review_screen is screen:
                 self._change_review_screen = None
-                if selection and screen.turn is not None and not self._closed and not self._unmounted:
+                if not selection or self._closed or self._unmounted:
+                    return
+                if screen.turn is not None:
                     self.restore_turn(selection)
+                elif (screen.requirement is None and screen.view and screen.view.get("repair_available")
+                      and selection == {"action": "repair", "target": screen.view["id"]}
+                      and not self.busy and not self.config.read_only and not self.has_pending_requirements()):
+                    self.start(local=("repair", {"target": selection["target"]}))
         self.push_screen(screen, closed)
 
     def show_conflicts(self, path, page, screen=None):
@@ -2406,7 +2413,7 @@ class SprigApp(App[int]):
                         "/history 消息编号 [字符偏移]（本地分页原文，系统提示与推理元数据不展示）\n"
                         "/history search [--role 角色] [--before 编号] 关键词（从新到旧查本地对话）\n"
                         "/changes /undo /redo /undo-batch /redo-batch /discard-history /sessions /prune [--dry-run]\n"
-                        "/repair 从最近一次 Python 编辑恢复误删的导入、父类初始化调用或末尾返回行。逐次批准，用 /verify 复验。\n"
+                        "/repair 补回 Python 导入、导出、父类初始化或末尾返回行。/changes repair ID 可指定某个文件的最后一条修改，批准后用 /verify 复验。\n"
                         "/changes repair-import 检查最后一批 Python 编辑，审阅同目录模块的缺失导入。\n"
                         "/resolve 文件路径 逐块审阅文本冲突。数字键选择，Ctrl+Enter 查看差异，批准后写入，不暂存。\n"
                         "/undo-to ID 撤销至记录之前；/redo-to ID 重做到该记录；逐文件批准。\n"
@@ -2572,11 +2579,16 @@ class SprigApp(App[int]):
             self.append("\n[配置中的模型；未联网]\n" + json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
             return
         if command == "/changes" and argument:
-            if argument == "repair-import":
+            if argument == "repair-import" or argument.split()[:1] == ["repair"]:
+                parts = argument.split()
                 if self.busy or self.config.read_only:
-                    self.notify("请在空闲且可写时申请修复导入", severity="warning")
-                else:
+                    self.notify("请在空闲且可写时申请文件修复", severity="warning")
+                elif argument == "repair-import":
                     self.start(local=("repair", {"target": "import"}))
+                elif len(parts) != 2 or not RECORD_ID.fullmatch(parts[1]):
+                    self.notify("请用 /changes repair ID，完整的修改 ID 可从 /changes 获取", severity="warning")
+                else:
+                    self.start(local=("repair", {"target": parts[1]}))
                 return
             try:
                 self.choose_change_review(*review_command(argument))

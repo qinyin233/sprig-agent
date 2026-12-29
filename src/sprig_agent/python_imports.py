@@ -11,20 +11,35 @@ _IMPLICIT = frozenset({"__file__", "__class__", "__annotations__", "__cached__",
                        "__builtins__", "__package__", "__loader__", "__spec__"})
 
 
-def module_imports(tree, check_cancelled):
-    result = {}
+def _module_imports(tree, check_cancelled):
+    """An explicit same-name alias can publish a binding with no internal uses."""
+    result, exports, duplicates, block = {}, {}, {}, {}
+    total = 0
     for node in tree.body:
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            block.clear()
             continue
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            block.clear()
             continue
+        source = (node.level, node.module) if isinstance(node, ast.ImportFrom) else None
         for alias in node.names:
             check_cancelled()
-            if alias.name == "*" or len(result) >= MAX_IMPORTS:
+            total += 1
+            if alias.name == "*" or total > MAX_IMPORTS:
                 return None
             name = alias.asname or alias.name.partition(".")[0]
+            identity = source, alias.name, name
+            if identity in block:
+                duplicates.setdefault(identity, []).append((block[identity], alias.lineno))
+            else:
+                block[identity] = alias.lineno
+            if name in result:
+                exports.pop(name, None)
+            elif alias.name == alias.asname and not name.startswith("_"):
+                exports[name] = alias.lineno
             result[name] = alias.lineno
-    return result
+    return result, exports, duplicates
 
 
 @dataclass(eq=False, slots=True)
@@ -39,9 +54,9 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _SCOPED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, *_COMPREHENSIONS)
 
 
-def _runtime_nodes(tree, check_cancelled):
+def _runtime_nodes(tree, check_cancelled, module=None):
     """Track lexical bindings, skipping annotations and positive type-checking guards."""
-    pending = [(tree, _Scope(), None)]
+    pending = [(tree, module if module is not None else _Scope(), None)]
     for index in range(MAX_NODES):
         if not pending:
             return
@@ -97,7 +112,8 @@ def _unbound(tree, check_cancelled):
     """One use per name. Keep neither syntax trees nor scope objects in the result."""
     loads = []
     calls = set()
-    for node, scope in _runtime_nodes(tree, check_cancelled):
+    module = _Scope()
+    for node, scope in _runtime_nodes(tree, check_cancelled, module):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             calls.add(node.func)
         if isinstance(node, (ast.Global, ast.Nonlocal)):
@@ -131,21 +147,65 @@ def _unbound(tree, check_cancelled):
             scope = scope.parent
         else:
             uses[name] = min(uses.get(name, position), position)
-    return uses
+    return uses, module.bound
+
+
+def _lazy_exports(tree, bindings, imports, check_cancelled):
+    """Recognize only a short list of literal cases ending in raise AttributeError."""
+    if "__getattr__" not in bindings:
+        return frozenset()
+    definitions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "__getattr__"]
+    if "__getattr__" in imports or len(definitions) != 1:
+        return None
+    func, = definitions
+    args = func.args
+    positional = args.posonlyargs + args.args
+    if (func.decorator_list or len(positional) != 1 or args.vararg or args.kwarg or args.kwonlyargs
+            or len(func.body) > 64):
+        return None
+    name = positional[0].arg
+    end = func.body[-1]
+    if (not isinstance(end, ast.Raise) or not isinstance(end.exc, ast.Call)
+            or not isinstance(end.exc.func, ast.Name) or end.exc.func.id != "AttributeError"
+            or len(end.exc.args) != 1 or not isinstance(end.exc.args[0], ast.Name) or end.exc.args[0].id != name):
+        return None
+    cases = set()
+    for row in func.body[:-1]:
+        check_cancelled()
+        if isinstance(row, (ast.Import, ast.ImportFrom)):
+            if any(alias.name == "*" or _binding(alias) == name for alias in row.names):
+                return None
+            continue
+        if not isinstance(row, ast.If) or row.orelse:
+            return None
+        test = row.test
+        if (not isinstance(test, ast.Compare) or not isinstance(test.left, ast.Name) or test.left.id != name
+                or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq)
+                or not isinstance(test.comparators[0], ast.Constant) or not isinstance(test.comparators[0].value, str)):
+            return None
+        cases.add(test.comparators[0].value)
+    return frozenset(cases)
 
 
 @dataclass(frozen=True)
 class References:
     imports: dict
     unbound: dict | None
+    bindings: set = field(default_factory=set)
+    exports: dict = field(default_factory=dict)
+    duplicates: dict = field(default_factory=dict)
+    lazy: frozenset | None = frozenset()
 
     @classmethod
     def collect(cls, tree, check_cancelled):
-        imports = module_imports(tree, check_cancelled)
-        if imports is None:
+        collected = _module_imports(tree, check_cancelled)
+        if collected is None:
             return None  # Wildcard imports or too many aliases.
+        imports, exports, duplicates = collected
         try:
-            return cls(imports, _unbound(tree, check_cancelled))
+            uses, bindings = _unbound(tree, check_cancelled)
+            lazy = _lazy_exports(tree, bindings, imports, check_cancelled)
+            return cls(imports, uses, bindings, exports, duplicates, lazy)
         except ValueError:
             # A large body need not invalidate a separate signature review.
             return cls(imports, None)
@@ -160,6 +220,9 @@ def changed_references(before, after, check_cancelled):
         if name in after.unbound and name not in after.imports:
             removed.append({"kind": "import", "change": "removed", "before_line": line,
                             "line": after.unbound[name][0], "risks": ["still_referenced"]})
+        elif name in before.exports and name not in after.bindings and after.lazy is not None and name not in after.lazy:
+            removed.append({"kind": "import", "change": "reexport_removed", "before_line": line,
+                            "risks": ["public_binding_lost"]})
     if before.unbound is not None:
         for name, (line, column, called) in after.unbound.items():
             check_cancelled()
@@ -169,3 +232,16 @@ def changed_references(before, after, check_cancelled):
                                "line": line, "column": column, "risks": ["possible_name_error"]})
         unresolved.sort(key=lambda row: (row["line"], row["column"]))
     return removed, unresolved
+
+
+def duplicate_imports(before, after, check_cancelled):
+    if before is None or after is None or before.unbound is None or after.unbound is None:
+        return []
+    repeated = []
+    for identity, pairs in after.duplicates.items():
+        check_cancelled()
+        previous = len(before.duplicates.get(identity, ()))
+        for first, current in pairs[previous:]:
+            repeated.append({"kind": "binding", "change": "duplicate_import",
+                             "line": current, "other_line": first})
+    return sorted(repeated, key=lambda row: row["line"])

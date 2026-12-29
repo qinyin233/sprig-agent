@@ -7,7 +7,7 @@ from itertools import chain
 from .python_assertions import AssertionSnapshot, assertion_changes
 from .python_expressions import LABELS as EXPRESSION_LABELS, added_expressions, expression_issues
 from .python_formats import changed_formats, format_issues
-from .python_imports import References, changed_references
+from .python_imports import References, changed_references, duplicate_imports
 from .python_initializers import Initializers, collect_initializers, removed_initializers
 from .python_repeats import call_pairs, repeated_pairs
 
@@ -296,13 +296,14 @@ class EditReview:
             else:
                 references = References.collect(tree, self.check)
                 removed, unresolved = changed_references(self.references, references, self.check)
+                duplicates = duplicate_imports(self.references, references, self.check)
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
                 repeated = repeated_pairs(self.calls, call_pairs(tree, self.check)) if self.calls else []
                 assertions = assertion_changes(self.assertions, AssertionSnapshot.collect(tree, self.check))
                 expressions = added_expressions(self.expressions, expression_issues(tree, self.check))
                 formats, active = changed_formats(self.formats, format_issues(tree, self.check), self.previous_formats)
                 self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated,
-                                      assertions, formats, expressions)
+                                      assertions, formats, expressions, duplicates)
                 if self.report:
                     self.active_formats = active
         except (MemoryError, RecursionError, TypeError, ValueError):
@@ -310,7 +311,7 @@ class EditReview:
 
 
 def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=(),
-            assertions=(), formats=(), expressions=()):
+            assertions=(), formats=(), expressions=(), duplicates=()):
     if before is None or after is None:
         return None
     changes = []
@@ -346,13 +347,14 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
             continue
         changes.append(item)
     if not (changes or removed or returns or unresolved or embedded or repeated or assertions
-            or missing_initializers or formats or expressions):
+            or missing_initializers or formats or expressions or duplicates):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Prefer a mix of regression types even during a broad cleanup.
     changes = [*assertions[:1], *formats[:1], *missing_initializers[:1], *embedded[:1], *removed[:1], *returns[:1],
-               *unresolved[:1], *repeated[:1], *expressions[:2], *changes, *expressions[2:],
+               *unresolved[:1], *duplicates[:1], *repeated[:1], *expressions[:2], *changes, *expressions[2:],
+               *duplicates[1:],
                *assertions[1:], *missing_initializers[1:],
                *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:], *formats[1:]]
     advice = []
@@ -371,8 +373,12 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         advice.append("Check whether the constructor still sets inherited state and forwards caller options.")
     if embedded:
         advice.append("Check indentation and closing quotes. A header inside a docstring defines nothing.")
-    if removed:
+    if any(item["change"] == "removed" for item in removed):
         advice.append("Check remaining references to deleted imports.")
+    if any(item["change"] == "reexport_removed" for item in removed):
+        advice.append("An explicit same-name re-export was removed. Check compatibility for external callers.")
+    if duplicates:
+        advice.append("Check repeated imports and whether the edit displaced a neighboring line.")
     if returns:
         advice.append("Check whether a previously valid path now returns None.")
     if unresolved:
@@ -425,6 +431,12 @@ def summary(review, *, allow_repair=True):
                 labels.append(f"possible definition in patch file {hint['file']} L{hint['definition_line']}, "
                               f"related import L{hint['related_import_line']}. Review with /changes repair-import")
             continue
+        if item["change"] == "reexport_removed":
+            labels.append(f"explicit re-export removed from old L{item['before_line']} (check public API)")
+            continue
+        if item["change"] == "duplicate_import":
+            labels.append(f"L{item['line']} duplicate import (compare L{item['other_line']})")
+            continue
         if item["kind"] == "import":
             labels.append(f"L{item['line']} uses import removed from old L{item['before_line']}")
             continue
@@ -441,21 +453,21 @@ def summary(review, *, allow_repair=True):
         labels.append(f"+{review['omitted']} more")
     elif allow_repair and any(change["kind"] == "import" or change["change"] in ("final_return_removed", "base_init_removed")
                              for change in review["changes"]):
-        labels.append("try /repair to review the latest edit locally")
+        labels.append("try /repair for the latest edit or /changes repair ID")
     return " | ".join(labels)
 
 
 def repair_clue(item):
     """Exclude ordinary declaration churn from failed-check repair guidance."""
     return (item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
-                                    "unresolved", "final_return_removed", "base_init_removed")
+                                    "unresolved", "final_return_removed", "base_init_removed", "duplicate_import")
             or item.get("kind") in {"import", "format", "expression"})
 
 
 def approval_warning(review):
     """Line-only observations. Never replace or abbreviate the proposed diff."""
     issues = [row for row in review["changes"] if row["kind"] in {"format", "expression"} or row["change"] in (
-        "always_truthy", "empty_test", "base_init_removed", "unresolved")]
+        "always_truthy", "empty_test", "base_init_removed", "unresolved", "reexport_removed", "duplicate_import")]
     return "\n[Python review] " + summary({"changes": issues, "omitted": 0}, allow_repair=False) if issues else ""
 
 

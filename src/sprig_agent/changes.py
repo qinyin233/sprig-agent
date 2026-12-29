@@ -282,6 +282,18 @@ class ChangeHistory:
             return records[cursor:index + 1]
         raise ChangeError("the requested record is not on the " + action + " side of the history cursor")
 
+    def plan_repair(self, identity=None):
+        """Use the latest edit unless the user explicitly selects a file's last retained edit."""
+        if identity is None:
+            return self.plan("undo")
+        suffix = self.plan_to("undo", identity)
+        record = suffix[-1]
+        path = os.path.normcase(os.path.normpath(record["path"]))
+        if any(os.path.normcase(os.path.normpath(row["path"])) == path for row in suffix[:-1]):
+            raise ChangeError("a newer edit exists for this path; check /changes review")
+        revision = self.state["anchors"][record["path"]]
+        return record, None if revision is None else tuple(revision)
+
     def plan(self, action):
         self._ready()
         cursor = self.state["cursor"]

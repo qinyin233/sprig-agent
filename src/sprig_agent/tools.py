@@ -2695,7 +2695,7 @@ class Tools:
                 from .conflicts import resolve
                 result = resolve(self, target)
             elif action == "repair":
-                result = self._repair_latest(target)
+                result = self._repair_python(target)
             elif action == "discard-history":
                 description = "DISCARD exact edit backups (workspace files unchanged). Undo/redo will no longer be available.\n" + json.dumps(self.history.summary(), ensure_ascii=False)
                 if not self.request_approval(description):
@@ -2713,15 +2713,10 @@ class Tools:
         except (OSError, ToolError, ChangeError, ValueError) as exc:
             return {"error": redact(str(exc), self.config.secrets)}
 
-    def _repair_latest(self, target=None):
-        """Local command only. Create a new, undoable edit from the latest backup or batch."""
+    def _plan_repair(self, target):
         from .python_repair import Repair
-        if target not in (None, "import"):
-            raise ToolError("use /repair or /changes repair-import")
         for tool in ("read_file", "edit_file", "edit_lines"):
             self._require_tool(tool)
-        if self.config.read_only:
-            return {"approved": False, "changed": False, "error": "read-only mode blocks repairs"}
         if self.jobs.unsettled() or self._edit_batch or self._edit_preview or getattr(self, "_restoring_batch", False):
             raise ToolError("wait for other operations before requesting a repair")
         sibling = None
@@ -2734,15 +2729,33 @@ class Tools:
             record = next(row for row in sibling.records if row["path"] == sibling.caller)
             revision = sibling.revisions[sibling.caller]
         else:
-            record, revision = self.history.plan("undo")
+            record, revision = self.history.plan_repair(target)
         path = record["path"]
         if self.history.state["cursor"] != len(self.history.state["records"]):
             raise ToolError("repair would discard redo history; review /changes first")
         if (language_for(path) != "python" or record.get("origin") or record.get("reverts")
                 or record["before"] is None or record["after"] is None):
-            raise ToolError("repair needs an edit of an existing Python file at the top of /changes")
+            raise ToolError("repair needs the latest retained edit of an existing Python file")
+        return Repair(record, revision, self.jobs.revision, self.history.state, target, sibling)
+
+    def _repair_available(self, record, observation):
+        """No cached plan or source. Approval always starts from a new observation."""
+        if self.config.read_only or language_for(record["path"]) != "python":
+            return False
         try:
-            result = self._edit_file(path, repair=Repair(record, revision, self.jobs.revision, sibling))
+            repair = self._plan_repair(record["id"])
+            return repair.record == record and bool(self._repair_lines(record["path"], repair, *observation))
+        except (ChangeError, ToolError):
+            return False
+
+    def _repair_python(self, target=None):
+        """Local command only. Create a new, undoable edit from a retained backup or the latest batch."""
+        if self.config.read_only:
+            return {"approved": False, "changed": False, "error": "read-only mode blocks repairs"}
+        repair = self._plan_repair(target)
+        path = repair.record["path"]
+        try:
+            result = self._edit_file(path, repair=repair)
         except (ChangeError, OSError) as exc:
             if not self.history.state["pending"]:
                 raise
@@ -2753,10 +2766,10 @@ class Tools:
         return {"action": "repair", "path": path, "approved": True, "changed": True,
                 "note": "Use /verify to recheck, or /undo to revert just this repair."}
 
-    def _repair_lines(self, path, repair, raw, info):
+    def _repair_lines(self, path, repair, raw, revision):
         from .python_repair import repair_edits
         record = repair.record
-        if info is None or self._revision(info) != repair.revision or raw != unpack(record["after"]):
+        if revision is None or revision != repair.revision or raw != unpack(record["after"]):
             raise ToolError("file changed outside the recorded edit; repair blocked")
         old, current = self._decode(unpack(record["before"])), self._decode(raw)
         if any(secret in old or secret in current for secret in self.config.secrets):
@@ -2767,7 +2780,7 @@ class Tools:
             _, review, _ = self._edit_syntax(path, old, current, raw)
         edits = repair_edits(old, current, review)
         if not edits:
-            raise ToolError("no unambiguous single-line repair for the latest edit")
+            raise ToolError("no unambiguous single-line repair for this edit")
         return edits
 
     def _restore_change(self, action, *, before_write=None, description_prefix=""):
@@ -2957,7 +2970,7 @@ class Tools:
                 return {"error": "file revision changed; read the file again before replacing text", "changed": False,
                         "edit_failure": {"reason": "stale_revision", "source": "read_id"}}
             if repair:
-                line_edits = self._repair_lines(path, repair, before_raw, before_stat)
+                line_edits = self._repair_lines(path, repair, before_raw, self._revision(before_stat))
                 validate_edits(line_edits, MAX_FILE, self._check_cancelled)
                 after = replace_lines(before, line_edits, self._check_cancelled)
             elif by_line:
@@ -3051,6 +3064,8 @@ class Tools:
                 hint = repair.sibling
                 label += (f"\nUnbound call L{hint.call_line}. Possible definition in {json.dumps(hint.source)} "
                           f"L{hint.definition_line}. Check the import and possible cycles.")
+            elif repair and repair.target:
+                label += f"\nSource change {repair.target}. Other files are not restored."
             if resolution is not None:
                 operation = "RESOLVE (text only, no staging)"
             if guarded and review:
@@ -3064,11 +3079,11 @@ class Tools:
                                                            previous_formats)
             if repair:
                 if (self.config is not config or self._conversation_version != version or self.jobs.unsettled()
-                        or self.jobs.revision != repair.jobs):
+                        or self.jobs.revision != repair.jobs or self.history.state is not repair.journal):
                     raise ToolError("repair context changed; request a new diff")
                 if repair.sibling:
                     repair.sibling.verify(self)
-                elif self.history.plan("undo") != (repair.record, repair.revision):
+                elif self.history.plan_repair(repair.target) != (repair.record, repair.revision):
                     raise ToolError("repair context changed; request a new diff")
                 if not syntax or syntax["after"]["status"] != "parsed":
                     raise ToolError("could not validate Python syntax; repair was not written")

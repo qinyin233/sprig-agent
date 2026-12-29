@@ -1,4 +1,4 @@
-"""Local, separately approved insertions from the latest exact edit backups."""
+"""Local, separately approved insertions from exact edit backups."""
 import ast
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -13,6 +13,8 @@ class Repair:
     record: dict
     revision: tuple
     jobs: int
+    journal: dict
+    target: str | None = None
     sibling: "ImportPlan | None" = None
 
 

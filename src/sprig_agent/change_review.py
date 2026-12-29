@@ -285,6 +285,9 @@ def page(tools, identity, offset=0, snapshot=None):
         metadata['batch'] = copy.deepcopy(record['batch'])
     if 'origin' in record:
         metadata['origin'] = record['origin']
+    if (metadata['applied'] and current == 'matches_recorded_state' and tools.config.max_output >= 1024
+            and tools._repair_available(record, observation)):
+        metadata['repair_available'] = True
     digest = hashlib.sha256(json.dumps(metadata, sort_keys=True, ensure_ascii=False).encode())
     for start in range(0, len(body), 4096):
         tools._check_cancelled()

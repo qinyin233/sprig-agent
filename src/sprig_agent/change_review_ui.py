@@ -8,6 +8,7 @@ from textual.widgets import Button, OptionList, Static, TextArea
 
 class ChangeReviewScreen(ModalScreen):
     BINDINGS = [Binding('escape', 'close_review', '关闭', priority=True),
+                Binding('alt+r', 'repair', '修复', priority=True),
                 Binding('alt+left', 'previous_page', '上一页'), Binding('alt+right', 'next_page', '下一页')]
     AUTO_FOCUS = '#review-text'
     CSS = '''
@@ -44,6 +45,8 @@ class ChangeReviewScreen(ModalScreen):
                 if self.turn is not None:
                     yield Button('撤销本轮', id='review-undo', disabled=True)
                     yield Button('重做本轮', id='review-redo', disabled=True)
+                elif self.requirement is None:
+                    yield Button('修复 Alt+R', id='review-repair', disabled=True)
                 yield Button('关闭', id='review-close')
 
     def on_mount(self):
@@ -106,6 +109,25 @@ class ChangeReviewScreen(ModalScreen):
                        or not self.host.config.tool_enabled('edit_file') or self.host.has_pending_requirements())
             for action, count in zip(('undo', 'redo'), self.counts):
                 self.query_one('#review-' + action, Button).disabled = blocked or not count
+        elif self.requirement is None:
+            self.query_one('#review-repair', Button).disabled = not self.can_repair()
+
+    def can_repair(self):
+        if (self.turn is not None or self.requirement is not None or self.host.busy or not self._payload_applied
+                or not self.view or not self.view.get('repair_available') or self.view['id'] != self.selected
+                or self.host.config.read_only or self.host.has_pending_requirements()):
+            return False
+        index = self.query_one('#review-records', OptionList).highlighted
+        return index is not None and 0 <= index < len(self.rows) and self.rows[index]['id'] == self.selected
+
+    @on(OptionList.OptionHighlighted)
+    def highlight_changed(self):
+        if self.turn is None and self.requirement is None:
+            self.query_one('#review-repair', Button).disabled = not self.can_repair()
+
+    def action_repair(self):
+        if self.can_repair():
+            self.dismiss({'action': 'repair', 'target': self.selected})
 
     def load(self, identity=None, offset=0, snapshot=None, navigation='select'):
         if self.host.busy:
@@ -139,6 +161,7 @@ class ChangeReviewScreen(ModalScreen):
         if event.button.id == 'review-next': self.action_next_page()
         elif event.button.id == 'review-previous': self.action_previous_page()
         elif event.button.id == 'review-refresh': self.load(self.selected, navigation='refresh')
+        elif event.button.id == 'review-repair': self.action_repair()
         elif self.turn is not None and event.button.id in ('review-undo', 'review-redo'):
             if not event.button.disabled and not self.host.busy and self.view:
                 self.dismiss({'action': event.button.id[7:], 'message': self.turn,

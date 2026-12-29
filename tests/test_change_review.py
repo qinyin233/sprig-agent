@@ -31,6 +31,46 @@ class ChangeReviewTests(unittest.TestCase):
     tools = fixtures.ChangeTests.tools
     edit = fixtures.ChangeTests.edit
 
+    def candidate(self):
+        from tests.test_import_review import BEFORE, AFTER
+        tools = self.tools()
+        (self.root / 'api.py').write_bytes(BEFORE.encode())
+        self.edit(tools, 'api.py', BEFORE, AFTER)
+        return tools, tools.history.state['records'][0]['id']
+
+    def test_repair_hint_is_local_and_bound_to_the_last_edit_of_this_file(self):
+        tools, target = self.candidate()
+        self.edit(tools, 'unrelated')
+        state = copy.deepcopy(tools.history.state)
+        self.prompts.clear()
+        page = tools.review_changes(target)
+        self.assertIs(page.get('repair_available'), True, page)
+        self.assertNotIn('PrivateOld', repr({k: v for k, v in page.items() if k != 'text'}))
+        self.assertNotIn('repair_available', tools.review_changes('latest'))
+        self.assertEqual(state, tools.history.state)
+        self.assertEqual(self.prompts, [])
+        for change in ({'read_only': True}, {'disabled_tools': ('edit_file',)}, {'disabled_tools': ('edit_lines',)},
+                       {'api_key': 'PrivateOld'}):
+            tools.config = replace(self.config, **change)
+            restricted = tools.review_changes(target)
+            self.assertNotIn('error', restricted)
+            self.assertNotIn('repair_available', restricted)
+        tools.config = self.config
+        self.assertTrue(tools.change_action('undo')['changed'])
+        self.assertNotIn('repair_available', tools.review_changes(target))
+        self.edit(tools, 'api.py', 'Package.', 'Exports.')
+        self.assertNotIn('repair_available', tools.review_changes(target))
+
+    def test_repair_hint_requires_unmodified_current_file_and_an_actual_insertion(self):
+        tools, target = self.candidate()
+        self.assertTrue(tools.review_changes(target).get('repair_available'))
+        (self.root / 'api.py').write_bytes(b'# unrelated\n')
+        self.assertNotIn('repair_available', tools.review_changes(target))
+        self.edit(tools, 'other.py', '', 'def f(): pass\n')
+        self.assertNotIn('repair_available', tools.review_changes('latest'))
+        self.edit(tools, 'other.py', 'f()', 'g()')
+        self.assertNotIn('repair_available', tools.review_changes('latest'))
+
     def test_catalog_and_historical_diff_do_not_mutate_files_journal_or_approvals(self):
         tools = self.tools(persistent=True)
         (self.root / 'a.txt').write_bytes(b'before\n')

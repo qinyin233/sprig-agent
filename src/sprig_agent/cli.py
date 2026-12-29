@@ -12,6 +12,7 @@ from . import __version__
 from .agent import Agent, SYSTEM_PROMPT
 from .attachments import LineSelection, TailSelection, attachment_argument, line_bounds, tail_count
 from .changes import ChangeError, ChangeHistory
+from .change_receipts import RECORD_ID
 from .config import TOOL_NAMES, redact, terminal_text
 from .diagnostics import diagnose
 from .model_probe import probe_model
@@ -334,7 +335,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/changes review lists retained file-edit comparisons; /changes show ID|latest [OFFSET SNAPSHOT] pages the historical diff locally. Read-only TUI viewer preserves the composer; review is not a new verification result.")
                 emit("/undo-to ID restores the state before a retained edit; /redo-to ID reapplies through it. Every restore needs fresh file approval.")
                 emit("/rewind [MESSAGE] reviews a turn's file backups. /rewind undo|redo [MESSAGE] requests one approval per recorded edit. Conversation and other effects remain.")
-                emit("/repair proposes a missing import, base initializer or final return from the latest Python edit. Check the diff, then use /verify.")
+                emit("/repair proposes a missing import, re-export, base initializer or final return. "
+                     "Use /changes repair ID for another file's latest edit. Review the diff, then /verify.")
                 emit("/changes repair-import looks for one missing Python sibling import in the latest edit batch. Check the diff before approval.")
                 emit("/resolve PATH reviews text conflicts locally. /resolve --show N[:OFFSET] SNAPSHOT PATH pages a block.")
                 emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
@@ -555,7 +557,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     agent.compact_context = True
                     agent.compact_recent_edits = recent
                     emit("Compaction enabled. Use /continue when ready to resume.")
-            elif task.startswith("/changes ") and task != "/changes repair-import":
+            elif (task.startswith("/changes ") and task != "/changes repair-import"
+                  and not task.startswith("/changes repair ")):
                 from .change_review import command as review_command
                 try:
                     identity, offset, snapshot = review_command(task[len('/changes '):])
@@ -565,9 +568,16 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 except ValueError as error:
                     emit(redact(str(error), agent.config.secrets))
             elif (task in {"/changes", "/changes repair-import", "/repair", "/undo", "/redo", "/undo-batch", "/redo-batch", "/discard-history"}
+                  or task.startswith("/changes repair ")
                   or task.split(None, 1)[0] in {"/undo-to", "/redo-to", "/resolve", "/rewind"}):
                 command, *target = task.split(None, 1)
-                if task == "/changes repair-import":
+                if task.startswith("/changes repair "):
+                    key = task[len("/changes repair "):].strip()
+                    if not RECORD_ID.fullmatch(key):
+                        emit("Use /changes repair ID with a full edit ID from /changes.")
+                        continue
+                    command, target = "/repair", [key]
+                elif task == "/changes repair-import":
                     command, target = "/repair", ["import"]
                 if command == "/rewind":
                     from .turn_changes import arguments, run as rewind
