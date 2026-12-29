@@ -331,6 +331,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/models recent and /models favorites filter that list. /models favorite KEY and /models unfavorite KEY affect only this process until reload.")
                 emit("/probe-model asks approval for up to four fixed protocol probes of the current model, without conversation or file content.")
                 emit("/mcp shows local server state; /mcp connect|disconnect|tools|resources|templates|prompts SERVER asks fresh approval for remote requests; /mcp result ID [OFFSET] reads retained local data without replay.")
+                emit("/mcp watch SERVER tools|resources|prompts|URI waits for one update. /mcp read SERVER URI asks to read a resource.")
                 emit("/skills lists configured skill metadata; /skill NAME [PATH [OFFSET PAGE_SHA256]] previews local UTF-8 guidance without a model call or script execution. Quote resource paths containing spaces.")
                 emit("/summary previews an optional lossy checkpoint. /summary create [END] makes one extra model request after approval. /summary clear restores the full request view.")
                 emit("/history search [--role ROLE] [--before N] TEXT finds local messages. /history MESSAGE [OFFSET] reads the original.")

@@ -2,6 +2,8 @@
 
 stdio 后端运行用户配置的本地 MCP 程序，通过 stdin/stdout 的换行 JSON-RPC 通信，stderr 单独排空并丢弃。配置加载、离线诊断、`--list-mcp`、恢复会话都不启动程序。TUI/chat `/mcp connect NAME` 和模型 `mcp` 连接提案先逐次确认；随后每个 RPC 继续新批准，目录、资源、提示词和结果分页复用 [HTTP MCP](mcp.md) 的有界校验。原有三个模型协议无需为 stdio 单独接供应商 SDK。
 
+用 [`/mcp watch`](mcp-watch.md) 可以等待一次更新。接到事件后，Sprig 会取消对应监听并保留可用的进程。如果用户中途按 Ctrl+C，Sprig 会尝试发送取消通知并关闭进程树，之后需要重新批准连接。
+
 **批准连接就会启动可执行程序。它不是沙箱，可能在首个 RPC 之前或空闲时访问文件、网络和其他资源。** 审核并信任程序后再启用；Sprig 控制启动、RPC、管道和受管进程树，不审计第三方代码。只读模式及禁用 MCP 在执行层阻止连接/RPC，服务给出的 `readOnlyHint` 不能授权。
 
 `mcp` 是独立的扩展权限；单独禁用内置 `run` 不是 OS 级的程序执行禁令，也不会替代 MCP 的逐次确认。要禁止该本地服务，应禁用服务或 MCP；只读模式会阻止两种 MCP transport。

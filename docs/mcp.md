@@ -2,7 +2,7 @@
 
 本阶段提供实际远程 MCP 后端：明确配置的 HTTP 服务、连接/断开、工具目录和调用、资源/模板目录、资源读取、提示词目录和读取。CLI/chat/TUI 共用同一运行时。默认不连接服务器，不添加模型工具；配置后通过有界 `mcp` 网关渐进发现，避免把全部远端 Schema 放入每次模型请求。
 
-本地 stdio 已另行接入，见 [stdio 运行与权限](mcp-stdio.md)。旧 HTTP+SSE 双端点、OAuth 登录、订阅、采样、elicitation、MCP Apps 和持久后台任务仍未接入；不代表完整 MCP 功能。
+本地 stdio 见 [stdio 运行与权限](mcp-stdio.md)。两种传输都支持新版协议的[单次更新监听](mcp-watch.md)。旧 HTTP+SSE 双端点、旧版资源订阅、OAuth 登录、采样、elicitation、MCP Apps 和持久后台任务仍未接入。
 
 ## 配置和操作
 
@@ -30,6 +30,8 @@ mcp = true
 `timeout` 是网络空闲上限（0–120 秒），`deadline` 是单次 RPC 总时限（0–3600 秒），心跳不能延长总时限。`proxy` 支持 system/direct 或无凭据的 HTTP(S) 代理 origin。最多 16 个自定义头、合计 16 KiB；保留头和 `Mcp-*` 协议头不能覆盖。请求 JSON 最多 64 KiB，网关参数最多 32 KiB，响应最多 1 MiB。
 
 `uv run --locked sprig --list-mcp` 无须模型或 API 凭据即可离线检查，不连接服务器。TUI/chat 的 `/mcp` 只显示本地状态；`/mcp connect SERVER`、`/mcp disconnect SERVER`、`/mcp tools SERVER`、`/mcp resources SERVER`、`/mcp templates SERVER`、`/mcp prompts SERVER` 分别操作连接和目录。连接及每次 RPC 都单独批准；TUI 审批中 Ctrl+L、Enter 可发送新要求，旧操作不执行，主草稿保留。
+
+用 `/mcp watch SERVER URI` 等一次资源变动，用 `/mcp read SERVER URI` 明确请求内容。监听工具目录可以输入 `/mcp watch SERVER tools`。详见[单次更新监听](mcp-watch.md)。
 
 模型先通过 `mcp(action="tools", server=...)` 获取 Schema 和 `catalog_id`，再使用 `action="call"`、`name`、`arguments`、`catalog_id` 调用。`read_resource` 使用 `uri`，`get_prompt` 使用名称和字符串参数。目录的 `nextCursor` 由 `cursor` 传入，每页仍是新批准的 RPC。`/mcp result ID OFFSET` 或网关 `result` 操作只回查当前内存结果，不重复远端请求。
 

@@ -2444,6 +2444,7 @@ class SprigApp(App[int]):
                         "/editor 或 Ctrl+G（可信配置的外部编辑器；返回草稿，不自动发送）\n"
                         "/skills（已配置技能摘要） /skill NAME [PATH [OFFSET PAGE_SHA256]]（本地预览，不运行脚本）\n"
                         "/mcp（本地状态） /mcp connect|disconnect|tools|resources|templates|prompts SERVER（逐次确认请求）\n"
+                        "/mcp watch SERVER tools|resources|prompts|URI（等待一次更新） /mcp read SERVER URI（另行批准读取）\n"
                         "/web（本地缓存） /web URL（逐次批准公开网页） /web result ID [UTF8偏移]（缓存分页）\n"
                         "/jobs /job start {\"argv\":[\"程序\"],\"stdin\":\"pipe\"}（新批准）\n"
                         "/job start 可选 stdin=pty（支持的宿主），/job resize ID 列 行（新批准）\n"

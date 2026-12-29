@@ -1,9 +1,11 @@
 """Bounded newline JSON-RPC over owned nonblocking pipes; no reconnect/replay."""
+from collections import deque
 import time
 import uuid
 
 from .mcp_http import HttpClient, McpError, decode, MAX_REPLY
 from .mcp_process import Process
+from .mcp_protocol import LISTEN, Subscription, notification_id
 from .mcp_schema import bounded
 
 EMPTY = object()
@@ -22,9 +24,11 @@ class StdioClient(HttpClient):
         self.buffer = bytearray()
         self.stdout_bytes = self.stderr_bytes = self.notifications = 0
         self.pending, self.result = None, EMPTY
+        self.watch = None
         self.closed = False
         self.expected_catalog = None
         self.request_sent = False
+        self.cancelled_watches = deque(maxlen=16)
 
     def status(self):
         return {"process_running": bool(self.process and self.process.poll() is None),
@@ -70,15 +74,25 @@ class StdioClient(HttpClient):
                         if len(line) > MAX_REPLY:
                             raise McpError("MCP stdio frame exceeds 1 MiB")
                         value = decode(line)
+                        if isinstance(value, dict) and value.get("jsonrpc") == "2.0" and "method" not in value:
+                            if value.get("id") in self.cancelled_watches:
+                                continue  # A late response may race our cancellation.
                         if isinstance(value, dict) and "method" in value:
                             self.notifications += 1
                             if self.notifications > 256:
                                 raise McpError("too many MCP notifications without a fresh RPC")
-                            self._response(value, self.pending)
+                            if ("id" not in value and isinstance(value["method"], str)
+                                    and value["method"].startswith("notifications/")
+                                    and notification_id(value) in self.cancelled_watches):
+                                if value["method"] == "notifications/tools/list_changed":
+                                    self.catalog_changed = True
+                                    self.catalog_version += 1
+                                continue
+                            self._response(value, self.pending, self.watch)
                         else:
                             if self.pending is None or self.result is not EMPTY:
                                 raise McpError("unsolicited or duplicate MCP response")
-                            self.result = self._response(value, self.pending)
+                            self.result = self._response(value, self.pending, self.watch)
                     if len(self.buffer) > MAX_REPLY:
                         raise McpError("MCP stdio frame exceeds 1 MiB without newline")
                 if not received:
@@ -104,6 +118,7 @@ class StdioClient(HttpClient):
         raw = bounded(self._message(method, params, identity), 65536) + b"\n"
         idle = time.monotonic() + (0.1 if cleanup else self.server.timeout)
         self.pending, self.result, self.notifications = identity, EMPTY, 0
+        self.watch = watch = Subscription(identity, params) if method == LISTEN else None
         offset = 0
         self.request_sent = False
         try:
@@ -112,6 +127,10 @@ class StdioClient(HttpClient):
                     self.check()
                 now = time.monotonic()
                 if now >= min(deadline, idle):
+                    if watch is not None and self.request_sent:
+                        self._cancel(identity)
+                        if watch.acknowledged:
+                            return watch.report()
                     raise McpError("MCP stdio request timed out; delivery may be unknown; no automatic retry")
                 if offset < len(raw):
                     sent = self.process.write(raw[offset:])
@@ -121,11 +140,28 @@ class StdioClient(HttpClient):
                 self.poll_events()
                 if self.stdout_bytes != before:
                     idle = time.monotonic() + self.server.timeout
+                if watch is not None and watch.status and self.request_sent:
+                    if not watch.ended:
+                        self._cancel(identity)
+                    return watch.report()
                 if offset == len(raw) and (identity is None or self.result is not EMPTY):
                     return {} if identity is None else self.result
                 time.sleep(.01)
         finally:
-            self.pending = None
+            self.pending = self.watch = None
+
+    def _cancel(self, identity):
+        raw = bounded(self._message("notifications/cancelled", {"requestId": identity}, None), 65536) + b"\n"
+        until, offset = time.monotonic() + .1, 0
+        while offset < len(raw):
+            if time.monotonic() >= until:
+                raise McpError("MCP cancellation could not be delivered")
+            sent = self.process.write(raw[offset:])
+            offset += sent
+            if not sent:
+                time.sleep(.005)
+        self.request_sent = False
+        self.cancelled_watches.append(identity)
 
     def rpc(self, method, params, mirrored=()):
         identity = uuid.uuid4().hex
@@ -134,12 +170,9 @@ class StdioClient(HttpClient):
             return self._exchange(method, params, identity, mirrored)
         except KeyboardInterrupt:
             # A best-effort cancellation is not a retry of the original request.
-            raw = bounded(self._message("notifications/cancelled", {"requestId": identity}, None), 65536) + b"\n"
             try:
-                until, offset = time.monotonic() + .1, 0
-                while self.request_sent and offset < len(raw) and time.monotonic() < until:
-                    offset += self.process.write(raw[offset:])
-                    time.sleep(.005)
+                if self.request_sent:
+                    self._cancel(identity)
             except (OSError, ValueError):
                 pass
             finally:

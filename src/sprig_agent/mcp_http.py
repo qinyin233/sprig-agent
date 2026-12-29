@@ -6,19 +6,14 @@ import urllib.request
 import uuid
 
 from .mcp_config import MODERN
+from .mcp_protocol import LISTEN, McpError, Subscription
 from .mcp_schema import bounded
 from .provider import ProviderError
 from .streaming import events
-from .transport import HTTPHandler, HTTPSHandler, IOBudget
+from .transport import HTTPHandler, HTTPSHandler, IOBudget, IdleTimeout, RequestDeadline
 
 MAX_REPLY = 1024 * 1024
 CLIENT_INFO = {"name": "sprig-agent", "version": "0.1.0"}
-
-
-class McpError(ValueError):
-    def __init__(self, message, *, status=None, rpc_code=None):
-        super().__init__(message)
-        self.status, self.rpc_code = status, rpc_code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -117,12 +112,14 @@ class HttpClient:
             raise McpError("MCP request headers exceed bounds")
         return headers
 
-    def _response(self, value, identity):
+    def _response(self, value, identity, watch=None):
         if not isinstance(value, dict) or value.get("jsonrpc") != "2.0":
             raise McpError("invalid MCP JSON-RPC envelope")
         if "method" in value:
             if "id" in value or not isinstance(value["method"], str) or not value["method"].startswith("notifications/"):
                 raise McpError("server-initiated MCP requests are not enabled")
+            if watch is not None:
+                watch.notify(value)
             if value["method"] == "notifications/tools/list_changed":
                 self.catalog_changed = True
                 self.catalog_version += 1
@@ -137,6 +134,9 @@ class HttpClient:
         result = value["result"]
         if not isinstance(result, dict) or result.get("resultType", "complete") not in ("complete", "input_required"):
             raise McpError("unsupported MCP result shape or resultType")
+        if watch is not None:
+            watch.complete(result)
+            return watch.report()
         return result
 
     def _exchange(self, method, params, identity, mirrored=(), *, cleanup=False, delete=False):
@@ -146,6 +146,7 @@ class HttpClient:
         request = urllib.request.Request(self.server.url, payload, headers, method="DELETE" if delete else "POST")
         idle, total = (1, 1) if cleanup else (self.server.timeout, self.server.deadline)
         budget = request._sprig_io_budget = IOBudget(idle, total, (lambda: None) if cleanup else self.check)
+        watch = Subscription(identity, params) if method == LISTEN else None
         try:
             with self.opener.open(request, timeout=idle) as response:
                 budget.check()
@@ -168,7 +169,7 @@ class HttpClient:
                     budget.check()
                     if len(raw) > MAX_REPLY:
                         raise McpError("MCP response exceeds 1 MiB")
-                    result = self._response(decode(raw), identity)
+                    result = self._response(decode(raw), identity, watch)
                     if result is None:
                         raise McpError("MCP JSON response did not complete the request")
                     return result
@@ -180,7 +181,10 @@ class HttpClient:
                         raise McpError("too many MCP stream notifications")
                     if not data.strip():
                         continue
-                    result = self._response(decode(data), identity)
+                    result = self._response(decode(data), identity, watch)
+                    if watch is not None and watch.status:
+                        # Leaving the response context cancels this one HTTP stream.
+                        return watch.report()
                     if result is not None:
                         return result
         except urllib.error.HTTPError as exc:
@@ -190,6 +194,8 @@ class HttpClient:
                 return {"termination_unsupported": True}
             raise McpError("MCP HTTP request failed; no automatic retry", status=status) from None
         except (OSError, urllib.error.URLError, ProviderError) as exc:
+            if watch is not None and watch.acknowledged and isinstance(exc, (IdleTimeout, RequestDeadline)):
+                return watch.report()
             raise McpError("MCP network, timeout or incomplete response; delivery may be unknown; no automatic retry") from None
         raise McpError("MCP response ended without a matching result")
 

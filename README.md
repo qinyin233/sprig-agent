@@ -48,7 +48,7 @@ uv run --locked sprig --tui --workdir .
 - [目标管理](docs/goals.md)支持 `/goal 目标内容` 启动，Enter 随时引导，`/goal pause` 暂停，`/goal resume` 继续。模型答复、实际检查和你的完成确认分别记录。
 - [任务排队](docs/task-queue.md)：`/queue 正文` 仅收存，`/queue run` 明确顺序启动，每项独立轮次预算；普通 Enter 继续调整当前任务，拒绝/取消/未完成会暂停后续项
 - 显式配置的 [Agent Skills](docs/skills.md)：先发现摘要，按需加载说明和资料；脚本仍需另行批准命令
-- [MCP HTTP](docs/mcp.md) 与[本地 stdio](docs/mcp-stdio.md)：新旧协议、工具/资源/提示词、渐进发现与逐次 RPC 批准；本地进程也须确认，不自动安装、连接或重放
+- [MCP HTTP](docs/mcp.md) 和[本地 stdio](docs/mcp-stdio.md) 支持工具、资源与提示词。连接和每次 RPC 都需批准。用 [`/mcp watch`](docs/mcp-watch.md) 等一次更新，再单独批准读取。
 - [网页文档读取](docs/web-fetch.md)：明确开启后逐次批准公开 HTTP(S)，HTML 文本提取与缓存分页；不继承认证、代理，不跟随重定向或执行网页脚本
 - 明确开启后台命令后可查看状态、等待、分页输出和停止。Windows 与满足会话清理条件的 Linux 支持真实 PTY 和 TUI 实时画面，输入和调整尺寸各需新批准。标准输入管道另支持 EOF，结束后可选择保留私有日志。[后台命令与 PTY](docs/background-jobs.md)
 - [LSP 语义查询](docs/lsp.md)支持[跨文件追踪调用方和被调用方](docs/lsp.md#追踪一次调用)。配置语言服务器后可在 CLI 或 TUI 逐次批准查询。[重命名](docs/lsp-rename.md)和[代码修复](docs/lsp-code-actions.md)还需逐文件审阅差异，支持撤销。恢复会话不会启动服务器。
