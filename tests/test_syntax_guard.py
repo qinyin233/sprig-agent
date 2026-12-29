@@ -201,6 +201,7 @@ class SyntaxGuardTests(unittest.TestCase):
                     failure, = [row for row in values(payload) if row.get("stopped_file")]
                     self.assertEqual((failure["stopped_file"], failure["changed_files"]), (2, 0))
                     self.assertIn("line 3, column 5", failure["detail"])
+                    self.assertEqual(failure["edit_failure"]["position"], {"original_line": 4, "nearest_edit": 1})
                     repaired = edit("target.py", proposals[1]["read_id"], 3, FIX)
                     return answer(protocol, stream, calls=[("fix", "patch_files", {"files": [proposals[0], repaired]})])
 
@@ -215,6 +216,8 @@ class SyntaxGuardTests(unittest.TestCase):
                 self.assertTrue(done)
                 self.assertEqual(len(approvals), 2)
                 self.assertTrue(any("patch file 2" in event and "line 3" in event for event in events))
+                self.assertTrue(any("[syntax]" in event and "expected_indented_block" in event
+                                    and '"original_line": 4' in event for event in events))
                 self.assertEqual(agent.work_progress.first_change_step, 3)
                 self.assertIn(FIX, (self.root / "target.py").read_text())
                 self.assertEqual((self.root / "extra.py").read_bytes(), b"value = 2\n")

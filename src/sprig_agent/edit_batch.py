@@ -27,6 +27,23 @@ def deferred_result(destination):
             "note": "No write yet. See that call for the combined edit result."}
 
 
+def _locate_fragment(result, group, lengths, requests):
+    """Translate a joined edit ordinal back to the model's original call."""
+    position = result.get("edit_failure", {}).get("position")
+    if not position:
+        return
+    key = "edit" if "edit" in position else "nearest_edit"
+    ordinal = position[key]
+    for index in group:
+        if ordinal <= lengths[index]:
+            if "patch" in requests[index][1]:
+                del position[key]
+                key = key.replace("edit", "hunk")
+            position.update(call=index + 1, **{key: ordinal})
+            return
+        ordinal -= lengths[index]
+
+
 @dataclass(frozen=True)
 class EditPreview:
     path: str
@@ -139,7 +156,7 @@ def preflight(tools, requests, guard=None, *, model_action=True):
         return
     if tools._edit_preview or tools._edit_batch is not None:
         raise RuntimeError("nested edit batch")
-    previews, combined, failure = [], {}, None
+    previews, combined, lengths, failure = [], {}, {}, None
     tools._edit_preview = "file"
     try:
         with (tools.instructions.model_action() if model_action else nullcontext()):
@@ -163,11 +180,13 @@ def preflight(tools, requests, guard=None, *, model_action=True):
                         failure = index, {"error": "Use one current read_id for all edits to a file.", "changed": False}
                         break
                     joined["edits"].extend(result.line_edits)
+                    lengths[index] = len(result.line_edits)
                     if index != group[-1]:
                         continue
                     tools._edit_preview = "file"
                     result = tools.execute(name, joined)
                     if not isinstance(result, EditPreview):
+                        _locate_fragment(result, group, lengths, requests)
                         failure = index, result
                         break
                     result = replace(result, calls=tuple(i + 1 for i in group))

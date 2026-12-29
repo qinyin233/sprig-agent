@@ -1,4 +1,4 @@
-"""Bounded location hints for a rejected exact edit; never choose a replacement."""
+"""Bounded location hints for rejected edits, without choosing replacements."""
 
 import heapq
 import io
@@ -24,6 +24,39 @@ def line_number(text, position):
     if 0 < position < len(text) and text[position] == "\n" and text[position - 1] == "\r":
         number -= 1
     return number
+
+
+def _offset(text, row, column, check):
+    """Parser coordinates exclude the BOM and treat CRLF as one newline."""
+    offset = int(text.startswith("\ufeff"))
+    with io.StringIO(text[offset:], newline="") as lines:
+        for number, line in enumerate(lines, 1):
+            if number % 256 == 0:
+                check()
+            if number == row:
+                return offset + min(column - 1, len(line.rstrip("\r\n")))
+            offset += len(line)
+    return offset
+
+
+def proposal_position(before, after, positions, issue, check, *, hunk=False):
+    """Map the parser's point, not the cause. Spans are half-open and in file order."""
+    point = _offset(after, issue["line"], issue["column"], check)
+    key = "hunk" if hunk else "edit"
+    shift = 0
+    nearest = distance = None
+    for index, stop, left, right in positions:
+        # A parser can point at the missing token immediately after the
+        # last code point. There is no following source at that boundary.
+        at_end = left < point == right == len(after) and not after.endswith(("\r", "\n"))
+        if left <= point < right or at_end:
+            return {key: index, "replacement_line": line_number(after, point) - line_number(after, left) + 1}
+        gap = max(left - point, point - right)
+        if distance is None or gap < distance:
+            nearest, distance = index, gap
+        if point >= right:
+            shift = right - stop
+    return {"original_line": line_number(before, point - shift), "nearest_" + key: nearest}
 
 
 def _locations(before, previous, check_cancelled):

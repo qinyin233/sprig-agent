@@ -53,6 +53,29 @@ def language_for(name):
     return "cpp" if suffix == ".C" else EXTENSIONS.get(suffix.lower())
 
 
+def _python_diagnostic(error):
+    # SyntaxError.msg can contain arbitrary identifiers and literals. Return
+    # fixed categories only, even for a brand new file.
+    if isinstance(error, TabError):
+        return "mixed_tabs_spaces"
+    msg = error.msg or ""
+    if isinstance(error, IndentationError):
+        if msg.startswith("expected an indented block"):
+            return "expected_indented_block"
+        if msg.startswith("unexpected indent"):
+            return "unexpected_indent"
+        return "inconsistent_indentation"
+    if msg == "expected ':'":
+        return "expected_colon"
+    if msg.endswith("was never closed"):
+        return "unclosed_delimiter"
+    if msg.startswith(("unmatched ", "closing parenthesis ")):
+        return "mismatched_delimiter"
+    if msg.startswith(("unterminated string literal", "unterminated triple-quoted string literal")):
+        return "unterminated_string"
+    return "invalid_syntax"
+
+
 class SyntaxParser:
     def __init__(self):
         self.parsers = {}
@@ -130,7 +153,7 @@ class SyntaxParser:
                     tree = ast.parse(text)
             except SyntaxError as error:
                 check_cancelled()
-                return {"status": "parse_error", "locations": [{"kind": "parse_error",
+                return {"status": "parse_error", "locations": [{"kind": "parse_error", "diagnostic": _python_diagnostic(error),
                     "line": max(1, error.lineno or 1), "column": max(1, error.offset or 1)}]}
             check_cancelled()
             if on_python is not None:
@@ -167,6 +190,8 @@ def first_parse_error(report):
     issue = {"language": report["language"], "before": report["before"]["status"]}
     if locations := report["after"].get("locations"):
         issue.update(line=locations[0]["line"], column=locations[0]["column"])
+        if "diagnostic" in locations[0]:
+            issue["diagnostic"] = locations[0]["diagnostic"]
     return issue
 
 

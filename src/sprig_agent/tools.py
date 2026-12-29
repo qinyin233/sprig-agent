@@ -44,7 +44,7 @@ from .web_fetch import WebFetcher
 from .jobs import Jobs
 from .lsp import LanguageServers
 from .lsp_client import LspError
-from .edit_match import failure_details, with_edit_failure
+from .edit_match import failure_details, proposal_position, with_edit_failure
 from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import DuplicateBOM, LineEndingFailure, argument_error as line_argument_error, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
@@ -2962,6 +2962,7 @@ class Tools:
         parts = self._parts(path)
         rules = self.instructions.prepare_action(parts[:-1])
         added_endings = None
+        positions = [] if self.config.syntax_guard and self.config.tool_enabled("read_file") else None
         with self._parent(path) as (fd, name):
             before_raw, before_stat = self._snapshot(fd, name)
             before = self._decode(before_raw or b"")
@@ -2986,7 +2987,8 @@ class Tools:
                     line_edits = parse_edits(before, line_patch, MAX_FILE, self._check_cancelled)
                 elif read_id is not None and self.review_line_endings and self.instructions.model_action_active:
                     added_endings = {}
-                after = replace_lines(before, line_edits, self._check_cancelled, review=added_endings)
+                after = replace_lines(before, line_edits, self._check_cancelled, review=added_endings,
+                                      positions=positions)
             elif before_stat is None:
                 if multiple:
                     raise ToolError("edits require an existing file")
@@ -3005,12 +3007,16 @@ class Tools:
                         return {"error": "old must match exactly once in an existing file", "changed": False,
                                 "edit_failure": failure_details(before, previous, index,
                                     (start, second) if second >= 0 else (), self._check_cancelled)}
-                    spans.append((start, start + len(previous), replacement))
+                    spans.append((start, start + len(previous), replacement, index))
                 spans.sort(key=lambda span: span[0])
                 if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
                     raise ToolError("replacement matches overlap in the original file")
-                chunks, end = [], 0
-                for start, stop, replacement in spans:
+                chunks, end, shift = [], 0, 0
+                for start, stop, replacement, index in spans:
+                    if positions is not None:
+                        left = start + shift
+                        positions.append((index, stop, left, left + len(replacement)))
+                        shift = left + len(replacement) - stop
                     chunks.extend((before[end:start], replacement))
                     end = stop
                 chunks.append(before[end:])
@@ -3039,12 +3045,17 @@ class Tools:
                 issue = first_parse_error(syntax)
                 if issue and issue["before"] in {"parsed", "absent"}:
                     problem = "Syntax guard: proposal does not parse"
+                    failure = {"reason": "syntax_guard"}
                     if config.tool_enabled("read_file"):
                         problem = f"Syntax guard: proposed {issue['language']} parse error"
+                        if "diagnostic" in issue:
+                            failure["diagnostic"] = issue["diagnostic"]
                         if "line" in issue:
                             problem += f" at line {issue['line']}, column {issue['column']}"
-                    return with_edit_failure(config, {"error": problem + ". Revise and retry.", "changed": False},
-                                             {"reason": "syntax_guard"})
+                            if positions:
+                                failure["position"] = proposal_position(
+                                    before, after, positions, issue, self._check_cancelled, hunk=line_patch is not _MISSING)
+                    return with_edit_failure(config, {"error": problem + ". Revise and retry.", "changed": False}, failure)
             if self._edit_preview:
                 return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
                                    line_edits if by_line else None)

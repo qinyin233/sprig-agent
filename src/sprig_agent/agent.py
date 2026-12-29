@@ -3139,6 +3139,10 @@ class Agent:
                                 self.emit(hint)
                         if name == "patch_files" and visible.get("detail", "").startswith("Syntax guard:"):
                             self.emit(f"[patch file {visible['stopped_file']}] {visible['detail']}")
+                        rejected_edit = visible.get("edit_failure")
+                        if (name in {"edit_file", "edit_lines", "patch_files"} and isinstance(rejected_edit, dict)
+                                and rejected_edit.get("reason") == "syntax_guard" and len(rejected_edit) > 1):
+                            self.emit("[syntax] " + json.dumps(rejected_edit, ensure_ascii=False))
                         if name == "patch_files" and visible.get("syntax_errors"):
                             self.emit("[syntax; earlier writes] " + json.dumps(visible["syntax_errors"], ensure_ascii=False))
                     elif result.get("approved") is False:

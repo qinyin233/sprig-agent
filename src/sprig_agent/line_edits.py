@@ -96,7 +96,7 @@ def validate_edits(edits, maximum, check_cancelled):
                 raise ValueError("combined line replacements exceed 512 KiB")
 
 
-def replace_lines(text, edits, check_cancelled, *, review=None):
+def replace_lines(text, edits, check_cancelled, *, review=None, positions=None):
     """Keep literal edits strict unless the caller can present a corrected diff."""
     wanted = {boundary for edit in edits for boundary in (edit["start_line"] - 1, edit["end_line"])}
     # UTF-8 BOM is a file marker, not part of a replaceable first line.
@@ -144,6 +144,8 @@ def replace_lines(text, edits, check_cancelled, *, review=None):
         if (new and start == stop == len(text) and prefix_size > marker and prefix_last not in "\r\n"
                 and not new.startswith(("\r", "\n"))):
             raise LineEndingFailure(index, "start", endings)
+        if positions is not None:
+            positions.append((index, stop, prefix_size, prefix_size + len(new)))
         chunks.extend((prefix, new))
         written, last = prefix_size + len(new), new[-1] if new else prefix_last
         end = stop
