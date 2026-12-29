@@ -69,7 +69,7 @@ Sprig 前三次请求用于读取和检索。第 4 次同时提出三份 `edit_l
 - [OpenCode 1.18.34](opencode-repository-comparison.md) 保留原生 CLI、会话及调度，经七个受控 MCP 工具访问临时副本，禁用原生 shell 及任意路径访问。Sprig 使用自身的系统提示、历史管理和工具。二者给模型看到的上下文不同。这组对照无法估计开放全部工具后的差距。
 - 双方使用 `--stream --max-steps 8 --max-tokens 8192 --max-context-bytes 524288 --request-timeout 120 --command-timeout 60 --independent-post-check`。OpenCode 原生请求带有 `stream_options.include_usage=true`。Sprig 另用 `--request-usage --model-commands checks-only --check-after-edit --preserve-reasoning --compact-context --deduplicate-reads --stable-prefix --task-map-bytes 2048 --syntax-guard --python-binding-guard --recover-output-limit --max-output-recoveries 2 --focus-after-inspections 2`。
 - 请求字节为累计请求体大小。活跃秒数含 HTTP，已扣除任务内人工审批等待。任务计时和审批数都不含另行执行的独立复验。每格仅一次生成，生成长度和服务等待时间都会影响活跃耗时。
-- 运行时从归档提取候选代码，复核文件后才运行。数值文件的 `source.git_subtrees` 与候选提交 `5c859c8` 的三个目录一致。`run_tests_subtree` 专指测量时的测试目录，测量后补充了回归测试和文档。发布前还修复了 Pi 对照客户端的 Node.js 路径兼容性、macOS 的 PDF 按页渲染，以及 Windows 命令输出中 AppContainer 临时目录的遮盖。以下命令可检查全部代码差异。数值文件不含密钥、服务地址、本机路径、原始对话、补丁或审批正文。
+- 运行时从归档提取候选代码，复核文件后才运行。数值文件的 `source.git_subtrees` 与候选提交 `5c859c8` 的三个目录一致。`run_tests_subtree` 专指测量时的测试目录，测量后补充了回归测试和文档。发布前还修复了 Pi 对照客户端的 Node.js 路径兼容性、macOS 的 PDF 按页渲染，以及 Windows 命令输出中 AppContainer 临时目录的遮盖。另修复了命令行打开[已保存目标](goals.md#进程退出后继续)时意外发起请求的问题，这四次对照均从新会话开始。以下命令可检查全部代码差异。数值文件不含密钥、服务地址、本机路径、原始对话、补丁或审批正文。
 
 ```sh
 git rev-parse 5c859c8:src 5c859c8:benchmarks 5c859c8:scripts

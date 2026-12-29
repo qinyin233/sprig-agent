@@ -37,7 +37,7 @@ from .terminal_input import TerminalInputs, correction_text, current_feedback, f
 from .requirements import command as requirement_command, display as requirement_display
 from .requirement_checks import command as verification_command
 from .json_budget import JSON_OPTIONS
-from . import check_repro, check_setup
+from . import check_repro, check_setup, goals
 
 
 def approve(description):
@@ -118,8 +118,6 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                  "/continue starts a fresh step budget.")
         else:
             emit(notice + " Use /continue or enter a new request when ready.")
-
-    from . import goals
 
     def run(task, *, requirement=None, retry=False, goal=None, pdf=None):
         nonlocal messages, status
@@ -789,7 +787,7 @@ def main(argv=None):
                              "Values above 1 allow saving partial progress. Requires --recover-context-budget")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--save-session", metavar="NAME", help="save this conversation locally without encryption")
-    group.add_argument("--resume", metavar="NAME", help="continue a saved conversation")
+    group.add_argument("--resume", metavar="NAME", help="resume a conversation (use /goal resume in chat to continue saved goals)")
     group.add_argument("--list-sessions", action="store_true", help="list local session metadata without contacting a model")
     group.add_argument('--session-usage', metavar='NAME', help='inspect saved numeric request usage offline; no model selection, credentials, replay or transcript output')
     group.add_argument("--verify", action="store_true", help="only run configured fixed checks with fresh approvals; no model credentials, request or saved transcript")
@@ -989,11 +987,22 @@ def main(argv=None):
         confirm = lambda text: approve(redact(text, config.secrets))
         emit_delta = lambda text: print(terminal_text(text), end="", flush=True)
         messages = None
+        autostart = bool(args.resume)
         session_name = args.resume or args.save_session or ("auto-" + uuid.uuid4().hex if config.auto_save_session else None)
         if session_name:
             store = SessionStore(session_dir, config)
             if args.resume:
                 messages = store.load(args.resume)
+                if not args.chat and store.pending_inputs(session_name)["pending"]:
+                    emit("Saved pending inputs require explicit recovery. Resume with --chat and use /pending apply or /pending discard, then /continue. No model request sent.")
+                    return 2
+                # A bare resume must not implicitly spend a new budget on a goal.
+                if not (args.task or "").strip() and (saved := goals.goal_state(messages)) is not None:
+                    args.task, autostart = None, False
+                    emit(f"Saved goal · {saved.status} · {saved.reason}. No model request sent. "
+                         "Use /goal in --chat or --tui to review the goal and choose the next action.")
+                    if not args.chat:
+                        return 2
             else:
                 store.ensure_new(session_name)
         emit(f"Sprig | model: {config.model} | endpoint: {config.base_url} | workdir: {config.workdir}")
@@ -1145,13 +1154,10 @@ def main(argv=None):
                     except OSError:
                         result["warning"] = "model changed, but old session lock cleanup failed; exit before resuming that file elsewhere"
                 return agent, messages, result
-            return chat(agent, args.task, messages, emit, autostart=bool(args.task or args.resume),
+            return chat(agent, args.task, messages, emit, autostart=autostart,
                         model_selection=model_selection, switch_model=switch_model, fork_conversation=fork_conversation,
                         pending_control=pending_control, terminal_inputs=terminal_inputs, initial_pdf=initial_pdf,
                         revise_conversation=lambda target, body, history: fork_conversation(target, history, replacement=body))
-        if args.resume and store.pending_inputs(session_name)["pending"]:
-            emit("Saved pending inputs require explicit recovery. Resume with --chat and use /pending apply or /pending discard, then /continue. No model request sent.")
-            return 2
         with feedback_scope(terminal_inputs):
             options = {"context_files": (initial_pdf,)} if initial_pdf else {}
             _, complete = agent.run(args.task, messages, **options)
