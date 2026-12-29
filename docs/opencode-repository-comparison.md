@@ -23,6 +23,8 @@ OpenCode 负责原生系统提示、模型循环、会话历史和 MCP 调度。
 
 - 原生进程使用空工作目录、临时主目录和本地服务地址。代码只在父进程管理的副本中。真实密钥和服务地址不会通过配置或环境传给 OpenCode。配置禁用其他提供商和内置工具。此处是对照环境，不能作为通用操作系统沙箱。
 - 仅监听回环地址，每轮使用随机路径。自动标题请求由本地响应，记录在 `local_only`。模型菜单必须恰好是 `repo_list`、`repo_glob`、`repo_grep`、`repo_read`、`repo_edit`、`repo_write` 和 `repo_run_check`。发往服务的提示中使用 `/workspace` 代替本机临时路径。发送前核对字节预算与隐私限制。
+- [OpenCode 1.18.34](https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/mcp/index.ts#L390-L414) 在连接时取得工具定义。[客户端 SDK](https://github.com/modelcontextprotocol/typescript-sdk/blob/v1.29.0/src/client/streamableHttp.ts#L558-L567) 初始化后还会探测独立事件流。这个本机端点只处理 POST，按 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#listening-for-messages-from-the-server) 对通过地址校验的 MCP GET 返回 405。
+- 本机 MCP 的每次请求使用单独连接。如果初始化已开始、尚未列出工具，且 CLI 的第一条正文请求只带系统和用户消息、没有工具字段，驱动会阻止转发。在没有任何模型调用、审批或工具操作且验收器完整时，最多用全新的本机进程和目录再启动一次。查看 `local_only.catalog_retry` 和 `local_only.discarded_title` 可识别这次启动和丢弃的本地标题。再次缺少工具清单时结果为 `catalog_unavailable`。已有模型请求、工具列表被替换或参数不符均不会触发这次重启。
 - 流式响应经过完整性校验后原样交给 CLI。MCP 调用名和参数必须与当次模型输出中的提案逐项匹配，仅能消费一次。读取上限 2000 行，结果最多 16000 字节。编辑和写入都需已读、未变的现有源文件，并完整审阅实际差异。无法修改测试、替换检查器或自定命令。固定检查不接收任何参数。
 - 真实请求次数、请求字节、HTTP 耗时、操作类型、批准等待与独立验收分别记录。保留失败、拒绝和用尽预算的记录。报告含模型标识和服务地址，原始报告仅供本机使用。比较时核对任务、夹具和检查器摘要。独立复验通过也不等于客户端已在预算内交付。
 

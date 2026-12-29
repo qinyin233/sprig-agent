@@ -72,6 +72,7 @@ class OpenCodeBroker(Broker):
         self.nonce = nonce
         self.pending = Counter()
         self.ended = self.title = False
+        self.awaiting_catalog = False
 
     def completion(self, body):
         cfg = self.config
@@ -84,6 +85,12 @@ class OpenCodeBroker(Broker):
             self.title = True
             self.auxiliary["title"] = 1
             return _title(cfg.model)
+        # A failed MCP handshake can make the CLI construct the initial turn
+        # without any tools. Never forward that turn or invent a tool menu.
+        if (self.awaiting_catalog and self.started is None and set(body) <= fields
+                and body.get("stream_options", {}) in ({}, {"include_usage": True})
+                and len(messages) == 2 and [m["role"] for m in messages] == ["system", "user"]):
+            raise Stop("catalog_unavailable")
         if (self.ended or set(body) - (fields | {"tools", "tool_choice"})
                 or body.get("tool_choice") != "auto" or len(body["tools"]) != len(TOOL_NAMES)
                 or {tool["function"]["name"] for tool in body["tools"]} != TOOL_NAMES
@@ -125,9 +132,11 @@ class OpenCodeBroker(Broker):
     def rpc(self, body):
         method = body.get("method")
         if method == "initialize":
+            self.awaiting_catalog = True
             result = {"protocolVersion": body["params"]["protocolVersion"], "capabilities": {"tools": {}},
                       "serverInfo": {"name": "repo", "version": "1.0.0"}}
         elif method == "tools/list":
+            self.awaiting_catalog = False
             result = {"tools": [tool.schema(name) for name, tool in opencode_tools.TOOLS.items()]}
         elif method == "tools/call":
             args = body["params"].get("arguments", {})
@@ -155,15 +164,29 @@ class Bridge(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
+        # This single-threaded server handles exactly one request per socket.
+        self.send_header("Connection", "close")
+        if status == 405:
+            self.send_header("Allow", "POST")
         self.end_headers()
         self.wfile.write(data)
+
+    def _local(self):
+        return (self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
+                and "Origin" not in self.headers and "Transfer-Encoding" not in self.headers)
+
+    def do_GET(self):
+        # The MCP client probes for an optional server-initiated event stream
+        # after initialization. This comparison only offers POST responses.
+        if not self._local() or self.path != "/" + self.server.broker.nonce + "/mcp":
+            return self._reply(status=403)
+        self._reply(status=405)
 
     def do_POST(self):
         broker = self.server.broker
         prefix = "/" + broker.nonce
-        if (self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
+        if (not self._local()
                 or self.path not in (prefix + "/mcp", prefix + "/v1/chat/completions")
-                or self.headers.get("Origin") or self.headers.get("Transfer-Encoding")
                 or self.headers.get_content_type() != "application/json"
                 or len(self.headers.get_all("Content-Length", ())) != 1):
             return self._reply(status=403)
@@ -202,11 +225,31 @@ def settings(model, address, max_tokens):
     return {"enabled_providers": ["controlled"], "share": "disabled", "autoupdate": False, "snapshot": False,
             "formatter": False, "lsp": False, "permission": {"*": "deny", "repo_*": "allow"},
             "provider": {"controlled": provider}, "model": "controlled/" + model, "small_model": "controlled/" + model,
-            "mcp": {"repo": {"type": "remote", "url": address + "/mcp", "oauth": False, "timeout": 3600000}},
+            "mcp": {"repo": {"type": "remote", "url": address + "/mcp", "oauth": False,
+                             "headers": {"Connection": "close"}, "timeout": 3600000}},
             "compaction": {"auto": False, "prune": False}}
 
 
 def run_worker(exe, broker, private, task):
+    # Retry only a local launch, before any request, approval or execution.
+    # Each attempt gets a different home, workspace, endpoint and nonce.
+    for attempt in range(2):
+        root = private / f"launch-{attempt}"
+        root.mkdir(mode=0o700)
+        try:
+            return _run_once(exe, broker, root, task)
+        except Stop as reason:
+            if (attempt or str(reason) != "catalog_unavailable" or broker.started is not None
+                    or broker.requests or broker.operations):
+                raise
+            if not broker.intact():
+                raise Stop("verifier_modified") from None
+            broker.auxiliary["catalog_retry"] = 1
+            if broker.auxiliary.pop("title", 0):
+                broker.auxiliary["discarded_title"] = 1
+
+
+def _run_once(exe, broker, private, task):
     work = private / "workspace"
     work.mkdir()
     env = environment(private, os.environ)
@@ -251,7 +294,7 @@ def run_case(case, options, *, case_adapter, request_interval=0, confirm=approve
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", options["model"])):
         raise ValueError("unsupported OpenCode benchmark options")
     exe = installation()
-    client = Client("opencode", VERSION, "one OpenCode CLI run with controlled repository MCP tools and no shell",
+    client = Client("opencode", VERSION, "one OpenCode task with controlled MCP tools, no shell and at most one local startup retry",
                     exe.parent, {"driver": Path(__file__), "binary": exe, "tools": Path(opencode_tools.__file__)},
                     OpenCodeBroker, partial(run_worker, exe))
     return run_client(client, case, options, case_adapter=case_adapter, request_interval=request_interval,

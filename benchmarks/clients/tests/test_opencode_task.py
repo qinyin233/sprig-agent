@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -101,6 +102,26 @@ class OpenCodeTests(unittest.TestCase):
         self.assertEqual(report["outcome"], "provider_error")
         measurement, = report["requests"]["measurements"]
         self.assertEqual((measurement["stream_error"], measurement["finish_reason"]), ("output_limit", "length"))
+        self.assertFalse(report["operations"])
+        self.assertFalse(approvals)
+
+    def test_missing_initial_mcp_catalog_does_not_spend_a_model_turn(self):
+        original = opencode_task.OpenCodeBroker.rpc
+        launches = []
+
+        def empty_first_catalog(broker, request):
+            if request["method"] == "initialize":
+                launches.append(broker.work)
+            if request["method"] == "tools/list" and len(launches) == 1:
+                return {"jsonrpc": "2.0", "id": request["id"], "result": {"tools": []}}
+            return original(broker, request)
+
+        with patch.object(opencode_task.OpenCodeBroker, "rpc", empty_first_catalog):
+            report, captured, approvals = self.execute([answer(API, True, text="done")], [], max_steps=1)
+        self.assertEqual(len(set(launches)), 2)
+        self.assertEqual(report["outcome"], "session_ended")
+        self.assertEqual(report["local_only"]["catalog_retry"], 1)
+        self.assertEqual(len(captured), 1)
         self.assertFalse(report["operations"])
         self.assertFalse(approvals)
 

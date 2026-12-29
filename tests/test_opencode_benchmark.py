@@ -1,5 +1,6 @@
 """Offline boundaries of the pinned native repository comparison."""
 from copy import deepcopy
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import sys
@@ -48,8 +49,37 @@ class OpenCodeBoundaryTests(unittest.TestCase):
         with patch.object(self.bridge, 'send', return_value=reply):
             self.bridge.completion(deepcopy(self.request))
 
+    def test_optional_mcp_stream_declines_only_on_the_private_mcp_route(self):
+        with oc.Server(("127.0.0.1", 0), oc.Bridge) as server:
+            server.timeout = 2
+            server.broker, server.stopped = self.bridge, None
+            endpoint = "/" + self.bridge.nonce + "/mcp"
+            for path, headers, expected in (
+                (endpoint, {"Accept": "text/event-stream"}, 405),
+                (endpoint, {"Origin": "https://example.invalid"}, 403),
+                (endpoint, {"Host": "example.invalid"}, 403),
+                ("/wrong/mcp", {}, 403),
+                ("/" + self.bridge.nonce + "/v1/chat/completions", {}, 403),
+            ):
+                with self.subTest(status=expected, headers=list(headers)):
+                    client = HTTPConnection(*server.server_address, timeout=3)
+                    try:
+                        client.request("GET", path, headers=headers)
+                        server.handle_request()
+                        response = client.getresponse()
+                        self.assertEqual(response.status, expected)
+                        self.assertEqual(response.getheader("Allow"), "POST" if expected == 405 else None)
+                        self.assertEqual(response.getheader("Connection"), "close")
+                        self.assertEqual(response.read(), b"")
+                    finally:
+                        client.close()
+            self.assertIsNone(server.stopped)
+            self.assertFalse(self.bridge.requests)
+            self.assertFalse(self.approvals)
+
     def test_cli_settings_limit_native_access(self):
         config = oc.settings('fixture', 'http://127.0.0.1:1234/fake', 2048)
+        self.assertEqual(config["mcp"]["repo"]["headers"], {"Connection": "close"})
         self.assertEqual(config['permission'], {'*': 'deny', 'repo_*': 'allow'})
         self.assertFalse(config['snapshot'])
         self.assertFalse(config['lsp'])
@@ -76,6 +106,48 @@ class OpenCodeBoundaryTests(unittest.TestCase):
             data['messages'].append({'role': 'user', 'content': 'title'})
             self.assertIn(b'[DONE]', self.bridge.completion(data))
             self.assertEqual(self.bridge.auxiliary, {"title": 1})
+
+    def test_missing_catalog_requires_a_matching_startup_request(self):
+        body = {k: v for k, v in self.request.items() if k not in ("tools", "tool_choice")}
+        with self.assertRaisesRegex(Stop, "unexpected_payload"):
+            self.bridge.completion(body)
+        self.bridge.rpc({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}})
+        with self.assertRaisesRegex(Stop, "catalog_unavailable"):
+            self.bridge.completion(body)
+        for other in (body | {"tools": []}, body | {"metadata": {}}, body | {"stream": False},
+                      body | {"messages": list(reversed(body["messages"]))}):
+            with self.assertRaisesRegex(Stop, "unexpected_payload"):
+                self.bridge.completion(other)
+        self.bridge.rpc({"id": 2, "method": "tools/list"})
+        with self.assertRaisesRegex(Stop, "unexpected_payload"):
+            self.bridge.completion(body)
+        self.assertFalse(self.bridge.requests)
+        self.assertFalse(self.approvals)
+
+    def test_catalog_restart_is_bounded_and_never_retries_a_model_turn(self):
+        for cause, started, expected in (("catalog_unavailable", None, 2), ("catalog_unavailable", 0.0, 1),
+                                         ("unexpected_payload", None, 1), ("provider_error", None, 1)):
+            self.bridge.started = started
+            self.bridge.auxiliary = {}
+            with self.subTest(cause=cause, started=started), tempfile.TemporaryDirectory() as parent:
+                with patch.object(oc, "_run_once", side_effect=Stop(cause)) as launch:
+                    with self.assertRaisesRegex(Stop, cause):
+                        oc.run_worker(None, self.bridge, Path(parent), "exercise")
+                    self.assertEqual(launch.call_count, expected)
+                    roots = {call.args[2] for call in launch.call_args_list}
+                    self.assertEqual(len(roots), expected)
+                    self.assertEqual(self.bridge.auxiliary.get("catalog_retry", 0), expected - 1)
+        self.assertFalse(self.bridge.requests)
+        self.assertFalse(self.approvals)
+
+    def test_catalog_restart_stops_if_verifier_changes_during_the_first_launch(self):
+        self.bridge.intact = lambda: False
+        with patch.object(oc, "_run_once", side_effect=Stop("catalog_unavailable")) as launch:
+            with self.assertRaisesRegex(Stop, "verifier_modified"):
+                oc.run_worker(None, self.bridge, self.root, "exercise")
+        launch.assert_called_once()
+        self.assertFalse(self.bridge.requests)
+        self.assertFalse(self.bridge.auxiliary)
 
     def test_no_spontaneous_action_and_no_replay_or_type_coercion(self):
         args = {'filePath': self.path, 'limit': 1}
