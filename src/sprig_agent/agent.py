@@ -54,6 +54,7 @@ from .tools import (DISCOVERY_RESULT_BUDGET_ERROR, DISCOVERY_RESULT_FIELDS, FILE
                     SEARCH_RESULT_BUDGET_ERROR, TOOL_SCHEMAS, ToolError, Tools, configured_schema)
 from .tools import schema as tool_schema
 from .edit_batch import path_key
+from .patch_retry import PatchRetry, RETRY_ERROR
 from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
 from .message_origin import INVESTIGATION_KEY, ORIGIN, application_message, application_origin
@@ -2110,7 +2111,7 @@ class Agent:
         return before is not None and not self.steering_ids().issubset(before)
 
     def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, steering_before=None,
-                  pending_read=None):
+                  pending_read=None, draft=None):
         def check_request():
             self._check_cancelled()
             if self._new_steering(steering_before):
@@ -2235,6 +2236,11 @@ class Agent:
                         messages.pop()
                     else:
                         self.emit("[edit-check] Rechecked earlier format warnings for repeated failures.")
+        if draft and not self.had_rejected_action and not recovering_output and not resume_reads:
+            offered = draft.propose(self.tools, history, messages, schemas, records)
+            if offered and self._advice_fits(messages, report, offered):
+                schemas = offered
+                draft.offered = True
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations
@@ -2853,20 +2859,23 @@ class Agent:
         retry_ceiling = retry.request_ceiling if retry else None
         last_edit_end = None
         pending_read = None
+        pending_patch = None
         steps = iter(range(self._step + 1, self.config.max_steps + 1))
         for step in steps:
             self._step = step
             self._check_cancelled()
+            draft, pending_patch = pending_patch, None
             steering_before = self.steering_ids()
             if self._steer(messages):
                 resume_reads = False
+                draft = None
             self._job_notices(messages)
             try:
                 refresh, resume_reads = resume_reads, False
                 ceiling, retry_ceiling = retry_ceiling, None
                 previous_read, pending_read = pending_read, None
                 response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling,
-                                          steering_before=steering_before, pending_read=previous_read)
+                                          steering_before=steering_before, pending_read=previous_read, draft=draft)
             except (ResponseSuperseded, ProviderError) as error:
                 if isinstance(error, ResponseSuperseded) or self._new_steering(steering_before):
                     self._check_cancelled()
@@ -2981,6 +2990,15 @@ class Agent:
                     for name, args, _ in requests):
                 self._skip_batch(messages, calls, "Invalid arguments. No calls ran. Submit a fresh batch.", requests)
                 continue
+            retrying = any(name == "patch_files" and isinstance(args, dict) and "retry_batch" in args
+                           for name, args, _ in requests)
+            if retrying:
+                expanded = draft.expand(self.tools, requests[0][1]) if draft and len(calls) == 1 else None
+                if not expanded:
+                    self._skip_batch(messages, calls, RETRY_ERROR, requests)
+                    continue
+                self.emit(f"[patch] Will recheck all {len(expanded['files'])} files. Each change needs fresh approval.")
+                requests = [("patch_files", expanded, None)]
             if any(call["function"]["name"] == "question" for call in calls):
                 if self._question_batch(messages, calls, requests):
                     last_edit_end = None
@@ -3071,6 +3089,9 @@ class Agent:
                                                    and pending.current(self.tools) else None)
                         else:
                             result = self._execute_model_tool(name, arguments)
+                    if (not retrying and step < self.config.max_steps and isinstance(self.tools, Tools)
+                            and (blocked is not None or name == "patch_files") and "edit_failure" in result):
+                        pending_patch = PatchRetry.capture(self.tools, calls, requests, index, result)
                     self.work_progress.observe(step, name, result, arguments=arguments,
                                                declined=(result.get("approved") is False if investigations is not None
                                                          else self._declined_action == self._action),

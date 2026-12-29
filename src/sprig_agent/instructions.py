@@ -94,6 +94,9 @@ class ProjectInstructions:
         if self.enabled:
             self.served = self._fingerprints(records)
 
+    def matches_served(self, records):
+        return not self.enabled or (records is not None and self.served == self._fingerprints(records))
+
     @contextmanager
     def model_action(self):
         previous = self.model_action_active
