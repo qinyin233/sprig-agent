@@ -30,6 +30,7 @@ class RuntimeEvent:
     def snapshot(self):
         data = asdict(self)
         data["work"]["edit_outcomes"] = dict(self.work.edit_outcomes)
+        data["work"]["unoffered_tools"] = dict(self.work.unoffered_tools)
         return data
 
 
@@ -63,6 +64,8 @@ def work_label(snapshot, *, chinese=False):
     if not work or not work["model_responses"]:
         return ""
     offered = f"{work['text_edit_offered_rounds']}/{work['model_responses']}"
+    missing = ", ".join(f"{name} ×{count}" for name, count in work.get("unoffered_tools", {}).items())
+    detail = f" ({missing})" if missing else ""
     if chinese:
         parts = [f"源码调查 {work['inspection_rounds']} 轮", f"提供文本编辑工具 {offered} 轮"]
         if work.get("inspection_focus_step"):
@@ -70,7 +73,7 @@ def work_label(snapshot, *, chinese=False):
         if work.get("repeated_inspection_rounds"):
             parts.append(f"重复调查 {work['repeated_inspection_rounds']} 轮")
         if work['unoffered_calls']:
-            parts.append(f"请求未提供的工具 {work['unoffered_calls']} 次")
+            parts.append(f"请求未提供的工具 {work['unoffered_calls']} 次{detail}")
         if work['command_proposals']:
             parts.append(f"模型命令提案 {work['command_proposals']} 次，批准 {work['approved_commands']} 次，"
                          f"收到退出码 {work['command_exit_codes']} 次")
@@ -85,7 +88,7 @@ def work_label(snapshot, *, chinese=False):
         if work.get("repeated_inspection_rounds"):
             parts.append(f"repeated inspections {work['repeated_inspection_rounds']}")
         if work['unoffered_calls']:
-            parts.append(f"unoffered tool calls {work['unoffered_calls']}")
+            parts.append(f"unoffered tool calls {work['unoffered_calls']}{detail}")
         if work['command_proposals']:
             parts.append(f"model commands {work['command_proposals']} proposed, {work['approved_commands']} approved, "
                          f"{work['command_exit_codes']} exit codes")

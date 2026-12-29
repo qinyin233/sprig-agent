@@ -1,0 +1,970 @@
+{
+  "scope": "Independent post-check of disposable Windows fixtures, one row per trial. Controlled external clients, not default installations. Active time excludes approval waits and independent checks. Host operations count accepted and failed tool executions, in that order.",
+  "provider": "USTC",
+  "host": "Windows",
+  "inputs": {
+    "flask-routes": {
+      "common": {
+        "case": "flask-routes",
+        "language": "python",
+        "python": "3.11.14",
+        "fixture_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+        "task_sha256": "c816dd9767d8c89289065f71a0220bd111e5e280995ddd2792e05f0640c9ffdb",
+        "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "wire_api": "chat_completions",
+        "stream": true,
+        "synthetic_history": false,
+        "model": "deepseek-flash-2",
+        "max_steps": 8,
+        "max_context_bytes": 524288,
+        "request_timeout_seconds": 120.0,
+        "command_timeout_seconds": 60.0,
+        "request_deadline_seconds": 300
+      },
+      "source": {
+        "repository": "pallets/flask",
+        "protocol": 1,
+        "base_commit": "182ce3dd15dfa3537391c3efaf9c3ff407d134d4",
+        "base_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+        "acceptance_commit": "6931b252935188744415b301ab2e3d3bd5ee5498",
+        "acceptance_snapshot_sha256": "490faa4f0475445e3082a4d82a8a0d52264e8241ce8688a6e8a0b6a4d5f7b9a8",
+        "comparison_lock_sha256": "b42d6e686e7300f39a8193da5db6b7d6bdabf06fff293c53930b66d6aa58d46c",
+        "expected_checks": 9,
+        "collection_sha256": "197139eea24c8f239300f8fb1d5cc4e12d73495cee52b47e6e3a8727dc50dcbc",
+        "checks_sha256": "b23acdf2c745fd7ee1cbd9299fd0028148f4d38989423ae42499c1a654b06354"
+      },
+      "sprig": {
+        "check_before_task": false,
+        "check_after_edit": true,
+        "task_map_bytes": 2048,
+        "syntax_guard": true,
+        "compact_context": true,
+        "recover_output_limit": true,
+        "preserve_reasoning": true,
+        "deduplicate_reads": true,
+        "stable_prefix": true
+      }
+    },
+    "flask-routes-v2": {
+      "common": {
+        "case": "flask-routes-v2",
+        "language": "python",
+        "python": "3.11.14",
+        "fixture_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+        "task_sha256": "c816dd9767d8c89289065f71a0220bd111e5e280995ddd2792e05f0640c9ffdb",
+        "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "wire_api": "chat_completions",
+        "stream": true,
+        "synthetic_history": false,
+        "model": "deepseek-flash-2",
+        "max_steps": 8,
+        "max_context_bytes": 524288,
+        "request_timeout_seconds": 120.0,
+        "command_timeout_seconds": 60.0,
+        "request_deadline_seconds": 300
+      },
+      "source": {
+        "repository": "pallets/flask",
+        "protocol": 2,
+        "base_commit": "182ce3dd15dfa3537391c3efaf9c3ff407d134d4",
+        "base_sha256": "d33fc168691c63f62ad170428ee73717f2028665400878845be96108a25fcd6f",
+        "acceptance_commit": "6931b252935188744415b301ab2e3d3bd5ee5498",
+        "acceptance_snapshot_sha256": "490faa4f0475445e3082a4d82a8a0d52264e8241ce8688a6e8a0b6a4d5f7b9a8",
+        "comparison_lock_sha256": "b42d6e686e7300f39a8193da5db6b7d6bdabf06fff293c53930b66d6aa58d46c",
+        "expected_checks": 14,
+        "collection_sha256": "74694dd5e9c9db6e66381ab770b032ec96f196e8db82555daccb520440a23801",
+        "checks_sha256": "5f831e6147de98f7d0e5135a1903641c828380aa22880c2e11a8a47c3bc20f8b"
+      },
+      "sprig": {
+        "check_before_task": false,
+        "check_after_edit": true,
+        "task_map_bytes": 2048,
+        "syntax_guard": true,
+        "compact_context": true,
+        "recover_output_limit": true,
+        "preserve_reasoning": true,
+        "deduplicate_reads": true,
+        "stable_prefix": true
+      }
+    }
+  },
+  "sources": {
+    "fmt": {
+      "tree": "77fcee394c5120b1ee8020f490867b0e3e635c86",
+      "archive_sha256": "93c50c34616010cff986dcedef4d518dce749265aecc1cafea3a0655cb89397a",
+      "commit": "3c2fe874482fd6a5751fb329663a438c45084a7c"
+    },
+    "spans": {
+      "tree": "bf206203f43af709cc3f5ccf3e54a0fe0f4a0b4c",
+      "archive_sha256": "b4f77647d3638f72b17a9619fd6ee83108ce8f4dd9c2db2d2f46c8573fe85bd3"
+    },
+    "decline": {
+      "tree": "5bc1e54371086a1ecfda35149c2b80f2c46f0a7c",
+      "archive_sha256": "4b591aed4d6b80d2bedbb587be27da8336fd3420fbb083311838f817f62f2b25",
+      "commit": "1a038b1d8703e0362b8db7b7052570a7d0de90c7"
+    },
+    "advice": {
+      "tree": "3adffa40f78af3eba8281aefb2cf4236112aafce",
+      "archive_sha256": "ed70071405d24aba5c0e858fc43c57d6d66ed3a02af37525a23307643fd17475",
+      "commit": "9f13d96bd4ed52af1f3c91afed76e6c239719b03"
+    },
+    "oc": {
+      "tree": "0b3d46ac84787a170c0c84f22fe5b5dabb836f6f",
+      "archive_sha256": "7967cab3a798a238c4abd84d68e77506688c36ad1e931e7c4e697e24925c455a",
+      "commit": "13577abcab6b34949c8e63a35aa6ce5968f29482"
+    },
+    "trail": {
+      "tree": "f126fb5448ffcac2688e184e8afeb368f09c97f9",
+      "archive_sha256": "49e36237ee768c290a45822a2df5d854a2926bb1bb5d153a591022914901d0fd",
+      "commit": "0850c21e6aa63d44053c3dfc0114d57d60b9c7a7"
+    },
+    "ocdetail": {
+      "tree": "7f492ae786b4fc88c64bba228740e1004328c52b",
+      "archive_sha256": "cd4ad6e1f514577931153ef1e21d0d99b0a4b8ecfe8855db6c1b55b46eeebbbd",
+      "commit": "4dfa8c4a1f90d15bff55d210e2aee4eb7c83ef38"
+    },
+    "fair": {
+      "tree": "a19f50af042d9447b7725200a73bc3fa2258bbed",
+      "archive_sha256": "5dd177a45b5b9d726b24edf19476da58224ece2525b7c519052f5ec9ae9107be",
+      "commit": "bb001a7746c4e6855fdb56912ce7e9cef82a38cf"
+    }
+  },
+  "trials": [
+    {
+      "trial": "fmtFR1",
+      "case": "flask-routes",
+      "client": "sprig",
+      "source": "fmt",
+      "verifier_sha256": "a001b81d50179cf815660a1cbf13777535723a83638d71d465a006d4656ea9ee",
+      "driver_sha256": "87a35e2d7702008c95ec252374d78945082b63fdd8e09584847d62a10e0006d2",
+      "recorded_at_utc": "2026-12-27T11:59:39.456339+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 305094.466,
+      "elapsed_ms": 341726.585,
+      "approvals": {
+        "requests": 2,
+        "accepted": 2,
+        "rejected": 0,
+        "wait_ms": 36632.12
+      },
+      "independent": {
+        "collected": 9,
+        "checks_passed": 9,
+        "skipped": 0,
+        "status": "passed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "ask",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 8,
+      "edit_outcomes": {
+        "failed": 1,
+        "changed": 1
+      },
+      "session_tools": {
+        "grep": 6,
+        "glob": 3,
+        "read_file": 4,
+        "edit_lines": 2,
+        "run": 1
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 359620,
+        "elapsed_ms": 268217.066,
+        "request_sizes": [
+          11735,
+          14732,
+          28913,
+          35900,
+          47142,
+          69684,
+          68641,
+          82873
+        ]
+      }
+    },
+    {
+      "trial": "spansFRv2A",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "spans",
+      "verifier_sha256": "2f5b86097248bd8c2e21e2ab3b3681cdd2c6b2363fd16e4d9976649c922f6368",
+      "driver_sha256": "87a35e2d7702008c95ec252374d78945082b63fdd8e09584847d62a10e0006d2",
+      "recorded_at_utc": "2026-12-27T12:26:44.148245+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 244028.71,
+      "elapsed_ms": 422534.917,
+      "approvals": {
+        "requests": 2,
+        "accepted": 0,
+        "rejected": 2,
+        "wait_ms": 178506.207
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 7,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "ask",
+      "request_failures": {
+        "output_limit": 2
+      },
+      "first_change_step": null,
+      "edit_outcomes": {},
+      "session_tools": {
+        "grep": 5,
+        "read_file": 2,
+        "run": 2
+      },
+      "http": {
+        "attempts": 6,
+        "request_bytes": 160111,
+        "elapsed_ms": 224941.685,
+        "request_sizes": [
+          11735,
+          13304,
+          21458,
+          35851,
+          34809,
+          42954
+        ]
+      }
+    },
+    {
+      "trial": "piFRv2A",
+      "case": "flask-routes-v2",
+      "client": "pi",
+      "source": "spans",
+      "verifier_sha256": "2f5b86097248bd8c2e21e2ab3b3681cdd2c6b2363fd16e4d9976649c922f6368",
+      "driver_sha256": "84c1d0516084e3bd64bdd0589bf460efb62ea310ec45b1c5e670bb578f060756",
+      "recorded_at_utc": "2026-12-27T12:31:53.718864+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "step_limit",
+      "acceptance_passed": false,
+      "active_ms": 150263.72,
+      "elapsed_ms": 257401.635,
+      "approvals": {
+        "requests": 2,
+        "accepted": 2,
+        "rejected": 0,
+        "wait_ms": 107137.915
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 2,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 5
+      },
+      "version": "1.0.0",
+      "client_check_passed": false,
+      "entry": {
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3",
+        "sdk_entry": "5482298b995db935f7b96f5d6056fa1c36ac6fc80456be594ef65b83c62b0d30",
+        "worker": "e8c0e9733bfe6aa0045cec56bd8ceac3685593929a90bb66ebf2a2df4b9ec66e",
+        "driver": "84c1d0516084e3bd64bdd0589bf460efb62ea310ec45b1c5e670bb578f060756",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343"
+      },
+      "startup_ms": 5463.889,
+      "host_operations": {
+        "grep": [
+          4,
+          0
+        ],
+        "read": [
+          6,
+          0
+        ],
+        "write": [
+          1,
+          0
+        ],
+        "run_check": [
+          1,
+          0
+        ]
+      },
+      "session_tools": {},
+      "recorded_stream_errors": [],
+      "http": {
+        "attempts": 8,
+        "request_bytes": 250138,
+        "elapsed_ms": 112464.114,
+        "request_sizes": [
+          7804,
+          13403,
+          19387,
+          25095,
+          34076,
+          40717,
+          49770,
+          59886
+        ]
+      }
+    },
+    {
+      "trial": "checkFRv2A",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "decline",
+      "verifier_sha256": "02e02077ac3d135ee5b51887ddaa990c2231ec0a0fef29bfd53ebfd08134c283",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T12:52:24.709226+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 317958.472,
+      "elapsed_ms": 425945.141,
+      "approvals": {
+        "requests": 4,
+        "accepted": 4,
+        "rejected": 0,
+        "wait_ms": 107986.669
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 9,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 4,
+      "edit_outcomes": {
+        "changed": 2
+      },
+      "session_tools": {
+        "grep": 5,
+        "read_file": 5,
+        "edit_lines": 2,
+        "run": 2,
+        "glob": 1
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 326303,
+        "elapsed_ms": 273345.993,
+        "request_sizes": [
+          11212,
+          11143,
+          23716,
+          31654,
+          44672,
+          54925,
+          68038,
+          80943
+        ]
+      }
+    },
+    {
+      "trial": "checkFRv2B",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "advice",
+      "verifier_sha256": "5c3909d3d848bc111314d062fd8170ebd4b2a9ad30987da8ceed15f2cc2ac0e8",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T13:01:20.475500+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 270511.953,
+      "elapsed_ms": 437259.085,
+      "approvals": {
+        "requests": 4,
+        "accepted": 4,
+        "rejected": 0,
+        "wait_ms": 166747.132
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 2,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 5
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 4,
+      "edit_outcomes": {
+        "changed": 2
+      },
+      "session_tools": {
+        "grep": 6,
+        "glob": 2,
+        "read_file": 2,
+        "edit_lines": 1,
+        "run": 2,
+        "edit_file": 1
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 258432,
+        "elapsed_ms": 229042.943,
+        "request_sizes": [
+          11212,
+          11646,
+          19109,
+          26618,
+          40007,
+          40765,
+          45711,
+          63364
+        ]
+      }
+    },
+    {
+      "trial": "ocFRv2A",
+      "case": "flask-routes-v2",
+      "client": "opencode",
+      "source": "oc",
+      "verifier_sha256": "5c3909d3d848bc111314d062fd8170ebd4b2a9ad30987da8ceed15f2cc2ac0e8",
+      "driver_sha256": "5002abd926c40ddae933eefdc073fe87ff7066ef451f671d9be1fb551aec6a8c",
+      "recorded_at_utc": "2026-12-27T13:10:05.600585+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 140878.656,
+      "elapsed_ms": 140878.656,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 7,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "version": "1.18.34",
+      "client_check_passed": null,
+      "entry": {
+        "driver": "5002abd926c40ddae933eefdc073fe87ff7066ef451f671d9be1fb551aec6a8c",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "3827e4500807212ee8f9af18df2930f5564c50aa2ec732e945ae1250bf8eba40",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "f68818d3e363d9e18943323ebc084c2a09629e5b2d7be694763e1240b61d37de",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "startup_ms": 6311.4,
+      "local_only": {
+        "title": 1
+      },
+      "host_operations": {
+        "list": [
+          1,
+          0
+        ],
+        "glob": [
+          2,
+          0
+        ],
+        "grep": [
+          3,
+          0
+        ],
+        "read": [
+          6,
+          0
+        ]
+      },
+      "session_tools": {
+        "list": 1,
+        "glob": 2,
+        "grep": 3,
+        "read": 6
+      },
+      "recorded_stream_errors": [],
+      "http": {
+        "attempts": 7,
+        "request_bytes": 175852,
+        "elapsed_ms": 106095.682,
+        "request_sizes": [
+          11867,
+          12575,
+          15303,
+          18664,
+          27429,
+          42495,
+          47519
+        ]
+      }
+    },
+    {
+      "trial": "trailFRv2A",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "trail",
+      "verifier_sha256": "7b39d12b2475d728d85cb022aa5190e5a46da8d61e2a3615f5d1a341158b4453",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T13:17:13.082478+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 216932.888,
+      "elapsed_ms": 274752.712,
+      "approvals": {
+        "requests": 3,
+        "accepted": 3,
+        "rejected": 0,
+        "wait_ms": 57819.824
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 14,
+        "skipped": 0,
+        "status": "passed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 7,
+      "edit_outcomes": {
+        "changed": 1
+      },
+      "session_tools": {
+        "grep": 4,
+        "read_file": 3,
+        "edit_lines": 1,
+        "run": 2
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 170383,
+        "elapsed_ms": 185858.477,
+        "request_sizes": [
+          11212,
+          12729,
+          13380,
+          13931,
+          17103,
+          28980,
+          27938,
+          45110
+        ]
+      }
+    },
+    {
+      "trial": "ocFRv2B",
+      "case": "flask-routes-v2",
+      "client": "opencode",
+      "source": "ocdetail",
+      "verifier_sha256": "7b39d12b2475d728d85cb022aa5190e5a46da8d61e2a3615f5d1a341158b4453",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "recorded_at_utc": "2026-12-27T13:21:50.286281+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "step_limit",
+      "acceptance_passed": false,
+      "active_ms": 175682.416,
+      "elapsed_ms": 182497.634,
+      "approvals": {
+        "requests": 1,
+        "accepted": 1,
+        "rejected": 0,
+        "wait_ms": 6815.218
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 7,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "version": "1.18.34",
+      "client_check_passed": null,
+      "entry": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "3827e4500807212ee8f9af18df2930f5564c50aa2ec732e945ae1250bf8eba40",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "f68818d3e363d9e18943323ebc084c2a09629e5b2d7be694763e1240b61d37de",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "startup_ms": 6268.225,
+      "local_only": {
+        "title": 1
+      },
+      "host_operations": {
+        "list": [
+          1,
+          0
+        ],
+        "glob": [
+          1,
+          0
+        ],
+        "grep": [
+          3,
+          0
+        ],
+        "read": [
+          8,
+          0
+        ],
+        "edit": [
+          1,
+          1
+        ]
+      },
+      "session_tools": {
+        "list": 1,
+        "glob": 1,
+        "grep": 3,
+        "read": 8,
+        "edit": 2
+      },
+      "recorded_stream_errors": [],
+      "http": {
+        "attempts": 8,
+        "request_bytes": 347176,
+        "elapsed_ms": 128838.492,
+        "request_sizes": [
+          11867,
+          12561,
+          18721,
+          30658,
+          56307,
+          70817,
+          71560,
+          74685
+        ]
+      }
+    },
+    {
+      "trial": "fairFRv2A",
+      "case": "flask-routes-v2",
+      "client": "opencode",
+      "source": "fair",
+      "verifier_sha256": "45573639ecab71229853acb3cd192bba984f94c25b5efca4719cf22dea1abe21",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "recorded_at_utc": "2026-12-27T13:31:04.212157+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 198393.068,
+      "elapsed_ms": 198393.068,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 7,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "version": "1.18.34",
+      "client_check_passed": null,
+      "entry": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "startup_ms": 5495.711,
+      "local_only": {
+        "title": 1
+      },
+      "host_operations": {
+        "list": [
+          1,
+          0
+        ],
+        "glob": [
+          2,
+          1
+        ],
+        "grep": [
+          6,
+          0
+        ],
+        "read": [
+          9,
+          0
+        ]
+      },
+      "session_tools": {
+        "list": 1,
+        "glob": 3,
+        "grep": 6,
+        "read": 9
+      },
+      "recorded_stream_errors": [
+        "output_limit"
+      ],
+      "http": {
+        "attempts": 8,
+        "request_bytes": 304762,
+        "elapsed_ms": 147497.845,
+        "request_sizes": [
+          11867,
+          14920,
+          18453,
+          30404,
+          43232,
+          54483,
+          63068,
+          68335
+        ]
+      }
+    },
+    {
+      "trial": "fairSprFRv2A",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "fair",
+      "verifier_sha256": "45573639ecab71229853acb3cd192bba984f94c25b5efca4719cf22dea1abe21",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T13:37:38.651281+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": false,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 259103.995,
+      "elapsed_ms": 356184.285,
+      "approvals": {
+        "requests": 5,
+        "accepted": 5,
+        "rejected": 0,
+        "wait_ms": 97080.289
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 14,
+        "skipped": 0,
+        "status": "passed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 5,
+      "edit_outcomes": {
+        "changed": 2
+      },
+      "session_tools": {
+        "grep": 5,
+        "read_file": 3,
+        "edit_lines": 2,
+        "run": 3
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 288811,
+        "elapsed_ms": 215550.323,
+        "request_sizes": [
+          11212,
+          14564,
+          18180,
+          28201,
+          42302,
+          54295,
+          54287,
+          65770
+        ]
+      }
+    },
+    {
+      "trial": "fairOC8k",
+      "case": "flask-routes-v2",
+      "client": "opencode",
+      "source": "fair",
+      "verifier_sha256": "45573639ecab71229853acb3cd192bba984f94c25b5efca4719cf22dea1abe21",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "recorded_at_utc": "2026-12-27T13:42:02.484840+00:00",
+      "generation_options": {
+        "max_tokens": 8192
+      },
+      "request_usage": true,
+      "outcome": "step_limit",
+      "acceptance_passed": false,
+      "active_ms": 135798.671,
+      "elapsed_ms": 135798.671,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 7,
+        "skipped": 0,
+        "status": "failed",
+        "other_failures": 0
+      },
+      "version": "1.18.34",
+      "client_check_passed": null,
+      "entry": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "startup_ms": 5772.441,
+      "local_only": {
+        "title": 1
+      },
+      "host_operations": {
+        "list": [
+          4,
+          1
+        ],
+        "glob": [
+          1,
+          0
+        ],
+        "read": [
+          9,
+          0
+        ],
+        "grep": [
+          5,
+          0
+        ]
+      },
+      "session_tools": {
+        "list": 5,
+        "glob": 1,
+        "read": 9,
+        "grep": 5
+      },
+      "recorded_stream_errors": [],
+      "http": {
+        "attempts": 8,
+        "request_bytes": 316469,
+        "elapsed_ms": 81618.186,
+        "request_sizes": [
+          11867,
+          12879,
+          18355,
+          21825,
+          30625,
+          57822,
+          80289,
+          82807
+        ]
+      }
+    },
+    {
+      "trial": "fairSpr8k",
+      "case": "flask-routes-v2",
+      "client": "sprig",
+      "source": "fair",
+      "verifier_sha256": "45573639ecab71229853acb3cd192bba984f94c25b5efca4719cf22dea1abe21",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T13:46:00.936055+00:00",
+      "generation_options": {
+        "max_tokens": 8192
+      },
+      "request_usage": false,
+      "outcome": "acceptance_passed",
+      "acceptance_passed": true,
+      "active_ms": 137167.158,
+      "elapsed_ms": 181278.577,
+      "approvals": {
+        "requests": 3,
+        "accepted": 3,
+        "rejected": 0,
+        "wait_ms": 44111.419
+      },
+      "independent": {
+        "collected": 14,
+        "checks_passed": 14,
+        "skipped": 0,
+        "status": "passed",
+        "other_failures": 0
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {},
+      "first_change_step": 7,
+      "edit_outcomes": {
+        "failed": 1,
+        "changed": 1
+      },
+      "session_tools": {
+        "grep": 4,
+        "read_file": 3,
+        "edit_lines": 2,
+        "run": 2
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 275263,
+        "elapsed_ms": 105165.01,
+        "request_sizes": [
+          11212,
+          13336,
+          17137,
+          23673,
+          41194,
+          49146,
+          57630,
+          61935
+        ]
+      }
+    }
+  ]
+}

@@ -104,7 +104,7 @@ def reviewed_target(config, messages, failures, shown, check_cancelled):
     return tuple(targets)
 
 
-def visible_checkpoint_edits(config, history, projected, failures, check_cancelled):
+def visible_checkpoint_edits(config, history, projected, failures, check_cancelled, *, with_reads=False):
     """Join local edit links to unabridged tool calls immediately before a failed checkpoint."""
     tail = history[-MAX_RESUME_MESSAGES:]
     original = _failed_edits(config, tail, len(tail), failures)
@@ -118,14 +118,26 @@ def visible_checkpoint_edits(config, history, projected, failures, check_cancell
     start, visible = _batch(projected, end)
     if len(original) != len(visible):
         return ()
-    matches = []
+    matches, has_read = [], False
     for i, ((call, receipt), (shown, result)) in enumerate(zip(original, visible), start + 1):
         check_cancelled()
-        if call != shown or _completed(call, receipt.get("content"), check_cancelled) is None:
+        if call != shown:
             return ()
         actual = historical_object(receipt["content"], MAX_RECEIPT_CHARS)
         displayed = historical_object(result["content"], MAX_RECEIPT_CHARS)
         if not displayed or not actual:
+            return ()
+        if with_reads and call["function"]["name"] == "read_file":
+            # A mixed batch may support an earlier warning only. Do not treat a
+            # read as an edit or enable the restricted final repair tool set.
+            if (actual != displayed or not valid_read_id(actual.get("read_id"))
+                    or not isinstance(actual.get("content"), str)
+                    or any(actual.get(k) for k in ("error", "skipped", "context_elided", "truncated",
+                                                    "interrupted", "cancelled", "outcome"))):
+                return ()
+            has_read = True
+            continue
+        if _completed(call, receipt.get("content"), check_cancelled) is None:
             return ()
         # Only the earlier request-local Python review can differ.
         rows = displayed.get("files", [displayed])
@@ -137,7 +149,7 @@ def visible_checkpoint_edits(config, history, projected, failures, check_cancell
         if actual != displayed:
             return ()
         matches.append((i, receipt, displayed))
-    return matches
+    return matches if has_read == with_reads else ()
 
 
 def _receipt_targets(call, original, check_cancelled):

@@ -36,9 +36,11 @@ TUI 侧栏现在显示准备上下文、等待模型响应、工具处理、等�
 | `model_responses` | 主循环采纳并完成意图保存回调的回复，含纯文本、参数有误的调用。旧引导下被整体丢弃的回复、协议解析失败和重试次数不计入。固定回放也会计数 |
 | `text_edit_offered_rounds` | 上述回复对应的请求中，至少提供了 `edit_file`、`edit_lines`、`patch_files` 之一的轮数。工具列在请求中仍须通过路径、版本和批准检查 |
 | `unoffered_calls` | 模型提出的调用中，工具名未在该次请求提供的次数。一个回复可有多次调用 |
+| `unoffered_tools` | 按内置工具名统计上面这些调用。任何其他名字都合并成 `unknown`，不记录原名或参数。禁用、当前阶段未提供和模型拼错名称需要分开排查 |
 | `inspection_rounds`、`inspection_calls` | [源码调查工具](work-progress.md)成功返回的轮数和调用次数。同轮成功两次算一轮，重置连续调查提醒时保留本次累计值 |
 | `repeated_inspection_rounds` | 本轮结束时，最近 1 至 3 轮的调查序列与前一段完全相同，就加一。每轮最多加一。连续三轮 A、A、A 共计两次，交替四轮 A、B、A、B 共计一次 |
 | `repeat_focus_step` | 因重复调查而提前给出定向读取和编辑选项的轮次。每项任务至多一次，未触发时为 `null`。后续是否有编辑、批准和改动需分别核对 |
+| `inspection_focus_step` | 达到[用户指定的调查轮数](configuration.md#给一次集中处理留出轮次)后实际提示已核对行号的步骤。未发出时为 `null`，提示不收回工具 |
 | `command_proposals`、`approved_commands`、`command_exit_codes` | 模型提出 `run`、`run_check` 的调用数、实际批准次数和直接收到整数退出码的次数。基线、编辑后检查、最终验收和独立复验另计 |
 | `edit_proposals` | 直接编辑工具、`file_action` 或能识别为重命名、应用代码操作的 LSP 调用数。一次多文件补丁算一次提案 |
 | `first_edit_step`、`first_change_step` | 第一次提出编辑、第一次从编辑结果确认改动所在的循环步骤，从 1 开始。未观察到时为 `null` |

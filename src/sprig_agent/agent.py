@@ -1520,11 +1520,6 @@ class Agent:
         # Prefer actual evidence, check tools and IDs to optional schema detail.
         for index, row in enumerate(schemas):
             if row["function"]["name"] == "patch_files":
-                if self.config.max_session_request_bytes is not None:
-                    remaining = self.session_limits()["max_session_request_bytes"]["remaining"]
-                    if remaining is None:
-                        return schemas
-                    limit = remaining if limit is None else min(limit, remaining)
                 detailed = list(schemas)
                 detailed[index] = copy.deepcopy(PATCH_FILES_SCHEMA)
                 if self._advice_fits(messages, report, detailed, limit=limit):
@@ -1619,6 +1614,11 @@ class Agent:
             messages[0] = original
 
     def _advice_fits(self, messages, report, schemas, *, limit=None):
+        if self.config.max_session_request_bytes is not None:
+            remaining = self.session_limits()["max_session_request_bytes"]["remaining"]
+            if remaining is None:
+                return False
+            limit = remaining if limit is None else min(limit, remaining)
         size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
         if limit is not None and size > limit:
             return False
@@ -1682,16 +1682,15 @@ class Agent:
         note += "Visible line ranges by read_id: " + json.dumps(coverage, **JSON_OPTIONS)
         if redact(note, self.config.secrets) == note:
             messages.append(application_message(note))
-            limit = None
-            if self.config.max_session_request_bytes is not None:
-                limit = self.session_limits()["max_session_request_bytes"]["remaining"]
-            if not self._advice_fits(messages, report, schemas, limit=limit):
+            if not self._advice_fits(messages, report, schemas):
                 messages.pop()
             elif scheduled:
                 report["inspection_focus"] = True
 
     def _show_revision_retry(self, messages, report, schemas, index, path, result):
         if result["edit_failure"]["reason"] == "stale_revision":
+            return
+        if result["edit_failure"]["reason"] == "patch_manifest" and not self.config.tool_enabled("patch_files"):
             return
         observations = recent_visible_reads(messages[:index], self._check_cancelled, include_edit_results=True)
         key = path_key(PurePosixPath(path).parts)
@@ -1725,13 +1724,9 @@ class Agent:
             if len(content.encode("utf-8")) > self.config.max_output:
                 return False
             trial[index] = {**messages[index], "content": content}
-        size = request_size(self.config, trial, schemas, check_cancelled=self._check_cancelled)
-        if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
-                and size >= self.config.max_context_bytes * self.config.context_trigger_ratio)):
+        if not self._advice_fits(trial, report, schemas):
             return False
         messages[:] = trial
-        report["before_bytes"] += size - report["after_bytes"]
-        report["after_bytes"] = size
         return True
 
     def _record_api_reviews(self, identity, visible, content, reviews):
@@ -2225,10 +2220,19 @@ class Agent:
                 self.emit(f"[task map] Included {added} bytes of declaration locations for this request only")
         if (self._failed_edit and not resume_reads and not recovering_output and not self.had_rejected_action
                 and self._failed_edit.current(self.tools)):
-            from .edit_spans import after_failed_check
+            from .edit_spans import after_failed_check, earlier_formats
             updates = after_failed_check(self.tools, self._failed_edit, history, messages)
-            if updates and self._fit_tool_observations(messages, report, schemas, updates):
+            shown = bool(updates) and self._fit_tool_observations(messages, report, schemas, updates)
+            if shown:
                 self.emit("[edit-check] Included verified changed line ranges for this request only.")
+            if (shown or not updates) and self._failed_edit.step + 1 == step and self._format_history:
+                note = earlier_formats(self.tools, self._failed_edit, history, messages, updates, self._format_history)
+                if note:
+                    messages.append(application_message(note))
+                    if not self._advice_fits(messages, report, schemas):
+                        messages.pop()
+                    else:
+                        self.emit("[edit-check] Rechecked earlier format warnings for repeated failures.")
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations

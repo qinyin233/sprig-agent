@@ -193,6 +193,15 @@ def format_issues(tree, check):
     return found
 
 
+def warning_locations(review):
+    """Keep at most three source-free formatting observations from an approved version."""
+    return tuple((item["change"], item["line"], item["use_line"])
+                 for item in (review or {}).get("changes", ()) if item.get("kind") == "format"
+                 and item.get("change") in ("parallel_punctuation", "missing_format_argument",
+                                            "invalid_format_template", "format_field_reused")
+                 and all(type(item.get(key)) is int and item[key] > 0 for key in ("line", "use_line")))[:3]
+
+
 def changed_formats(before, after, previous):
     """Follow issues introduced in this turn only while the exact preimage matches."""
     if before is None or not after:

@@ -1,13 +1,15 @@
 """Request-local line locations from the last approved diff. Never issue read IDs."""
 from hashlib import sha256
 import io
+import json
+from pathlib import PurePosixPath
 
 from .change_receipts import edit_ids
 from .change_review import edits
 from .changes import unpack
 from .config import redact
 from .probe_repair import visible_checkpoint_edits
-from .revisions import MAX_RESUME_READS, valid_read_id
+from .revisions import MAX_RESUME_READS, recent_visible_reads, valid_read_id
 
 MAX_LINES = 32768
 MAX_HUNKS = 16
@@ -57,7 +59,57 @@ def _review_lines(entry, locations):
                              "They do not prove the cause. Use this read_id for a small supported fix.")
 
 
-def after_failed_check(tools, batch, history, projected):
+def earlier_formats(tools, batch, history, projected, updates, tracked):
+    """Surface earlier approved diagnostics only for repeated failures on a later checkpoint."""
+    from .context import failed_checks
+    if not tracked or not batch.current(tools):
+        return
+    repeated = False
+    for index, _, result in failed_checks(tools.config, projected):
+        if projected[index].get("tool_call_id") not in batch.failures or result.get("output_truncated"):
+            return
+        delta = result.get("failure_delta")
+        if isinstance(delta, dict) and delta.get("compared_with") == "edit-check":
+            count = delta.get("repeated", delta.get("listed_repeated"))
+            repeated |= type(count) is int and count > 0
+    if not repeated:
+        return
+    if not updates:
+        updates = after_failed_check(tools, batch, history, projected, with_reads=True)
+        if not updates:
+            return
+    seen = {PurePosixPath(row["path"]).parts for result in updates.values()
+            for row in result.get("files", [result])}
+    known = dict(tools.read_versions.snapshot())
+    candidates = {}
+    recent = recent_visible_reads(projected, tools._check_cancelled, include_edit_results=True)
+    for path, digest, identity in recent:
+        parts = PurePosixPath(path).parts
+        if parts in seen or parts not in tracked:
+            continue
+        seen.add(parts)
+        expected, _, hints = tracked[parts]
+        if hints and digest == expected and known.get(identity) == (parts, expected):
+            candidates[path, digest, identity] = hints
+            if len(candidates) == 3:
+                break
+    if not candidates:
+        return
+    verified = tools.verified_read_sources(candidates)
+    if len(verified) != len(candidates) or not batch.current(tools) or known != dict(tools.read_versions.snapshot()):
+        return
+    notes = {identity: [{"change": kind, "line": line, "use_line": use} for kind, line, use in hints]
+             for (_, _, identity), hints in candidates.items()}
+    text = ("Application observation. A failure is listed again after edits to other files. "
+            "Compare the requested behavior with these earlier warnings in still-current files before "
+            "changing test expectations. The warnings cannot establish the cause or intended wording. "
+            "Any fix needs fresh approval. Earlier format warnings by read_id: "
+            + json.dumps(notes, separators=(",", ":")))
+    if len(text.encode()) <= tools.config.max_output and redact(text, tools.config.secrets) == text:
+        return text
+
+
+def after_failed_check(tools, batch, history, projected, *, with_reads=False):
     """Require a complete visible batch, its exact journal suffix, and all current versions."""
     config, state = tools.config, tools.history.state
     if (config.read_only or not config.tool_enabled("read_file") or not config.tool_enabled("edit_lines")
@@ -67,7 +119,8 @@ def after_failed_check(tools, batch, history, projected):
     check = tools._check_cancelled
     updates, links = {}, []
     try:
-        for index, receipt, result in visible_checkpoint_edits(config, history, projected, batch.failures, check):
+        receipts = visible_checkpoint_edits(config, history, projected, batch.failures, check, with_reads=with_reads)
+        for index, receipt, result in receipts:
             ids = edit_ids(receipt)
             entries = result.get("files", [result])
             if len(ids) != len(entries) or len(links) + len(ids) > MAX_RESUME_READS:

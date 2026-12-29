@@ -286,6 +286,8 @@ Provider 保留最近 128 条进程内数值记录，累计计数独立保存；
 
 [Commander.js 同模型对照](docs/live-evaluation-commander-20261227.md)中，Sprig 在 7 次请求后通过 66/66，mini-SWE-agent 在 8 次请求后为 57/66。Sprig 的 HTTP 总用时较长。Click 的一次独立追加试验为 640/642。单次结果不能确定跨项目排名。
 
+[与 OpenCode 原生 CLI 的同模型对照](docs/live-evaluation-opencode-20261227.md)中，Sprig 在两种输出上限下均通过了 Flask 路由的 14 项加强检查。Click 同预算的一对运行分别为 639/642 和 635/642，双方均未完成。文中另列了工具修正前的记录和后续独立试验。
+
 ### 会话管理
 
 ```sh

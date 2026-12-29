@@ -80,6 +80,19 @@ class ToolDiagnosticsTests(unittest.TestCase):
         for value in (first, second, third, "private", "other.txt"):
             self.assertNotIn(value, combined)
 
+    def test_preflight_reason_and_manifest_index_are_bounded_and_do_not_retain_details(self):
+        tracker = module.ToolDiagnostics()
+        for reason in ("syntax_guard", "line_endings_mismatch", "not_found", "ambiguous", "empty_old"):
+            row = tracker.record("patch_files", {}, {"changed": False, "detail": "private",
+                                   "error": "private", "edit_failure": {"reason": reason, "text": "private"}})
+            self.assertEqual(row, {"edit_failure_reason": reason, "error": True})
+        for index in (1, 16, 17, 0, True, "private"):
+            row = tracker.record("patch_files", {}, {"changed": False, "error": "private",
+                                 "edit_failure": {"reason": "patch_manifest", "index": index, "issue": "read_id"}})
+            valid = type(index) is int and 1 <= index <= 16
+            self.assertEqual(row.get("patch_manifest_index"), index if valid else None)
+            self.assertNotIn("private", repr(row))
+
     def test_patch_manifest_issues_are_allowlisted_and_scoped(self):
         issues = ("files_field", "files_array", "empty_files", "single_file", "too_many_files",
                   "file_entry", "file_path", "read_id", "patch_text", "duplicate_path")

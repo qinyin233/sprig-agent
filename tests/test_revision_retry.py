@@ -276,6 +276,52 @@ class RevisionRetryTests(unittest.TestCase):
         self.approve.assert_not_called()
         self.assertEqual(self.path.read_bytes(), b"old\r\n")
 
+    def manifest_history(self, files):
+        history = self.history()
+        proposal = {"files": files}
+        history[-2] = model_call("edit", "patch_files", proposal)
+        result = self.tools.execute("patch_files", proposal)
+        self.assertEqual(result["edit_failure"]["reason"], "patch_manifest")
+        history[-1]["content"] = json.dumps(result)
+        return history
+
+    def test_manifest_recovery_requires_a_unique_target_and_only_one_bad_id(self):
+        other = {**EDIT, "path": "other.txt"}
+        valid = "r0123456789ab-5"
+        with patch.object(self.tools, "verified_read_sources") as verify:
+            for files in ([EDIT, other], [EDIT, {**EDIT, "path": "./target.txt", "read_id": valid}],
+                          [EDIT, None], [{**EDIT, "extra": True}], [{**EDIT, "patch": "@@"}],
+                          [{**EDIT, "path": "not_seen.txt"}], [{**EDIT, "edits": [], "read_id": valid}]):
+                self.assertNotIn("revalidated_read", self.project(self.manifest_history(files)))
+            history = self.manifest_history([EDIT])
+            receipt = json.loads(history[-1]["content"])
+            for key, value in (("partial", False), ("approved", False), ("changed_files", 0), ("stopped_file", 1)):
+                history[-1]["content"] = json.dumps({**receipt, key: value})
+                self.assertNotIn("revalidated_read", self.project(history))
+            for field, value in (("index", True), ("index", 2), ("index", 0), ("issue", "read_id")):
+                bad = {**receipt, "edit_failure": {**receipt["edit_failure"], field: value}}
+                history[-1]["content"] = json.dumps(bad)
+                self.assertNotIn("revalidated_read", self.project(history))
+            verify.assert_not_called()
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
+    def test_no_manifest_retry_on_drift_steering_exclusion_or_budget_exhaustion(self):
+        history = self.manifest_history([{**EDIT, "read_id": None}])
+        self.assertNotIn("revalidated_read", self.project([*history, {"role": "user", "content": "pause"}]))
+        self.assertNotIn("revalidated_read", self.project(history, spare=0))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        for settings in ({"max_session_request_bytes": 32}, {"read_only": True},
+                         {"excluded_paths": ("target.txt",)}, {"disabled_tools": ("read_file",)},
+                         {"disabled_tools": ("patch_files",)}):
+            with closing(Tools(replace(self.config, **settings), self.approve)) as tools:
+                self.assertNotIn("revalidated_read", self.project(history, tools=tools))
+                self.assertEqual(tools.read_versions.snapshot(), ())
+        self.path.write_bytes(b"updated\r\n")
+        self.assertNotIn("revalidated_read", self.project(history))
+        self.assertEqual(self.tools.read_versions.snapshot(), ())
+        self.approve.assert_not_called()
+
     def test_retry_requires_a_wholly_unapplied_batch(self):
         history = self.history()
         other = {"path": "other.txt", "old": "before", "new": "after"}

@@ -12,7 +12,7 @@ sandbox_sources = ["src", "tests"]
 model_commands = "checks-only"
 ```
 
-在 TUI 或聊天里用 `/checks` 查看固定检查数量。模型只能提出预先配置的验收命令，运行仍需逐次批准。默认模式为 `off`，命令以宿主用户的权限运行。项目配置不能指定隔离策略或提供这个文件清单。所选路径和模式绑定到会话。Linux 用户参见 [bubblewrap 模式](command-sandbox.md)。
+在 TUI 或聊天里用 `/checks` 查看固定检查数量，用 `/verify` 逐项批准运行固定检查。模型只能提出预先配置的验收命令，运行仍需逐次批准。默认模式为 `off`，命令以宿主用户的权限运行。项目配置不能指定隔离策略或提供这个文件清单。所选路径和模式绑定到会话。Linux 用户参见 [bubblewrap 模式](command-sandbox.md)。
 
 ## 批准前后发生什么
 

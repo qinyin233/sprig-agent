@@ -3,10 +3,11 @@
 from collections import OrderedDict
 from copy import copy
 import json
+from pathlib import PurePosixPath
 import re
 import uuid
 
-from .edit_batch import MAX_BATCH_FILES
+from .edit_batch import MAX_BATCH_FILES, path_key
 from .message_origin import application_origin, user_request
 from .search import match_read_rows, source_window_mode, source_window_rows
 
@@ -116,6 +117,33 @@ def _visible_edit_results(function, message):
             yield source, digest, identity
 
 
+def _manifest_read_target(args, result):
+    """A manifest rejected before preflight has no stopped_file or write receipts."""
+    failure = result["edit_failure"]
+    files, index = args.get("files"), failure.get("index")
+    if (set(result) != {"changed", "error", "edit_failure"} or set(failure) != {"reason", "issue", "index"}
+            or set(args) != {"files"} or not isinstance(files, list)
+            or type(index) is not int or not 1 <= index <= len(files) <= MAX_BATCH_FILES):
+        return
+    paths = set()
+    for i, entry in enumerate(files, 1):
+        if (not isinstance(entry, dict) or entry.keys() - {"read_id"} not in
+                ({"path", "edits"}, {"path", "patch"}, {"path", "replacements"})):
+            return
+        path = entry["path"]
+        if not isinstance(path, str) or not 0 < len(path) <= 4096:
+            return
+        key = path_key(PurePosixPath(path).parts)
+        expects_valid_id = i != index
+        if key in paths or valid_read_id(entry.get("read_id")) != expects_valid_id:
+            return
+        paths.add(key)
+    target = files[index - 1]
+    issue = "read_id" if "read_id" in target else "file_entry"
+    if failure["issue"] == issue:
+        return target["path"]
+
+
 def latest_revision_failure(messages):
     """Locate a rejected proposal in the last complete tool batch, before any write."""
     end = len(messages)
@@ -153,6 +181,11 @@ def latest_revision_failure(messages):
     index, function, result = failed
     failure = result.get("edit_failure")
     if result.get("skipped") or not isinstance(failure, dict):
+        return
+    if function["name"] == "patch_files" and failure.get("reason") == "patch_manifest":
+        path = _manifest_read_target(_object(function.get("arguments"), MAX_RESUME_RESULT_CHARS), result)
+        if path:
+            return index, path, result
         return
     bad_arguments = (function["name"] == "edit_lines" and failure == {"reason": "edit_arguments"})
     bad_format = failure.get("source") == "read_id" and failure.get("reason") in EDIT_FORMAT_FAILURES

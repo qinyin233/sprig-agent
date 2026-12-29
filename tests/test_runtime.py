@@ -289,6 +289,7 @@ class RuntimeTests(unittest.TestCase):
         metadata = json.dumps([e.snapshot() for e in self.events])
         self.assertNotIn("fixture-secret", metadata)
         self.assertTrue(any(e.tool == "unknown" for e in self.events))
+        self.assertEqual(agent.runtime_snapshot()["work"]["unoffered_tools"], {"unknown": 1})
         previous = len(agent.provider.calls)
         output = []
         with patch("builtins.input", side_effect=["/status", "/exit"]):

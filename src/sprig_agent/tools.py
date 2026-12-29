@@ -3011,7 +3011,7 @@ class Tools:
             config, version = self.config, self._conversation_version
             previous_formats = ()
             if self._format_history and parts in self._format_history and before_stat is not None:
-                expected, prior = self._format_history[parts]
+                expected, prior, _ = self._format_history[parts]
                 if digest(before_raw) == expected:
                     previous_formats = prior
             guarded = (config.syntax_guard and self._edit_preview != "fragment"
@@ -3027,7 +3027,8 @@ class Tools:
                         problem = f"Syntax guard: proposed {issue['language']} parse error"
                         if "line" in issue:
                             problem += f" at line {issue['line']}, column {issue['column']}"
-                    return {"error": problem + ". Revise and retry.", "changed": False}
+                    return with_edit_failure(config, {"error": problem + ". Revise and retry.", "changed": False},
+                                             {"reason": "syntax_guard"})
             if self._edit_preview:
                 return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
                                    line_edits if by_line else None)
@@ -3098,9 +3099,10 @@ class Tools:
             if self._format_history is not None:
                 self._format_history.pop(parts, None)
                 if active:
+                    from .python_formats import warning_locations
                     if len(self._format_history) >= 8:
                         self._format_history.pop(next(iter(self._format_history)))
-                    self._format_history[parts] = written_digest, active
+                    self._format_history[parts] = written_digest, active, warning_locations(review)
             if review:
                 self._api_reviews.append((path, written_digest, review))
         if by_line:

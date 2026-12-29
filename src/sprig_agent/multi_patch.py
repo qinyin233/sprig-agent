@@ -81,13 +81,17 @@ def _bounded(tools, summary, details, error=None, failure=None, *, syntax=()):
     def fits(candidate):
         return len(json.dumps(redact(candidate, secrets), ensure_ascii=False).encode("utf-8")) <= budget
 
-    if failure:
+    # Keep the parser's line and column ahead of the optional classification.
+    syntax_rejection = failure and failure.get("reason") == "syntax_guard"
+    if failure and not syntax_rejection:
         summary = with_edit_failure(tools.config, summary, failure)
     if error:
         text = redact(error, secrets)[:512]
         candidate = {**summary, "detail": text}
         if fits(candidate):
             summary = candidate
+    if syntax_rejection:
+        summary = with_edit_failure(tools.config, summary, failure)
     # Preserve at least one actionable location even when the outer receipt
     # cannot carry every path, read handle or per-file parser report.
     if syntax:

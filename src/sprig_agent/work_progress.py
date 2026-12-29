@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .command_launch import CommandNotStarted
+from .config import TOOL_NAMES
 from .revisions import command_settled
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
@@ -22,6 +23,7 @@ class WorkSummary:
     model_responses: int = 0
     text_edit_offered_rounds: int = 0
     unoffered_calls: int = 0
+    unoffered_tools: tuple[tuple[str, int], ...] = ()
     inspection_rounds: int = 0
     inspection_calls: int = 0
     repeated_inspection_rounds: int = 0
@@ -116,7 +118,8 @@ def _step_guidance(config, step):
 
 class WorkProgress:
     def __init__(self):
-        self.model_responses = self.text_edit_offered_rounds = self.unoffered_calls = 0
+        self.model_responses = self.text_edit_offered_rounds = 0
+        self.unoffered_tools = Counter()
         self.prepared_task_maps = self.prepared_task_map_bytes = 0
         self.inspection_calls = 0
         self.inspection_rounds = 0
@@ -225,7 +228,8 @@ class WorkProgress:
         offered = {item["function"]["name"] for item in schemas}
         if offered.intersection({"edit_file", "edit_lines", "patch_files"}):
             self.text_edit_offered_rounds += 1
-        self.unoffered_calls += sum(name not in offered for name, _, _ in requests)
+        self.unoffered_tools.update(name if name in TOOL_NAMES else "unknown"
+                                    for name, _, _ in requests if name not in offered)
         self.command_proposals += sum(name in COMMANDS for name, _, _ in requests)
         count = sum(_edit(name, args) for name, args, _ in requests)
         if count and self.first_edit_step is None:
@@ -298,7 +302,8 @@ class WorkProgress:
         if pending > 0:
             outcomes["unsettled"] = pending
         return WorkSummary(model_responses=self.model_responses, text_edit_offered_rounds=self.text_edit_offered_rounds,
-                           unoffered_calls=self.unoffered_calls,
+                           unoffered_calls=self.unoffered_tools.total(),
+                           unoffered_tools=tuple(self.unoffered_tools.items()),
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
                            repeated_inspection_rounds=self.repeated_inspection_rounds,
                            repeat_focus_step=self.repeat_focus_step,

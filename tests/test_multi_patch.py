@@ -334,6 +334,47 @@ class MultiPatchTests(unittest.TestCase):
             self.assertEqual(approvals, [])
             self.assertEqual(self.source(), source)
 
+    def test_revalidate_an_omitted_or_malformed_manifest_id_before_a_new_batch(self):
+        reads = [(f"r{i}", "read_file", {"path": name}) for i, name in enumerate(FILES)]
+        for api, stream in product(("chat_completions", "messages", "responses"), (True, False)):
+            with self.subTest(api=api, stream=stream):
+                prepare(self.root)
+                original = self.source()
+                requests, approvals, entries = [], [], []
+
+                def wrong(body):
+                    ids = {r["path"]: r["read_id"] for r in values(body) if r.get("content") and r.get("read_id")}
+                    entries.extend(manifest(ids))
+                    bad = dict(entries[-1])
+                    if stream:
+                        bad.pop("read_id")
+                    else:
+                        bad["read_id"] = "bad"
+                    return answer(api, stream, calls=[("bad", "patch_files", {"files": entries[:2] + [bad]})])
+
+                def correct(body):
+                    self.assertEqual(self.source(), original)
+                    self.assertEqual(approvals, [])
+                    failed, = [r for r in values(body) if r.get("edit_failure")]
+                    issue = "file_entry" if stream else "read_id"
+                    self.assertEqual(failed["edit_failure"], {"reason": "patch_manifest", "issue": issue, "index": 3})
+                    self.assertEqual(failed["revalidated_read"], {k: entries[2][k] for k in ("path", "read_id")})
+                    self.assertIn("approval", failed["error"])
+                    self.assertNotIn("stopped_file", failed)
+                    return answer(api, stream, calls=[("fix", "patch_files", {"files": entries})])
+
+                replies = [answer(api, stream, calls=reads), wrong, correct, answer(api, stream, text="Done")]
+                with backend(api, replies, requests, stream=stream) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", wire_api=api, stream=stream,
+                                  max_steps=5, max_context_bytes=24576)
+                    with closing(Tools(cfg, lambda q: approvals.append(q) or True)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Update registry")
+                self.assertTrue(done)
+                self.assertEqual(len(approvals), 3)
+                self.assertNotIn("revalidated_read", repr(history))
+                self.assertEqual(tool_result(history, "fix")["changed_files"], 3)
+                self.assertEqual(self.source(), [v.replace(b"old", b"new") for v in original])
+
     def test_invalid_manifest_needs_a_fresh_request_and_approval_for_each_correction(self):
         reads = [(f"read{i}", "read_file", {"path": name}) for i, name in enumerate(FILES)]
         for protocol, stream in product(("chat_completions", "responses", "messages"), (True, False)):

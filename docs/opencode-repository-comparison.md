@@ -1,5 +1,7 @@
 # 用 OpenCode 原生 CLI 跑同一份仓库任务
 
+实测见 [Windows 同模型对照及失败样本](live-evaluation-opencode-20261227.md)。
+
 沿用[客户端对照环境](client-comparison.md)和 npm 锁文件中的 OpenCode 1.18.34。Windows、macOS 和 Linux 的 x64 或 arm64 平台可使用锁定的原生包。安装依赖后，先在仓库根目录运行本地协议测试，不需要模型凭据。
 
 ```shell

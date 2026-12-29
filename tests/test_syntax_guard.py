@@ -54,6 +54,7 @@ class SyntaxGuardTests(unittest.TestCase):
             result = tools.execute("edit_file", {"path": path, "old": old, "new": new})
             self.assertFalse(result["changed"])
             self.assertIn("Syntax guard:", result["error"])
+            self.assertEqual(result["edit_failure"]["reason"], "syntax_guard")
             self.assertIn("line ", result["error"])
             self.assertNotIn("return", json.dumps(result))
         self.approve.assert_not_called()
@@ -76,6 +77,8 @@ class SyntaxGuardTests(unittest.TestCase):
                 self.assertEqual(result["stopped_file"], 2)
                 self.assertFalse(result["changed"])
                 self.assertIn("line 3, column 5", result["detail"])
+                if budget > 256:
+                    self.assertEqual(result["edit_failure"]["reason"], "syntax_guard")
                 self.assertLessEqual(len(json.dumps(result).encode()), budget)
                 self.assertEqual((self.root / "extra.py").read_bytes(), b"value = 1\n")
                 self.approve.assert_not_called()

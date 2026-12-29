@@ -365,6 +365,7 @@ class FinalRepairTests(unittest.TestCase):
                 work = agent.runtime_snapshot()["work"]
                 self.assertEqual(work["edit_outcomes"], {"skipped": 1, "changed": 1})
                 self.assertEqual(work["unoffered_calls"], 1)
+                self.assertEqual(work["unoffered_tools"], {"run": 1})
                 self.assertEqual(work["approved_commands"], 0)
                 self.assertIn("Use glob for filenames", history[0]["content"])
                 self.assertEqual(history, validate_history(history))

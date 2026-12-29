@@ -141,6 +141,8 @@ class ToolDiagnostics:
                         "files_field", "files_array", "empty_files", "single_file", "too_many_files",
                         "file_entry", "file_path", "read_id", "patch_text", "duplicate_path"}:
                     summary["patch_manifest_issue"] = issue
+                    if type(failure.get("index")) is int and 1 <= failure["index"] <= 16:
+                        summary["patch_manifest_index"] = failure["index"]
                     if issue == "file_entry" and (shape := _entry_shape(arguments, failure.get("index"))):
                         summary["patch_entry_shape"] = shape
             for key in ("requested_files", "changed_files", "unchanged_files", "stopped_file"):
@@ -149,6 +151,7 @@ class ToolDiagnostics:
         if name in {"edit_file", "edit_lines", "patch_files"} and isinstance(failure, dict):
             if isinstance(failure.get("reason"), str) and failure["reason"] in {
                     "edit_arguments", "missing_line_ending", "duplicate_bom",
+                    "syntax_guard", "ambiguous", "not_found", "empty_old", "line_endings_mismatch",
                     "missing_revision", "invalid_revision", "unknown_read_id",
                     "stale_revision", "patch_ambiguous",
                     "patch_not_found", "patch_mismatch", "patch_counts", "patch_prefix", "patch_coordinates", "patch_format"}:

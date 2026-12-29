@@ -1,0 +1,332 @@
+{
+  "scope": "Independent post-check of disposable Windows fixtures, one row per trial. Controlled external clients, not default installations. Active time excludes approval waits and independent checks. Host operations count accepted and failed tool executions, in that order.",
+  "provider": "USTC",
+  "host": "Windows",
+  "inputs": {
+    "click-command-suggestions": {
+      "common": {
+        "case": "click-command-suggestions",
+        "language": "python",
+        "python": "3.12.12",
+        "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+        "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+        "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "wire_api": "chat_completions",
+        "stream": true,
+        "synthetic_history": false,
+        "model": "deepseek-flash-2",
+        "max_steps": 8,
+        "max_context_bytes": 524288,
+        "request_timeout_seconds": 120.0,
+        "command_timeout_seconds": 60.0,
+        "request_deadline_seconds": 300
+      },
+      "source": {
+        "repository": "pallets/click",
+        "protocol": 1,
+        "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+        "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+        "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+        "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d",
+        "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+        "expected_checks": 642,
+        "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2"
+      },
+      "sprig": {
+        "check_before_task": false,
+        "check_after_edit": true,
+        "task_map_bytes": 2048,
+        "syntax_guard": true,
+        "compact_context": true,
+        "recover_output_limit": true,
+        "preserve_reasoning": true,
+        "deduplicate_reads": true,
+        "stable_prefix": true
+      }
+    }
+  },
+  "sources": {
+    "fair": {
+      "tree": "a19f50af042d9447b7725200a73bc3fa2258bbed",
+      "archive_sha256": "5dd177a45b5b9d726b24edf19476da58224ece2525b7c519052f5ec9ae9107be",
+      "commit": "bb001a7746c4e6855fdb56912ce7e9cef82a38cf"
+    },
+    "out": {
+      "tree": "1baab946ea9002737305f9e9fa085a80acc18eb0",
+      "archive_sha256": "baddae44bb177770b783ca7ecca325bf5b332a8867b4b148244985a488b73c17",
+      "commit": "abd4058f1f08928199ee5a2c0ca0838cf85d11da"
+    },
+    "pace": {
+      "tree": "541d9fad7f27557a667c7666b45b3f18ca3b9fed",
+      "archive_sha256": "3d090c0a81a4d06d87417ed07bdaf59731376a9fe1b886c898fa1c7cc4d6d48b"
+    }
+  },
+  "trials": [
+    {
+      "trial": "fairSprClick4",
+      "case": "click-command-suggestions",
+      "client": "sprig",
+      "source": "fair",
+      "verifier_sha256": "c1e71aa1f8ca4c7464cc162c6a501dd746b25bc24532f626f8905af751c7271a",
+      "driver_sha256": "b07f42790fea3a71e30e119a1c3476ed2c91c9b034c83bac1071fa592d50ff4c",
+      "recorded_at_utc": "2026-12-27T14:09:32.635068+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 300656.515,
+      "elapsed_ms": 366487.324,
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 65830.809
+      },
+      "independent": {
+        "collected": 642,
+        "checks_passed": 639,
+        "skipped": 0,
+        "status": "failed",
+        "public_exception_contract": true
+      },
+      "max_output_recoveries": 1,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 2
+      },
+      "first_change_step": 6,
+      "edit_outcomes": {
+        "changed": 5,
+        "failed": 1
+      },
+      "session_tools": {
+        "read_file": 7,
+        "grep": 3,
+        "edit_file": 6,
+        "run": 1
+      },
+      "http": {
+        "attempts": 7,
+        "request_bytes": 462957,
+        "elapsed_ms": 269236.508,
+        "request_sizes": [
+          11733,
+          41976,
+          55475,
+          75921,
+          87801,
+          86758,
+          103293
+        ]
+      }
+    },
+    {
+      "trial": "fairOCClick4",
+      "case": "click-command-suggestions",
+      "client": "opencode",
+      "source": "fair",
+      "verifier_sha256": "c1e71aa1f8ca4c7464cc162c6a501dd746b25bc24532f626f8905af751c7271a",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "recorded_at_utc": "2026-12-27T14:12:12.415140+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "step_limit",
+      "acceptance_passed": false,
+      "active_ms": 118512.041,
+      "elapsed_ms": 118512.041,
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "independent": {
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "status": "failed",
+        "public_exception_contract": false
+      },
+      "version": "1.18.34",
+      "client_check_passed": null,
+      "entry": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "startup_ms": 5681.492,
+      "local_only": {
+        "title": 1
+      },
+      "host_operations": {
+        "list": [
+          1,
+          0
+        ],
+        "glob": [
+          1,
+          0
+        ],
+        "read": [
+          13,
+          0
+        ],
+        "grep": [
+          6,
+          0
+        ]
+      },
+      "session_tools": {
+        "list": 1,
+        "glob": 1,
+        "read": 13,
+        "grep": 6
+      },
+      "recorded_stream_errors": [],
+      "http": {
+        "attempts": 8,
+        "request_bytes": 580006,
+        "elapsed_ms": 78938.164,
+        "request_sizes": [
+          12340,
+          14689,
+          38925,
+          63764,
+          86594,
+          109899,
+          122620,
+          131175
+        ]
+      }
+    },
+    {
+      "trial": "outSprClick4",
+      "case": "click-command-suggestions",
+      "client": "sprig",
+      "source": "out",
+      "verifier_sha256": "0124d4fe47b2cc28ddf5e573bdd5571d3596fb8ff1453247f1b0961277d22736",
+      "driver_sha256": "cd5ab802f375aa39e5ae2664f82f93ca050bcaabc8f431f0bbda0bce8cd6dfa5",
+      "recorded_at_utc": "2026-12-27T14:23:21.362192+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 301972.623,
+      "elapsed_ms": 343089.417,
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 41116.794
+      },
+      "independent": {
+        "collected": 642,
+        "checks_passed": 640,
+        "skipped": 0,
+        "status": "failed",
+        "public_exception_contract": true
+      },
+      "max_output_recoveries": 2,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 7,
+      "edit_outcomes": {
+        "invalid_arguments": 1,
+        "changed": 1
+      },
+      "session_tools": {
+        "read_file": 7,
+        "grep": 8,
+        "glob": 1,
+        "patch_files": 2,
+        "run": 1
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 494069,
+        "elapsed_ms": 256792.473,
+        "request_sizes": [
+          11733,
+          28188,
+          41077,
+          63695,
+          73211,
+          81742,
+          90858,
+          103565
+        ]
+      }
+    },
+    {
+      "trial": "paceSprClick4",
+      "case": "click-command-suggestions",
+      "client": "sprig",
+      "source": "pace",
+      "verifier_sha256": "f4111c64c9b1ef11f320ebe8b4c40784d55c3865f6a7ec6b299aa10ee8e989ec",
+      "driver_sha256": "cd5ab802f375aa39e5ae2664f82f93ca050bcaabc8f431f0bbda0bce8cd6dfa5",
+      "recorded_at_utc": "2026-12-27T14:57:11.965820+00:00",
+      "generation_options": {
+        "max_tokens": 4096
+      },
+      "request_usage": true,
+      "outcome": "provider_error",
+      "acceptance_passed": false,
+      "active_ms": 294025.767,
+      "elapsed_ms": 411160.417,
+      "approvals": {
+        "requests": 7,
+        "accepted": 7,
+        "rejected": 0,
+        "wait_ms": 117134.65
+      },
+      "independent": {
+        "collected": 642,
+        "checks_passed": 640,
+        "skipped": 0,
+        "status": "failed",
+        "public_exception_contract": true
+      },
+      "max_output_recoveries": 2,
+      "model_commands": "checks-only",
+      "request_failures": {
+        "output_limit": 1
+      },
+      "first_change_step": 6,
+      "edit_outcomes": {
+        "changed": 2
+      },
+      "session_tools": {
+        "grep": 6,
+        "read_file": 7,
+        "patch_files": 2,
+        "run": 2
+      },
+      "http": {
+        "attempts": 8,
+        "request_bytes": 415319,
+        "elapsed_ms": 254564.665,
+        "request_sizes": [
+          11747,
+          25830,
+          40309,
+          48739,
+          59910,
+          63235,
+          78653,
+          86896
+        ]
+      }
+    }
+  ]
+}
