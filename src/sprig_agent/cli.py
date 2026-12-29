@@ -9,6 +9,8 @@ import sys
 import uuid
 
 from . import __version__
+from .cli_help import SprigParser
+from .local_commands import command_help
 from .agent import Agent, SYSTEM_PROMPT
 from .attachments import LineSelection, TailSelection, attachment_argument, line_bounds, tail_count
 from .pdf_inputs import PdfSelection, page_bounds, parse_pdf_command
@@ -313,7 +315,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
             elif task == "/prompts" or task.startswith("/prompts "):
                 from .prompt_templates import prompt_catalog
                 emit(json.dumps(prompt_catalog(agent.config, int(task[9:].strip()) if task[9:].strip() else 0), ensure_ascii=False))
-            elif task == "/help":
+            elif task in {"/help", "/help all"}:
+                emit("Use /help KEYWORDS to search local commands, for example /help git or /help attach file.")
                 emit("/lsp format SERVER PATH [LINE COLUMN END_LINE END_COLUMN] [--tabs] [--tab-size N] requests a formatting proposal. Review the full diff separately.")
                 emit("/investigate [--path DIR | --resume ID] [--requests N] QUESTION [--also ...] runs separately approved read-only investigations. Reports stay local.")
                 emit("/investigations [list [OFFSET] | show ID | verify ID] reviews completed reports and compares source fingerprints locally. It cannot verify model claims.")
@@ -361,6 +364,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                      "/compact previews request-only compaction. /compact edits also handles oversized completed edits. "
                      "/changes lists edit backups. /undo and /redo require diff approval. /undo-batch and /redo-batch "
                      "ask for each file. /discard-history confirms backup removal. /diff and /git require approval. /exit closes chat.")
+            elif task.startswith("/help "):
+                emit(command_help(task[6:].strip(), tui=False, templates=agent.config.prompt_templates))
             elif task == "/probe-model":
                 emit(json.dumps(probe_model(agent.config, approve), ensure_ascii=False))
             elif task == "/models reload":
@@ -656,10 +661,10 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="sprig", description="Sprig: a small approval-first coding agent")
+    parser = SprigParser()
     parser.add_argument("task", nargs="?", help="task; optional when resuming")
-    parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("--workdir", default=".")
+    parser.add_argument("--version", action="version", version=__version__, help="show the installed Sprig version")
+    parser.add_argument("--workdir", default=".", help="workspace directory (default: current directory)")
     parser.add_argument("--file", action="append", default=[], metavar="RELATIVE_PATH", help="attach a complete workspace text or image snapshot before the task; repeatable, privacy and context limits apply")
     parser.add_argument("--pdf", action="append", default=[], metavar="PATH",
                         help="review one whole PDF (including hidden data) for the first HTTP attempt only, requires a task")
@@ -686,23 +691,25 @@ def main(argv=None):
     parser.add_argument("--model", help="model override (or SPRIG_MODEL)")
     parser.add_argument("--wire-api", choices=("chat_completions", "messages", "responses"), help="provider HTTP protocol")
     parser.add_argument("--base-url", help="API root override (or SPRIG_BASE_URL); configured credentials cannot follow a changed URL")
-    parser.add_argument("--max-steps", type=int)
+    parser.add_argument("--max-steps", type=int, help="limit model steps per task")
     parser.add_argument("--max-session-requests", type=int,
                         help="cap model HTTP attempts including retries and inherited usage (0 blocks all)")
     parser.add_argument("--max-session-request-bytes", type=int,
                         help="cap cumulative model request body bytes, including inherited usage")
     parser.add_argument("--stop-after-session-tokens", type=int,
                         help="stop before the next request once reported session tokens reach this threshold or are unknown")
-    parser.add_argument("--timeout", type=float)
-    parser.add_argument("--max-output", type=int)
+    parser.add_argument("--timeout", type=float, help="command timeout in seconds")
+    parser.add_argument("--max-output", type=int, help="maximum displayed tool output size in bytes")
     parser.add_argument("--command-output-limit", type=int,
                         help="raw command output kill limit (default 1048576; 256..8388608 bytes); 0 stops at max-output; higher limits use head/tail display")
     parser.add_argument("--max-tokens", type=int, help="request a provider output-token limit per model call (1-65536); not a total billing cap")
-    parser.add_argument("--temperature", type=float)
-    parser.add_argument("--top-p", type=float)
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--reasoning-effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"))
-    parser.add_argument("--token-limit-field", choices=("max_tokens", "max_completion_tokens"))
+    parser.add_argument("--temperature", type=float, help="sampling temperature when supported")
+    parser.add_argument("--top-p", type=float, help="nucleus sampling probability when supported")
+    parser.add_argument("--seed", type=int, help="request a provider sampling seed")
+    parser.add_argument("--reasoning-effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+                        help="request a reasoning effort level when supported")
+    parser.add_argument("--token-limit-field", choices=("max_tokens", "max_completion_tokens"),
+                        help="Chat Completions output limit parameter")
     parser.add_argument("--request-timeout", type=float, help="HTTP idle timeout; separate from approved command timeout")
     parser.add_argument("--request-deadline", type=float, help="total HTTP request limit in seconds (default: 300; maximum: 3600)")
     parser.add_argument("--retry-attempts", type=int, help="additional HTTP 429/500/502/503/504 attempts, sharing the request deadline (default: 0; maximum: 5)")
@@ -781,8 +788,8 @@ def main(argv=None):
                         help="limit approved recovery summaries per run within max-steps (default 1). "
                              "Values above 1 allow saving partial progress. Requires --recover-context-budget")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--save-session", metavar="NAME")
-    group.add_argument("--resume", metavar="NAME")
+    group.add_argument("--save-session", metavar="NAME", help="save this conversation locally without encryption")
+    group.add_argument("--resume", metavar="NAME", help="continue a saved conversation")
     group.add_argument("--list-sessions", action="store_true", help="list local session metadata without contacting a model")
     group.add_argument('--session-usage', metavar='NAME', help='inspect saved numeric request usage offline; no model selection, credentials, replay or transcript output')
     group.add_argument("--verify", action="store_true", help="only run configured fixed checks with fresh approvals; no model credentials, request or saved transcript")
@@ -805,7 +812,7 @@ def main(argv=None):
     group.add_argument("--integrate-worktree", type=Path, metavar="PATH", help="approve a fast-forward to the commit of an external linked checkout")
     group.add_argument("--merge-worktree", type=Path, metavar="PATH", help="preview and approve delivery from an external linked checkout, including clean divergent merges")
     parser.add_argument("--worktree-ref", metavar="REF", help="local revision for --create-worktree (default HEAD); never fetch")
-    parser.add_argument("--session-dir", type=Path)
+    parser.add_argument("--session-dir", type=Path, help="private directory for saved sessions")
     parser.add_argument("--session-max-age-days", type=int, help="retention age for explicit --prune-sessions; never auto-delete")
     parser.add_argument("--session-max-count", type=int, help="retain newest 1..256 valid sessions during explicit pruning")
     parser.add_argument("--dry-run", action="store_true", help="preview --prune-sessions candidates without deletion or approval")

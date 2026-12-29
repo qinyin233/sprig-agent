@@ -17,6 +17,7 @@ uv run --locked sprig --tui --workdir .
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 不记得命令名 | 输入 `/撤销` 再按 Tab 搜索，选中后只补全。输入 `/help 换模型` 直接查看说明，`/help all` 查看完整用法 |
 | 浏览长回复 | 上翻暂停跟随，Ctrl+F [查找已显示的文字](docs/tui-reading.md)，Alt+End 回到底部。Ctrl+B 展开或收起侧栏 |
 | 用一组常用设置开始编码 | `uv run --locked sprig --tui --preset coding` 开启[语法保护、上下文优化和截断恢复](docs/configuration.md#编码预设)。若已配置固定验收命令，还会在编辑后询问是否运行 |
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
@@ -186,6 +187,8 @@ uv run sprig '为现有函数补一个最小测试，并运行测试' --workdir 
 例如，可让模型提出修改后，在 diff 提示处拒绝写入，先检查建议是否合理。拒绝会成为工具结果，模型可以据此调整方案。
 
 ## 命令行参数
+
+`uv run --locked sprig --help` 列出所有选项。加主题名可以只看一组，例如 `uv run --locked sprig --help files` 查看文件、日志行段和 PDF 附件。可用主题为 `start`、`config`、`models`、`files`、`context`、`limits`、`tools`、`checks`、`sessions`、`git`。帮助不加载用户配置，也不会请求模型。
 
 ```text
 sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base-url URL]

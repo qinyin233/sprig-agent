@@ -10,7 +10,8 @@ from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Static
 
-from .completion import COMMANDS, file_candidates
+from .completion import file_candidates
+from .local_commands import command_matches
 from .references import MAX_FILES, reference_paths
 
 
@@ -132,21 +133,18 @@ class PickerScreen(ModalScreen[tuple[str, str | tuple[str, ...]] | None]):
         self.values = []
         self.query_one("#picker-options", OptionList).clear_options()
         if self.commands:
-            query = query.removeprefix("/").strip().casefold()
-            # Keep legacy aliases discoverable without invalidating same-named user templates.
-            available = {**COMMANDS, "investigate": "逐项批准只读调查，--path 目录，--also 并行，--resume 续查",
-                         "pdf": "批准后发送完整 PDF 或 1 至 4 页图片，[--pages 首 末] 路径.pdf -- 问题",
-                         "investigations": "查看或停止调查，verify 复核文件，share 附加到主对话",
-                         **{row.name: "任务模板：" + row.description for row in self.app.config.prompt_templates}}
-            choices = [("/" + name, "/" + name + "  " + text) for name, text in available.items() if query in name] if self.local_choices is None else [
-                (key, label) for key, label in self.local_choices if query in label.casefold()]
-            limited = len(choices) > 20
-            choices = choices[:20]
+            if self.local_choices is None:
+                choices = command_matches(query, templates=self.app.config.prompt_templates, safe=self.app.safe)
+                status = f"{len(choices)} 条 · 按名称或用途查找 · Enter 只补全，不执行"
+            else:
+                query = query.removeprefix("/").strip().casefold()
+                choices = [(key, label) for key, label in self.local_choices if query in label.casefold()]
+                status = "选择后进入明确确认；不请求模型" + ("；最多显示 20 条，请细化查询" if len(choices) > 20 else "")
+                choices = choices[:20]
             self.values = [key for key, _ in choices]
             self.query_one("#picker-options", OptionList).add_options(
                 [self.app.safe(label) for _, label in choices])
-            self.query_one("#picker-status", Static).update(("选择后进入明确确认；不请求模型" + ("；最多显示 20 条，请细化查询" if limited else "")) if self.local_choices is not None else
-                                                          "只补全输入；选择不会执行命令")
+            self.query_one("#picker-status", Static).update(status)
             self.query_one("#picker-options", OptionList).highlighted = 0 if self.values else None
         else:
             self.query_one("#picker-status", Static).update("正在扫描文件名；正文会在明确选择后按隐私和预算规则检查")

@@ -22,6 +22,7 @@ from textual.widgets import Button, Footer, Input, RichLog, Static, TabbedConten
 from textual.worker import get_current_worker
 
 from .agent import Agent
+from .local_commands import command_help
 from .tui_diff import DiffArea
 from .tui_output import OutputSearch, Transcript
 from .usage_limits import limit_label
@@ -661,7 +662,7 @@ class SprigApp(App[int]):
             self.append(f"写入和命令逐次确认。命令沙箱设置为 {self.config.command_sandbox}，请核对每次审批的执行范围。\n")
         else:
             self.append("写入和命令逐次确认。命令没有沙箱。\n")
-        self.append("输入 /help 查看本地命令；Enter 发送，Shift+Enter / Ctrl+J 换行。\n")
+        self.append("输入 /help 查看命令，/关键词 + Tab 搜索。Enter 发送，Shift+Enter / Ctrl+J 换行。\n")
         if self.config.preserve_reasoning or self.config.wire_api != "chat_completions":
             self.append("已启用推理协议兼容：推理字段不显示，会随后续请求发送；启用会话保存时一并保存（不加密）。\n")
         if self.tools.history.store is not None:
@@ -2050,6 +2051,8 @@ class SprigApp(App[int]):
                     return
                 command += prefix
             self.open_picker(query=query, editor=event.editor, command=command)
+        elif command == "/help" and separator:
+            self.open_picker(commands=True, query=query, editor=event.editor)
         elif not separator:
             self.open_picker(commands=True, query=text, editor=event.editor)
         else:
@@ -2580,8 +2583,11 @@ class SprigApp(App[int]):
             else:
                 self.call_later(self.action_external_editor)
             return True
+        if command == "/help" and argument != "all":
+            self.append("\n" + command_help(argument, templates=self.config.prompt_templates) + "\n")
+            return
         if command == "/help":
-            self.append("\n本地命令（不发送给模型）：\n"
+            self.append("\n命令用法。查看帮助不请求模型，提交任务会请求模型。同名自定义模板优先。\n"
                         "/help /keys /plan /status /config /models /context /usage /usage limits /cancel /exit\n"
                         "/goal 目标内容 立即开始，/goal 查看，/goal edit 新目标 调整，/goal pause 暂停\n"
                         "/goal resume 继续，/goal done 由你确认完成，/goal clear 解除目标。输入普通文字可中途引导。\n"
