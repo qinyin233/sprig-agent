@@ -5,6 +5,8 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, OptionList, Static, TextArea
 
+from .tui_diff import DiffArea
+
 
 class ChangeReviewScreen(ModalScreen):
     BINDINGS = [Binding('escape', 'close_review', '关闭', priority=True),
@@ -37,7 +39,7 @@ class ChangeReviewScreen(ModalScreen):
                          id='review-notice', markup=False)
             yield OptionList(id='review-records', markup=False, compact=True)
             yield Static('', id='review-status', markup=False)
-            yield TextArea('', id='review-text', read_only=True, soft_wrap=False)
+            yield DiffArea(id='review-text', soft_wrap=False)
             with Horizontal(id='review-buttons'):
                 yield Button('上一页', id='review-previous')
                 yield Button('下一页', id='review-next')

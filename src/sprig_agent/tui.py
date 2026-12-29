@@ -22,6 +22,7 @@ from textual.widgets import Button, Footer, Input, RichLog, Static, TabbedConten
 from textual.worker import get_current_worker
 
 from .agent import Agent
+from .tui_diff import DiffArea
 from .tui_output import OutputSearch, Transcript
 from .usage_limits import limit_label
 from .prompt_templates import expand_prompt, prompt_catalog
@@ -302,17 +303,23 @@ class TaskInput(TextArea):
 class ApprovalScreen(ModalScreen[bool]):
     """No single-letter approval shortcut; Enter initially selects rejection."""
 
-    BINDINGS = [Binding("escape", "reject", "拒绝")]
+    BINDINGS = [Binding("escape", "reject", "拒绝"),
+                Binding("alt+n", "hunk(1)", "下一处", priority=True),
+                Binding("alt+p", "hunk(-1)", "上一处", priority=True)]
     AUTO_FOCUS = "#reject"
     CSS = """
     ApprovalScreen { align: center middle; background: $background 70%; }
     #approval { width: 94%; height: 96%; border: thick $warning; padding: 0 1; overflow-y: auto; }
     #approval-title { height: 1; color: $warning; text-style: bold; }
-    #approval-detail { height: 1fr; min-height: 5; }
-    #approval-buttons { height: 3; }
-    #approval-buttons Button { width: 1fr; margin: 0 1; }
-    #approval-task { height: 4; }
-    #steer { width: 1fr; }
+    #approval-detail { height: 1fr; min-height: 5; border: none; padding: 0 1; scrollbar-size: 1 1; }
+    #approval-detail:focus { border-left: solid $accent; }
+    #approval-hunks { height: 1; }
+    #hunk-count { width: 1fr; height: 1; }
+    #approval-hunks Button { min-width: 7; width: auto; height: 1; padding: 0 1; margin-left: 1; }
+    #approval-buttons { height: 1; margin-top: 1; }
+    #approval-buttons Button { width: 1fr; margin: 0 1; min-width: 8; height: 1; }
+    #approval-task { height: 12%; min-height: 3; max-height: 5; }
+    #steer { width: 1fr; height: 1; }
     """
 
     def __init__(self, description, allow_steering=False):
@@ -323,20 +330,39 @@ class ApprovalScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(id="approval"):
             yield Static("请检查这一次操作，默认拒绝", id="approval-title", markup=False)
-            yield TextArea(self.description, read_only=True, show_cursor=False, id="approval-detail")
+            detail = DiffArea(self.description, approval=True, show_cursor=False, id="approval-detail")
+            if detail.hunks:
+                with Horizontal(id="approval-hunks"):
+                    self.diff_size = (f"+{sum(h.added for h in detail.hunks)} "
+                                      f"−{sum(h.deleted for h in detail.hunks)}")
+                    yield Static(f"{len(detail.hunks)} 处  {self.diff_size}", id="hunk-count", markup=False)
+                    yield Button("上 Alt+P", compact=True, id="prev-hunk")
+                    yield Button("下 Alt+N", compact=True, id="next-hunk")
+            yield detail
             if self.allow_steering:
                 yield TaskInput(placeholder="调整要求：Enter 发送，停止这次待确认操作", id="approval-task")
-                yield Button("发送新要求，重新规划", id="steer", variant="primary")
+                yield Button("发送新要求，重新规划", id="steer", variant="primary", compact=True)
             with Horizontal(id="approval-buttons"):
-                yield Button("拒绝 / Esc", id="reject", variant="default")
-                yield Button("批准这次操作", id="approve", variant="warning")
+                yield Button("拒绝 / Esc", id="reject", variant="default", compact=True)
+                yield Button("批准这次操作", id="approve", variant="warning", compact=True)
+
+    def action_hunk(self, direction):
+        detail = self.query_one("#approval-detail", DiffArea)
+        if not detail.hunks:
+            return
+        if self.focused is not detail and not isinstance(self.focused, TaskInput):
+            self.set_focus(self.query_one("#reject", Button), scroll_visible=False)
+        number = detail.move_hunk(direction)
+        self.query_one("#hunk-count", Static).update(f"{number}/{len(detail.hunks)}  {self.diff_size}")
 
     @on(Button.Pressed)
     def decide(self, event):
         event.stop()
-        if event.button.id == "steer":
+        if event.button.id in ("prev-hunk", "next-hunk"):
+            self.action_hunk(1 if event.button.id == "next-hunk" else -1)
+        elif event.button.id == "steer":
             self.query_one("#approval-task", TaskInput).action_send()
-        else:
+        elif event.button.id in ("approve", "reject"):
             self.dismiss(event.button.id == "approve")
 
     def action_reject(self):
