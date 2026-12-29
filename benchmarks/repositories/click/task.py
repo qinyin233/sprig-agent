@@ -51,8 +51,25 @@ def snapshot_intact(directory, protected, directories):
         return False
 
 
+def progress(data):
+    """Distinguish fixed original failures from regressions without publishing output."""
+    failed, regressions, code = data.get("failed"), data.get("other_failures"), data.get("pytest_returncode")
+    if (data.get("collected") != 642 or data.get("skipped") != 0
+            or type(code) is not int or code not in (0, 1)
+            or type(regressions) is not int or not 0 <= regressions <= 635
+            or not isinstance(failed, list) or len(failed) > 7
+            or any(not isinstance(item, str) or item not in fixture.FAILED_BEFORE for item in failed)
+            or len(set(failed)) != len(failed) or data["checks_passed"] + len(failed) + regressions != 642
+            or (code == 0) != (data["checks_passed"] == 642)):
+        return None
+    return {"fixed": len(fixture.FAILED_BEFORE) - len(failed), "regressions": regressions,
+            "remaining_command_suggestions": sum("::test_suggest_possible_commands[" in name for name in failed),
+            "remaining_unknown_options": sum("::test_unknown_options[" in name for name in failed),
+            "remaining_option_suggestions": sum("::test_suggest_possible_options[" in name for name in failed)}
+
+
 class ClickTask:
-    def __init__(self, root):
+    def __init__(self, root, *, explicit_format=False):
         self.files = MappingProxyType(fixture.load(root, "base"))
         reference = fixture.load(root, "reference")
         # Retain tests/config only. The live adapter does not retain reference
@@ -65,8 +82,12 @@ class ClickTask:
         for path in (REPO / "src").rglob("*.py"):
             self.oracle["runner/" + path.relative_to(REPO / "src").as_posix()] = path.read_bytes()
         self.oracle = MappingProxyType(self.oracle)
-        self.case = {"id": "click-command-suggestions", "language": "python",
-                     "category": "repository-feature", "task": TASK}
+        # Keep the original wording byte-for-byte for earlier comparisons.
+        task = TASK
+        if explicit_format:
+            task += "\nThe exact main sentences are No such command 'name'. and No such option 'name'."
+        self.case = {"id": "click-command-suggestions" + ("-format" if explicit_format else ""),
+                     "language": "python", "category": "repository-feature", "task": task}
         self.metadata = {"protocol": 1, "repository": "pallets/click", "snapshot_files": len(self.files),
                          "verifier_parts": fixture.bench.suite.verifier_parts(self.oracle),
                          "base_commit": fixture.PINS["base"][0], "base_sha256": fixture.PINS["base"][2],
@@ -77,7 +98,7 @@ class ClickTask:
                          "entry_sha256": hashlib.sha256((REPO / "scripts/benchmark-repository-task.py").read_bytes()).hexdigest(),
                          "adapter_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                          "comparison_lock_sha256": hashlib.sha256((REPO / "benchmarks/repositories/click/uv.lock").read_bytes()).hexdigest(),
-                         "task_sha256": hashlib.sha256(TASK.encode()).hexdigest()}
+                         "task_sha256": hashlib.sha256(task.encode()).hexdigest()}
 
     def bundle(self, parent, case):
         drivers = (

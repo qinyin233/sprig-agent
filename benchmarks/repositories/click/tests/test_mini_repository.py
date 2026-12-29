@@ -104,7 +104,10 @@ class MiniRepositoryTests(unittest.TestCase):
                 self.assertEqual(report["approvals"]["requests"], 1)
                 self.assertEqual([row["tool"] for row in report["tools"]], ["bash"])
                 expected = ({"status": "failed", "collected": 642, "checks_passed": 635, "skipped": 0,
-                             "public_exception_contract": False} if accepted else {"status": "rejected"})
+                             "public_exception_contract": False,
+                             "progress": {"fixed": 0, "regressions": 0, "remaining_command_suggestions": 2,
+                                          "remaining_option_suggestions": 3, "remaining_unknown_options": 2}}
+                            if accepted else {"status": "rejected"})
                 self.assertEqual(report["independent_post_check"], expected)
 
 

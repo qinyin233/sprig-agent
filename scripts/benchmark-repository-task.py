@@ -43,8 +43,14 @@ def click_post_check(result):
             raise ValueError
     except (KeyError, TypeError, ValueError, RecursionError):
         return {"status": "incomplete"}
-    return {"status": "passed" if passed else "failed", **counts,
-            "public_exception_contract": data["public_exception_contract"]}
+    progress = task_module.progress(data)
+    if passed and progress is None:
+        return {"status": "incomplete"}
+    report = {"status": "passed" if passed else "failed", **counts,
+              "public_exception_contract": data["public_exception_contract"]}
+    if progress is not None:
+        report["progress"] = progress
+    return report
 
 
 def prepare(target, adapter):
@@ -119,7 +125,7 @@ def main():
     modes.add_argument("--run", action="store_true")
     modes.add_argument("--fetch", action="store_true", help="download a verified Flask or Commander source pair")
     parser.add_argument("--repository", default="click", choices=(
-        "click", "flask-config", "flask-blueprint", "flask-routes", "flask-routes-v2",
+        "click", "click-format", "flask-config", "flask-blueprint", "flask-routes", "flask-routes-v2",
         "commander", "commander-help", "commander-globals", "commander-unicode"))
     parser.add_argument("--fixture", type=Path, required=True, help="directory for the selected pinned source snapshots")
     parser.add_argument("--client", choices=("sprig", "mini", "pi", "opencode"), default="sprig")
@@ -187,7 +193,7 @@ def main():
             parser.error("--report must be new, with an existing parent")
         flask = args.repository.startswith("flask-")
         commander = args.repository.startswith("commander")
-        if args.fetch and args.repository == "click":
+        if args.fetch and not flask and not commander:
             parser.error("for Click fixtures use benchmark-edit-repo.py --fetch")
         python = (3, 11) if flask else (3, 12)
         if not commander and (args.run or (flask and args.self_test)) and sys.version_info[:2] != python:
@@ -209,7 +215,7 @@ def main():
         elif flask:
             adapter = flask_module("task").FlaskTask(args.fixture, args.repository, task_module, repository_module("inventory"))
         else:
-            adapter = task_module.ClickTask(args.fixture.resolve())
+            adapter = task_module.ClickTask(args.fixture.resolve(), explicit_format=args.repository == "click-format")
         if args.prepare:
             report = prepare(args.prepare, adapter)
         elif args.self_test:

@@ -141,12 +141,63 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual(driver.main(), 1)
             self.assertIs(mini.return_value.run_case.call_args.kwargs["post_check"], driver.click_post_check)
 
-    def adapter(self):
+    def adapter(self, **options):
         base = {"src/click/__init__.py": b"baseline-source", "tests/test_commands.py": b"initial-test"}
         reference = {"src/click/__init__.py": b"reference-implementation-marker",
                      "tests/test_commands.py": b"fixed-external-test", "pyproject.toml": b"fixed-config"}
         with patch.object(driver.task_module.fixture, "load", side_effect=[base, reference]):
-            return driver.task_module.ClickTask(Path("unused"))
+            return driver.task_module.ClickTask(Path("unused"), **options)
+
+    def test_explicit_diagnostics_variant_changes_only_case_and_contract_not_oracle(self):
+        base, exact = self.adapter(), self.adapter(explicit_format=True)
+        self.assertEqual(base.metadata["task_sha256"], "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273")
+        self.assertNotEqual(base.metadata["task_sha256"], exact.metadata["task_sha256"])
+        self.assertEqual(base.case["id"], "click-command-suggestions")
+        self.assertEqual(exact.case["id"], "click-command-suggestions-format")
+        self.assertTrue(exact.case["task"].startswith(base.case["task"] + "\n"))
+        self.assertIn("No such option 'name'.", exact.case["task"])
+        self.assertIn("No such command 'name'.", exact.case["task"])
+        self.assertEqual(base.files, exact.files)
+        self.assertEqual(base.oracle, exact.oracle)
+        self.assertEqual({**base.metadata, "task_sha256": exact.metadata["task_sha256"]}, exact.metadata)
+        with driver.bench.disposable() as parent, self.assertRaises(ValueError):
+            exact.bundle(parent, base.case)
+
+    def test_explicit_variant_never_fetches_another_repository(self):
+        with patch.object(sys, "argv", ["repository-task", "--fetch", "--fixture", "unused",
+                                       "--repository", "click-format"]), patch.object(sys, "stderr", io.StringIO()), \
+                patch.object(driver, "flask_module", side_effect=self.fail), self.assertRaises(SystemExit) as caught:
+            driver.main()
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_diagnostic_groups_distinguish_no_progress_from_regressions_at_equal_total(self):
+        original = sorted(driver.task_module.fixture.FAILED_BEFORE)
+
+        def evaluate(failed, other, passes=635, skipped=0, pytest=1, contract=False):
+            payload = {"schema": 1, "collected": 642, "checks_passed": passes, "skipped": skipped, "failed": failed,
+                       "public_exception_contract": contract, "passed": passes == 642 and contract,
+                       "other_failures": other, "pytest_returncode": pytest}
+            return driver.click_post_check({"approved": True, "returncode": int(not payload["passed"]),
+                                            "output": json.dumps(payload)})
+
+        before = evaluate(original, 0)
+        self.assertEqual(before["progress"], {"fixed": 0, "regressions": 0, "remaining_command_suggestions": 2,
+                                             "remaining_unknown_options": 2, "remaining_option_suggestions": 3})
+        exchanged = evaluate([name for name in original if "test_unknown_options" in name], 5)
+        self.assertEqual(before["checks_passed"], exchanged["checks_passed"])
+        self.assertEqual(exchanged["progress"]["fixed"], 5)
+        self.assertEqual(exchanged["progress"]["regressions"], 5)
+        self.assertEqual(exchanged["progress"]["remaining_unknown_options"], 2)
+        self.assertEqual(evaluate([], 0, passes=642, pytest=0, contract=True)["progress"]["fixed"], 7)
+        no_export = evaluate([], 0, passes=642, pytest=0)
+        self.assertEqual(no_export["progress"]["fixed"], 7)
+        self.assertEqual(no_export["status"], "failed")
+        for item in (evaluate(original, 1), evaluate(original, False), evaluate(original, 0, pytest=2),
+                     evaluate(original, 0, skipped=1, passes=634), evaluate(original[:-1] + original[:1], 0),
+                     evaluate([["invalid"]], 6), evaluate(original[:-1]+["private-marker"], 0)):
+            self.assertNotIn("progress", item)
+            self.assertNotIn("private-marker", json.dumps(item))
+
 
     def test_prepare_exports_only_initial_source_and_external_oracle(self):
         adapter = self.adapter()

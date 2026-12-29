@@ -2,6 +2,30 @@
 
 同一入口还支持[三个 Flask 任务](flask-task-benchmark.md)。省略 `--repository` 仍选择 Click，两套项目分别使用自己的 uv 环境和独立验收。
 
+## 先看七项起始失败
+
+固定的旧代码已经能通过 635 项。七项初始失败中，两个检查未知子命令的建议，两个检查未知选项主句，三个检查选项建议。完整通过还需要公开的异常接口。开启 `--independent-post-check` 后，独立复验的 `progress` 展示以下计数。
+
+| 字段 | 含义 |
+| --- | --- |
+| `fixed` | 初始七项中已通过多少项 |
+| `regressions` | 最初通过的 635 项中这次失败的数量 |
+| `remaining_command_suggestions` | 仍失败的子命令建议数 |
+| `remaining_unknown_options` | 仍失败的未知选项主句数 |
+| `remaining_option_suggestions` | 仍失败的选项建议数 |
+
+当 642 项全部运行、无跳过且明细和总数一致时，`checks_passed = 635 + fixed - regressions`。修好五项同时引入五项回归也会得到 635。缺少完整计数、名称不在允许集合内、超时、跳过或取消均不推算改善数。是否实际改过代码，还需核对提交记录和 `work.edit_outcomes`。独立复验不改变原任务的成功状态。
+
+### 格式明确的单独任务
+
+默认的 `--repository click` 保留原文，任务 SHA-256 为 `2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273`。它要求引号和句号，但没有单独说明旧的冒号。选择 `--repository click-format` 后，任务末尾只增加一句，给出 `No such command 'name'.` 和 `No such option 'name'.` 两种主句。它使用单独的任务 ID 和摘要。相同驱动版本下，起始文件、固定测试、依赖和公开接口检查不变。两套结果分开列示。一次结果差异仍可能来自模型采样和工具选择。
+
+```powershell
+uv run --project benchmarks/repositories/click --locked python -I -B scripts/benchmark-repository-task.py --fixture .\click-pinned --repository click-format --self-test
+```
+
+此命令只校准原始版和参考版。在下文实时运行命令中添加 `--repository click-format` 并使用新报告路径，才会使用新任务文字。
+
 同日[启用语法保护的复测](live-evaluation-click-guarded-20261226.md)用了 7 次请求，固定外部验收与独立复查均为 642/642。报告的 `repository_task.verifier_parts` 分列固定文件和随附运行代码的摘要、文件数。完整验收包仍须通过 `verifier_intact` 核对。
 
 12 月 26 日，`deepseek-flash-2` 在[启用首轮地图的一次真实运行](live-evaluation-click-task-map-20261226.md)中通过最终验收，独立复验 642/642，零跳过，公开异常接口通过。当天[另一次真实运行](live-evaluation-click-bindings-20261226.md)为 640/642。两次运行使用不同的客户端快照，单次成功无法估计稳定通过率。
