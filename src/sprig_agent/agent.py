@@ -409,7 +409,7 @@ class Agent:
             if ledger is None:
                 return
             if ledger.blocked:
-                if event in ('started', 'group_started'):
+                if event in ('started', 'group_started', 'group_extended'):
                     raise UsagePersistenceError('Usage checkpoint is uncertain; restore the saved session before another request.')
                 return  # Preserve the start failure; never clear its uncertain receipt.
             try:
@@ -419,6 +419,10 @@ class Agent:
                     ledger.finish(value)
                 elif event == 'group_started':
                     ledger.begin_group(value, limits=limits)
+                elif event == 'group_extended':
+                    ledger.extend_group(value, limits=limits)
+                elif event == 'group_ready':
+                    ledger.finish_ready(value)
                 elif event == 'group_finished':
                     ledger.finish_group(value)
                 else:

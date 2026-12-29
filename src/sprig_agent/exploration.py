@@ -11,7 +11,7 @@ import uuid
 from .config import TOOL_NAMES, redact
 from .context import request_size
 from .context_edits import omit_invalid_arguments
-from .exploration_round import Steered, Turn, complete_round
+from .exploration_round import Steered, Turn, drive
 from .grep_arguments import grep_arguments
 from .investigation_controls import Stopped
 from .investigation_history import IDENTITY, observe, previous_report
@@ -172,6 +172,15 @@ class Investigation:
     result: dict | None = None
     reserved: int = 0
     label: str = ""
+    held: dict | None = None
+
+    def receive(self, reply):
+        # Keep the final payload private until every sibling has finished.
+        # Resuming its generator then rechecks steering, stop, policy and directory identity.
+        if isinstance(reply, dict) and not reply.get("tool_calls"):
+            self.held, self.turn = reply, None
+        else:
+            self.advance(reply)
 
     def advance(self, reply=None):
         try:
@@ -180,21 +189,11 @@ class Investigation:
             self.turn, self.result = None, done.value
 
 
-def _drive(parent, investigations):
-    while active := [item for item in investigations if item.turn is not None]:
-        for item in active:
-            label = f" {item.label}" if item.label else ""
-            parent.emit(f"[explore{label}] Model request {item.turn.number}/{item.turn.total}")
-        replies = complete_round(parent, [item.turn for item in active])
-        for item, reply in zip(active, replies, strict=True):
-            item.advance(reply)
-
-
 def explore(parent, arguments, *, wire_budget=None):
     with closing(_investigate(parent, arguments, wire_budget, steering_before=parent.steering_ids())) as flow:
         item = Investigation(flow)
         item.advance()
-        _drive(parent, [item])
+        drive(parent, [item])
         return item.result
 
 
@@ -248,7 +247,7 @@ def explore_batch(parent, requests, wire_budget, steering_before, *, direct=Fals
                 item.advance()
                 if item.turn is not None:
                     reserved += item.reserved
-        _drive(parent, items)
+        drive(parent, items)
     return items
 
 

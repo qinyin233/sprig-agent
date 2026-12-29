@@ -1,9 +1,9 @@
 """Only the network portion of separately approved investigations can overlap."""
 
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Event
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from .config import Config
 from .investigation_controls import InvestigationControl, Stopped
@@ -11,6 +11,9 @@ from .metrics import RequestMeasurement
 from .provider import Provider, ProviderError
 from .tools import ToolError
 from .usage_ledger import UsagePersistenceError
+
+if TYPE_CHECKING:
+    from .exploration import Investigation
 
 
 class Steered(KeyboardInterrupt):
@@ -78,63 +81,126 @@ def _send(turn, provider, stop):
         turn.control.stage("received", turn.number)
 
 
-def _settle(parent, turns, providers, observe):
-    receipts = []
-    for turn, provider in zip(turns, providers, strict=True):
-        measured = provider.measurements
-        if len(measured.recent) == 1 and measured.recent[0]["attempted"] == turn.attempted:
+@dataclass
+class _Request:
+    item: "Investigation"
+    turn: Turn
+    provider: Provider
+    future: Future | None = None
+    error: BaseException | None = None
+
+    def start(self, pool, stop):
+        try:
+            self.turn.check_scope()  # After approval and the durable reservation, on the owner.
+        except (Stopped, Steered, OSError, ToolError, ValueError) as error:
+            self.error = error
+        else:
+            self.future = pool.submit(_send, self.turn, self.provider, stop)
+
+    def receipt(self, parent):
+        measured = self.provider.measurements
+        if len(measured.recent) == 1 and measured.recent[0]["attempted"] == self.turn.attempted:
             record = measured.recent[0]
-        elif not measured.recent and not turn.attempted:
-            # Cancellation or a revoked directory prevented the worker from starting.
-            cancelled = RequestMeasurement(turn.config.stream)
+        elif not measured.recent and not self.turn.attempted:
+            cancelled = RequestMeasurement(self.turn.config.stream)
             cancelled.outcome = "cancelled"
             record = cancelled.finish()
         else:
             parent.usage_ledger.blocked = True
             raise UsagePersistenceError("Missing exploration receipt. Restore the saved session before continuing.")
-        receipts.append(record)
         details = {key: measured.detail_tokens[key] for key, count in measured.detail_known.items() if count}
         parent.provider.measurements.add(record, details=details)
-    observe("group_finished", receipts)
+        return record
 
 
-def complete_round(parent, turns):
-    """Reserve all bodies before sending. Only the owner touches paths, UI and persistence."""
-    if (len(turns) == 1 or not isinstance(parent.provider, Provider)
-            or parent.config.stop_after_session_tokens is not None):
-        return [_serial(parent, turn) for turn in turns]
-    if (parent.usage_ledger is None or len(turns) > parent.config.explore_parallelism
-            or any(turn.config.retry_attempts for turn in turns)):
+def _reserve(parent, items, pending, observe):
+    if (parent.usage_ledger is None or len(items) + len(pending) > parent.config.explore_parallelism
+            or any(item.turn.config.retry_attempts for item in items)):
         raise UsagePersistenceError("Parallel exploration requires bounded requests and a session usage ledger.")
-    observe = parent._usage_observer(parent._current_history)
-    providers = [Provider(turn.config) for turn in turns]
-    starts = [{"streamed": turn.config.stream, "request_bytes": turn.size} for turn in turns]
-    stop = Event()
+    requests = [_Request(item, item.turn, Provider(item.turn.config)) for item in items]
+    starts = [{"streamed": row.turn.config.stream, "request_bytes": row.turn.size} for row in requests]
     try:
-        observe("group_started", starts)
+        observe("group_extended" if pending else "group_started", starts)
     except ProviderError as error:
         if error.code != "session_limit":
             raise
-        return [ProviderError("session limit", code="session_limit") for _ in turns]
+        for item in items:
+            item.advance(ProviderError("session limit", code="session_limit"))
+        return []
+    pending.extend(requests)
+    return requests
+
+
+def _ready(parent, pending, independent):
+    # Byte-limited batches need every sibling's next size before spending the shared budget.
+    while True:
+        parent._check_cancelled()
+        ready = [i for i, row in enumerate(pending) if row.future is None or row.future.done()]
+        if len(ready) == len(pending) or (independent and ready):
+            return ready
+        wait([row.future for i, row in enumerate(pending) if i not in ready],
+             timeout=0.05, return_when=FIRST_COMPLETED)
+
+
+def _settle(parent, pending, positions, observe):
+    finished = [pending[i] for i in positions]
+    receipts = [row.receipt(parent) for row in finished]
+    if len(finished) == len(pending) > 1:
+        observe("group_finished", receipts)
+    else:
+        observe("group_ready", list(zip(positions, receipts, strict=True)))
+    for i in reversed(positions):
+        del pending[i]
+    return finished
+
+
+def _announce(parent, items):
+    for item in items:
+        label = f" {item.label}" if item.label else ""
+        parent.emit(f"[explore{label}] Model request {item.turn.number}/{item.turn.total}")
+
+
+def drive(parent, investigations):
+    """Advance generators on the owner. Only HTTP runs in workers."""
+    while active := [item for item in investigations if item.turn is not None]:
+        _announce(parent, active)
+        if (len(active) == 1 or not isinstance(parent.provider, Provider)
+                or parent.config.stop_after_session_tokens is not None):
+            replies = [_serial(parent, item.turn) for item in active]
+            for item, reply in zip(active, replies, strict=True):
+                item.receive(reply)
+        else:
+            _parallel(parent, active)
+    for item in investigations:
+        if item.held is not None:
+            reply, item.held = item.held, None
+            item.advance(reply)
+
+
+def _parallel(parent, items):
+    observe = parent._usage_observer(parent._current_history)
+    independent = (parent.config.max_session_request_bytes is None
+                   and any(item.turn.number < item.turn.total for item in items))
+    pending, stop = [], Event()
     try:
-        with ThreadPoolExecutor(max_workers=len(turns), thread_name_prefix="sprig-explore") as pool:
-            pending = {}
-            results = [None] * len(turns)
+        with ThreadPoolExecutor(max_workers=len(items), thread_name_prefix="sprig-explore") as pool:
             try:
-                for index, (turn, provider) in enumerate(zip(turns, providers, strict=True)):
-                    try:
-                        turn.check_scope()  # After the last approval and the durable start.
-                    except (Stopped, Steered, OSError, ToolError, ValueError) as error:
-                        results[index] = error
-                        continue
-                    pending[pool.submit(_send, turn, provider, stop)] = index
+                for row in _reserve(parent, items, pending, observe):
+                    row.start(pool, stop)
                 while pending:
-                    parent._check_cancelled()
-                    ready, _ = wait(pending, timeout=0.05)
-                    for future in ready:
-                        results[pending.pop(future)] = future.result()
-                return results
+                    positions = _ready(parent, pending, independent)
+                    finished = _settle(parent, pending, positions, observe)
+                    for row in finished:
+                        row.item.receive(row.error if row.future is None else row.future.result())
+                    if not pending:
+                        return  # Let the owner select the serial path for one remaining task.
+                    next_items = [row.item for row in finished if row.item.turn is not None]
+                    if next_items:
+                        _announce(parent, next_items)
+                        for row in _reserve(parent, next_items, pending, observe):
+                            row.start(pool, stop)
             finally:
                 stop.set()  # Signal the transports before the executor joins them.
     finally:
-        _settle(parent, turns, providers, observe)
+        if pending and not parent.usage_ledger.blocked:
+            _settle(parent, pending, list(range(len(pending))), observe)

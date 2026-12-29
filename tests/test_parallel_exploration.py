@@ -68,7 +68,7 @@ class ParallelExplorationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "project configuration cannot change execution"):
             settings.with_project(self.work / "project.toml")
 
-    def test_http_overlaps_in_two_waves_but_each_scope_approval_and_checkpoint_stays_on_owner(self):
+    def test_byte_capped_http_overlaps_in_two_waves_but_approvals_and_checkpoints_stay_on_owner(self):
         owner = threading.get_ident()
         for api in ("chat_completions", "messages", "responses"):
             for stream in (False, True):
@@ -104,7 +104,7 @@ class ParallelExplorationTests(unittest.TestCase):
                                answer(api, stream, text="Done")]
                     with backend(api, replies, captured, stream=stream) as url:
                         cfg = replace(self.config, wire_api=api, stream=stream, base_url=url,
-                                      max_session_requests=6)
+                                      max_session_requests=6, max_session_request_bytes=2_000_000)
                         with closing(Tools(cfg, approve)) as tools:
                             agent = Agent(cfg, Provider(cfg), tools, lambda _: None, checkpoint=checkpoint,
                                           on_event=events.append)

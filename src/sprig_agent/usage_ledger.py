@@ -186,6 +186,7 @@ class UsageLedger:
     def __init__(self, state=None, *, coverage_gap=False):
         self._lock = threading.RLock()
         self.blocked = False
+        self._parallel = False
         self.value = usage_state(state) if state is not None else {
             'version': 1, 'id': uuid.uuid4().hex, 'revision': 0, 'sequence': 0,
             'coverage_gap': coverage_gap, 'counts': measurement_counts(Measurements()),
@@ -215,41 +216,69 @@ class UsageLedger:
             raise ValueError('invalid usage group size')
         self._begin(values, limits)
 
-    def _begin(self, values, limits):
+    def extend_group(self, values, *, limits=None):
+        """Append newly ready turns to an active group, counting every outstanding start."""
+        if not isinstance(values, list) or not 1 <= len(values) < MAX_PARALLEL_REQUESTS:
+            raise ValueError('invalid usage extension size')
+        self._begin(values, limits, extend=True)
+
+    def _begin(self, values, limits, *, extend=False):
         for value in values:
             shape(value, {'streamed', 'request_bytes'})
             if type(value['streamed']) is not bool:
                 raise ValueError('invalid usage start flag')
             integer(value['request_bytes'])
         with self._lock:
-            if self.blocked or self.value['pending'] is not None:
+            pending = self.value['pending']
+            if self.blocked or (pending is not None) != extend or (extend and not self._parallel):
                 raise UsagePersistenceError('Usage receipt is uncertain; restore the saved session before another request.')
+            previous = pending if isinstance(pending, list) else [pending] if pending else []
+            if len(previous) + len(values) > MAX_PARALLEL_REQUESTS:
+                raise ValueError('too many active usage reservations')
             if limits:
                 check_limits(self.value, limits, sum(value['request_bytes'] for value in values), requests=len(values))
             candidate = self.snapshot()
-            starts = [{'sequence': candidate['sequence'] + offset, **value} for offset, value in enumerate(values, 1)]
-            candidate['revision'] += len(starts)
-            candidate['sequence'] += len(starts)
+            starts = previous + [{'sequence': candidate['sequence'] + offset, **value}
+                                 for offset, value in enumerate(values, 1)]
+            candidate['revision'] += len(values)
+            candidate['sequence'] += len(values)
             candidate['version'] = 2 if len(starts) > 1 else 1
             candidate['pending'] = starts if len(starts) > 1 else starts[0]
             self._commit(candidate)
+            self._parallel = len(starts) > 1
 
     def finish(self, value):
         self._finish([value], group=False)
 
     def finish_group(self, values):
-        """Settle all reservations at once, in proposal order, after joining the workers."""
+        """Settle all remaining reservations at once in their reserved order."""
         if not isinstance(values, list) or not 2 <= len(values) <= MAX_PARALLEL_REQUESTS:
             raise ValueError('invalid usage group size')
         self._finish(values, group=True)
 
-    def _finish(self, values, *, group):
+    def finish_ready(self, entries):
+        """Settle completed positions of this group in one checkpoint, keeping other starts reserved."""
+        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_PARALLEL_REQUESTS:
+            raise ValueError('invalid ready usage size')
+        positions, values = zip(*entries, strict=True)
+        if any(type(i) is not int or i < 0 for i in positions) or list(positions) != sorted(set(positions)):
+            raise ValueError('invalid ready usage positions')
+        self._finish(values, group=True, positions=positions)
+
+    def _finish(self, values, *, group, positions=None):
         for value in values:
             record(value)
         with self._lock:
             candidate = self.snapshot()
             pending = candidate['pending']
-            if group != isinstance(pending, list):
+            remaining = []
+            if positions is not None:
+                starts = pending if isinstance(pending, list) else [pending]
+                if self.blocked or not self._parallel or positions[-1] >= len(starts):
+                    raise ValueError('unexpected parallel usage receipt')
+                remaining = [start for i, start in enumerate(starts) if i not in positions]
+                pending = [starts[i] for i in positions]
+            elif group != isinstance(pending, list) or group != self._parallel:
                 raise ValueError('usage finish differs from its start')
             if pending is None:
                 if values[0]['attempted']:
@@ -264,16 +293,20 @@ class UsageLedger:
             measurements = Measurements()
             for key, item in candidate['counts'].items():
                 setattr(measurements, key, copy.deepcopy(item))
-            first = candidate['sequence'] - len(values) + 1
+            first = candidate['sequence'] - len(values) - len(remaining) + 1
             for sequence, value in enumerate(values, first):
                 measurements.add(value)
                 candidate['recent'].append({'sequence': sequence, 'record': copy.deepcopy(value)})
             candidate['counts'] = measurement_counts(measurements)
-            candidate['version'] = 1
-            candidate['pending'] = None
+            # The history is ordered by settlement. Only outstanding slots can move.
+            for index, start in enumerate(remaining, first + len(values)):
+                start['sequence'] = index
+            candidate['version'] = 2 if len(remaining) > 1 else 1
+            candidate['pending'] = remaining if len(remaining) > 1 else remaining[0] if remaining else None
             candidate['revision'] += len(values)
             candidate['recent'] = candidate['recent'][-MAX_RECORDS:]
             self._commit(candidate)
+            self._parallel = bool(remaining)
 
     def fork(self):
         source = self.snapshot()
