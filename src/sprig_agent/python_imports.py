@@ -219,9 +219,20 @@ class BindingGuard:
         self.first = True
         self.declared = {}
         self.issue = None
+        self.receivers = None
 
     def inspect(self, tree):
+        from .python_api import declarations
         self.observe(tree, References.collect(tree, self.check))
+        self.check_calls(tree, declarations(tree, self.check))
+
+    def check_calls(self, tree, declarations):
+        if self.issue is not None:
+            return
+        from .python_receivers import introduced, mistakes
+        current = mistakes(tree, declarations, self.check)
+        self.issue = introduced(self.receivers, current)
+        self.receivers = current
 
     def observe(self, tree, references):
         before, self.first = self.first, False

@@ -142,7 +142,7 @@
         "python_binding_guard": {
           "type": "boolean",
           "default": false,
-          "description": "Reject removed top-level Python bindings with unresolved runtime uses. Trusted user or profile setting."
+          "description": "Check removed Python bindings with unresolved runtime uses and extra receivers in statically known bound calls. Trusted user or profile setting."
         },
         "focus_after_inspections": {
           "type": "integer",
@@ -1602,7 +1602,7 @@
               "python_binding_guard": {
                 "type": "boolean",
                 "default": false,
-                "description": "Reject removed top-level Python bindings with unresolved runtime uses. Trusted user or profile setting."
+                "description": "Check removed Python bindings with unresolved runtime uses and extra receivers in statically known bound calls. Trusted user or profile setting."
               },
               "focus_after_inspections": {
                 "type": "integer",

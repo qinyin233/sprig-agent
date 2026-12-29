@@ -63,7 +63,7 @@ uv run --locked sprig --preset coding --tui
 | 启用的行为 | 本次如何单独关闭 |
 | --- | --- |
 | [修改前检查新引入的语法错误](edit-syntax.md)，无法解析的旧文件仍可修复 | `--no-syntax-guard` |
-| [检查删除后仍有引用的 Python 定义](edit-syntax.md#保留仍有引用的-python-定义) | `--no-python-binding-guard` |
+| [检查 Python 定义删除和重复传参](edit-syntax.md#保留仍有引用的-python-定义) | `--no-python-binding-guard` |
 | 在预算紧张时[压缩历史](adaptive-context.md) | `--no-compact-context` |
 | [合并重复读取、把变化的步数移到请求末尾](request-efficiency.md) | `--no-deduplicate-reads`、`--no-stable-prefix` |
 | 收到明确的生成上限信号后丢弃残缺回复，默认在剩余步数内恢复一次，可能增加用量 | `--no-recover-output-limit` |

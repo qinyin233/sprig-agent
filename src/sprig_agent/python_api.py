@@ -289,6 +289,8 @@ class EditReview:
             if self.binding_guard is not None:
                 self.binding_guard.observe(tree, references)
             current = declarations(tree, self.check)
+            if self.binding_guard is not None:
+                self.binding_guard.check_calls(tree, current)
             if self.before is None:
                 self.before = current
                 self.references = references

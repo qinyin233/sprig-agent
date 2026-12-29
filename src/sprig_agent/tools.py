@@ -3088,11 +3088,15 @@ class Tools:
                 if (binding_guard and binding_guard.issue and syntax["before"]["status"] == "parsed"
                         and syntax["after"]["status"] == "parsed"):
                     failure = {"reason": "python_binding"}
-                    problem = "Python binding guard: check removed definitions."
+                    problem = "Python binding guard: check the proposed changes."
                     if config.tool_enabled("read_file"):
                         failure.update(binding_guard.issue)
-                        problem = (f"Python binding guard: removed {failure['binding']} at old L{failure['before_line']}"
-                                   f" still used at proposed L{failure['line']}.")
+                        if failure.get("issue") == "extra_receiver":
+                            problem = (f"Python binding guard: bound call at L{failure['line']} already supplies its receiver."
+                                       f" Check the first argument against L{failure['declaration_line']}.")
+                        else:
+                            problem = (f"Python binding guard: removed {failure['binding']} at old L{failure['before_line']}"
+                                       f" still used at proposed L{failure['line']}.")
                     return with_edit_failure(config, {"error": problem, "changed": False}, failure)
             if self._edit_preview:
                 return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
