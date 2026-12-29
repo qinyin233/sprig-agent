@@ -31,6 +31,7 @@ class RuntimeEvent:
         data = asdict(self)
         data["work"]["edit_outcomes"] = dict(self.work.edit_outcomes)
         data["work"]["unoffered_tools"] = dict(self.work.unoffered_tools)
+        data["work"]["patch_retries"] = dict(self.work.patch_retries)
         return data
 
 
@@ -96,6 +97,9 @@ def work_label(snapshot, *, chinese=False):
                      if work['edit_proposals'] else "no edit proposal")
         if work['first_change_step'] is not None:
             parts.append(f"first confirmed change at step {work['first_change_step']}")
+    if retries := work.get("patch_retries"):
+        counts = "/".join(str(retries.get(key, 0)) for key in ("offered", "requested", "expanded"))
+        parts.append(f"补丁重提 提供/请求/展开 {counts}" if chinese else f"patch retry offered/requested/expanded {counts}")
     if work['edit_outcomes']:
         parts.append(", ".join(f"{_EDIT_LABELS[key] if chinese else key} {count}"
                                for key, count in work['edit_outcomes'].items()))

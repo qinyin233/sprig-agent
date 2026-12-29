@@ -291,6 +291,8 @@ Provider 保留最近 128 条进程内数值记录，累计计数独立保存；
 
 [与 OpenCode 原生 CLI 的同模型对照](docs/live-evaluation-opencode-20261227.md)中，Sprig 在两种输出上限下均通过了 Flask 路由的 14 项加强检查。Click 同预算的一对运行分别为 639/642 和 635/642，双方均未完成。文中另列了工具修正前的记录和后续独立试验。
 
+[后续 13 次实测](docs/live-evaluation-opencode-20261229.md)保留了 Click 从 604/642 到 642/642 的波动。在最后一组 8 轮原题对照中，Sprig 用 250 秒通过全部检查，受控 OpenCode 用 164 秒，仍是起点的 635/642。
+
 ### 会话管理
 
 ```sh

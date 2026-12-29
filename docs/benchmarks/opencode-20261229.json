@@ -1,0 +1,845 @@
+{
+  "scope": "Windows, disposable fixtures, one row per trial. Matched pairs share endpoint, model, request and time limits, starting source, runtime versions and independent oracle. Client-specific tools and prompts differ. Results do not estimate general success rates.",
+  "provider": "USTC",
+  "model": "deepseek-flash-2",
+  "wire_api": "chat_completions",
+  "stream": true,
+  "max_steps": 8,
+  "max_context_bytes": 524288,
+  "request_timeout_s": 120,
+  "request_deadline_s": 300,
+  "command_timeout_s": 60,
+  "fixtures": {
+    "click-command-suggestions": {
+      "python": "3.12.12",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2",
+      "checks_files": 36,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d"
+    },
+    "commander": {
+      "python": "3.12.12",
+      "task_sha256": "2118a16e15c53e303dcfbb6284f314d6cc680bfed143f6410bd597f32b02e76e",
+      "fixture_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+      "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "checks_sha256": "117cb39d2ecb75ce5a3685bcdf33b44fcfaf99b7bd3eebe1de434e0d5412326f",
+      "checks_files": 14,
+      "base_commit": "97411c66e29260bff2a0de6c73185336ad6fd7fa",
+      "acceptance_commit": "1536d5bb9da38d1d94926aedfa31c8ece1f7dce5",
+      "base_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+      "acceptance_snapshot_sha256": "b110b9b87c5dece04898a4e1fc1aa639483e8394cb017cb4255f0b0f44b07d89",
+      "collection_sha256": "0f1520bfcd44bbfa2e3243e29a77573f811e6deb75f94b22416f603e9f155380",
+      "node": "v24.11.1"
+    },
+    "click-command-suggestions-format": {
+      "python": "3.12.12",
+      "task_sha256": "bb1d07452c94ea9b478c789e56bf07e2ab6ed50386b13b429b2ad9b5f5f790ad",
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "initial_history_sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2",
+      "checks_files": 36,
+      "base_commit": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "acceptance_commit": "831c8f0948af519e45b90801d7430ff25451f972",
+      "base_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "acceptance_snapshot_sha256": "62d0162a63fa5322307e29d1710ec7624bd3ca20572329fddbdae1fe628f628d"
+    }
+  },
+  "sources": {
+    "focus": {
+      "tree": "d20bd91c0ffc6eaf587a5259f0f6dcef363322cd",
+      "commit": null,
+      "runner_sha256": "6bd711c46c0983c56783bf932ffb91911d26b3b212cc8fe0d844aeba6a32ef20"
+    },
+    "focus2": {
+      "tree": "76e6b30d0c0c0d2c3420052774a216d436a65307",
+      "commit": "a214712f04d16e0a4926756b59cc77cbceb9afd7",
+      "runner_sha256": "9e858a637d59d0892db278b37c6ccce81c83fb84e5e4dde74702ddd3b396e81b"
+    },
+    "direct": {
+      "tree": "7cc946678b0a0859d0d3380039a381023c782543",
+      "commit": "ca294d47c4b12f684010f31169636cecbb91dab3",
+      "runner_sha256": "07ef072e1240980f4e4014d58b5bb919e2d2839e61871289dad4b7d69beb816c"
+    },
+    "again": {
+      "tree": "4b59d384ab5ef4304c2db7e3ed04fe4fc7db1955",
+      "commit": "27a6c49eac2691a519b854f9e241b15069eb2121",
+      "runner_sha256": "ce28e9b31420751fecbdd7c1b47508cf5c877b7ced52af3af4956dd3760ebd29"
+    },
+    "select": {
+      "tree": "57f4c038db8c28c2690d5f8bae6b1b2640f5f9c5",
+      "commit": "93c03b4b215cba4cc7045e2b1cb87ca155c8944e",
+      "runner_sha256": "0c0ff9b63ce9617c56e9c3fec46ec75214a70484cf3cb981c72052c0b36f0d16"
+    },
+    "bind": {
+      "tree": "a47827e8d03cc4bc11a86189d75512d765f86df5",
+      "commit": "0c40b8460aa9c1082f10b1bf92f581aa0bb74ca3",
+      "runner_sha256": "2c991eac7bbe532dfd9f51faa2dc42c0baec2ffc05ee7d6e03ba16db93e94707"
+    },
+    "contract": {
+      "tree": "c12cda99c98ae16f1194cec6fcf030b419338819",
+      "commit": null,
+      "runner_sha256": "50b1f27c17cd275e680649e1af893a8c04624603e5b1879ca7cc0cf767eeb639"
+    }
+  },
+  "pairs": [
+    {
+      "runs": [
+        "d29OcClick8",
+        "d29SprClick8"
+      ],
+      "varied": "client"
+    },
+    {
+      "runs": [
+        "d29OCcmd8",
+        "d29SprCmd8"
+      ],
+      "varied": "client"
+    },
+    {
+      "runs": [
+        "d29Precise8",
+        "d29Original8"
+      ],
+      "varied": "prompt"
+    },
+    {
+      "runs": [
+        "d29OcOriginal8",
+        "d29Original8"
+      ],
+      "varied": "client"
+    }
+  ],
+  "runs": {
+    "focusSprClick4": {
+      "source": "focus",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-27T15:10:26.125409+00:00",
+      "max_tokens": 4096,
+      "outcome": "not_completed",
+      "verifier_sha256": "577ad2b16dbb635068d29df395f37cdb0451bb6801a943573d0f7e2881071150",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 413656,
+        "http_ms": 290041.968,
+        "active_ms": 308712.748,
+        "length_errors": 1
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 3,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 14,
+        "edit_proposals": 2,
+        "first_change_step": null,
+        "inspection_focus_step": 4,
+        "prepared_task_map_bytes": 1911,
+        "changed": 0,
+        "files_array_rejections": 0
+      }
+    },
+    "softSprClick4": {
+      "source": "focus2",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-27T15:24:28.672812+00:00",
+      "max_tokens": 4096,
+      "outcome": "not_completed",
+      "verifier_sha256": "67033975d37762baf3b2f8e96957ed70483be98b6fe3213ebebf3d50d5cd4924",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 640,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 60810.802
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 575358,
+        "http_ms": 287116.021,
+        "active_ms": 323227.8,
+        "length_errors": 1
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 3,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 2,
+        "inspection_calls": 10,
+        "edit_proposals": 7,
+        "first_change_step": 5,
+        "inspection_focus_step": null,
+        "prepared_task_map_bytes": 1911,
+        "changed": 4,
+        "files_array_rejections": 0
+      }
+    },
+    "shortSprClick4": {
+      "source": "focus2",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-27T15:29:49.088680+00:00",
+      "max_tokens": 4096,
+      "outcome": "provider_error",
+      "verifier_sha256": "67033975d37762baf3b2f8e96957ed70483be98b6fe3213ebebf3d50d5cd4924",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "requests": {
+        "attempts": 5,
+        "bytes": 337483,
+        "http_ms": 209501.082,
+        "active_ms": 226915.084,
+        "length_errors": 2
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 3,
+        "inspection_calls": 15,
+        "edit_proposals": 0,
+        "first_change_step": null,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1911,
+        "changed": 0,
+        "files_array_rejections": 0
+      }
+    },
+    "shortSprClick8": {
+      "source": "focus2",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-27T15:41:32.234598+00:00",
+      "max_tokens": 8192,
+      "outcome": "not_completed",
+      "verifier_sha256": "67033975d37762baf3b2f8e96957ed70483be98b6fe3213ebebf3d50d5cd4924",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 641,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "approvals": {
+        "requests": 12,
+        "accepted": 12,
+        "rejected": 0,
+        "wait_ms": 222584.053
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 478041,
+        "http_ms": 253264.497,
+        "active_ms": 353054.192,
+        "length_errors": 0,
+        "reported_tokens": 139691
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 5,
+        "inspection_calls": 13,
+        "edit_proposals": 6,
+        "first_change_step": 3,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1911,
+        "changed": 6,
+        "files_array_rejections": 0
+      }
+    },
+    "d29OcClick8": {
+      "source": "direct",
+      "client": "opencode",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T05:39:57.655946+00:00",
+      "max_tokens": 8192,
+      "outcome": "step_limit",
+      "verifier_sha256": "addb650f070cb16ae9c8954e6140934067868e7e022524cd8d2dc907e94d859a",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 453250,
+        "http_ms": 101074.705,
+        "active_ms": 119804.384
+      },
+      "version": "1.18.34",
+      "opencode_entry_sha256": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "tools": {
+        "list": 1,
+        "glob": 1,
+        "read": 12,
+        "grep": 5
+      }
+    },
+    "d29SprClick8": {
+      "source": "direct",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T05:37:00.926267+00:00",
+      "max_tokens": 8192,
+      "outcome": "provider_error",
+      "verifier_sha256": "addb650f070cb16ae9c8954e6140934067868e7e022524cd8d2dc907e94d859a",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 640,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 65031.759
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 601809,
+        "http_ms": 527804.224,
+        "active_ms": 546178.58,
+        "length_errors": 1
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 13,
+        "edit_proposals": 11,
+        "first_change_step": 7,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1911,
+        "changed": 5,
+        "files_array_rejections": 0
+      }
+    },
+    "d29RetryClick8": {
+      "source": "again",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T05:56:01.317761+00:00",
+      "max_tokens": 8192,
+      "outcome": "not_completed",
+      "verifier_sha256": "1e0ce69bcec132922f76d04057450dff3295eea281ab74ac224b3d55b8e90fae",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 604,
+        "skipped": 0,
+        "public_exception_contract": false
+      },
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 56662.578
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 451890,
+        "http_ms": 262084.304,
+        "active_ms": 278182.524,
+        "length_errors": 0,
+        "reported_tokens": 135375
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 5,
+        "inspection_calls": 14,
+        "edit_proposals": 2,
+        "first_change_step": 7,
+        "inspection_focus_step": 4,
+        "prepared_task_map_bytes": 1911,
+        "changed": 2,
+        "files_array_rejections": 0
+      }
+    },
+    "d29OCcmd8": {
+      "source": "select",
+      "client": "opencode",
+      "case": "commander",
+      "time_utc": "2026-12-29T06:02:36.738294+00:00",
+      "max_tokens": 8192,
+      "outcome": "step_limit",
+      "verifier_sha256": "ded773a550973ff4ec937aaa43d37f0a541d0c5da7748f1714103a73d436703e",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "comparison_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 66,
+        "checks_passed": 57,
+        "skipped": 0
+      },
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 635642,
+        "http_ms": 98055.712,
+        "active_ms": 112006.798
+      },
+      "version": "1.18.34",
+      "opencode_entry_sha256": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "tools": {
+        "list": 1,
+        "glob": 2,
+        "read": 14,
+        "grep": 4
+      }
+    },
+    "d29SprCmd8": {
+      "source": "select",
+      "client": "sprig",
+      "case": "commander",
+      "time_utc": "2026-12-29T06:08:17.392472+00:00",
+      "max_tokens": 8192,
+      "outcome": "acceptance_passed",
+      "verifier_sha256": "ded773a550973ff4ec937aaa43d37f0a541d0c5da7748f1714103a73d436703e",
+      "driver_sha256": "29384cbb5d4f0d9ea33490430dd94389f12c551f3e1a4f7cfa2614b64076d9f0",
+      "comparison_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "verifier_intact": true,
+      "acceptance_passed": true,
+      "post_check": {
+        "collected": 66,
+        "checks_passed": 66,
+        "skipped": 0
+      },
+      "approvals": {
+        "requests": 7,
+        "accepted": 7,
+        "rejected": 0,
+        "wait_ms": 127144.028
+      },
+      "requests": {
+        "attempts": 7,
+        "bytes": 582815,
+        "http_ms": 166292.03,
+        "active_ms": 182877.551,
+        "length_errors": 0,
+        "reported_tokens": 172622
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 10,
+        "edit_proposals": 2,
+        "first_change_step": 4,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1908,
+        "changed": 2,
+        "files_array_rejections": 0
+      }
+    },
+    "d29GuardClick8": {
+      "source": "bind",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T06:20:20.480804+00:00",
+      "max_tokens": 8192,
+      "outcome": "not_completed",
+      "verifier_sha256": "62b343cfc26e64aa20de62d80d3a7ab0e6dcc977777a17e2fe31760c905e14c9",
+      "driver_sha256": "2892231603111df2385efb4dac287fb1fbfbed61c45987d9459a044241711e3e",
+      "comparison_lock_sha256": "f556e844495bdaaea230443fa7672b0c846d51d81665845cb20909e0093ffd5f",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 640,
+        "skipped": 0,
+        "public_exception_contract": true
+      },
+      "approvals": {
+        "requests": 7,
+        "accepted": 7,
+        "rejected": 0,
+        "wait_ms": 171824.584
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 403343,
+        "http_ms": 461124.709,
+        "active_ms": 484591.496,
+        "length_errors": 1
+      },
+      "uv_lock_sha256": "c81942f3d4d3efba48a8fb07b04a57ed24fe69d4201635f440d389d1f333c9a0",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "python_binding_guard": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 5,
+        "inspection_calls": 10,
+        "edit_proposals": 4,
+        "first_change_step": 4,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1911,
+        "changed": 4,
+        "files_array_rejections": 0
+      }
+    },
+    "d29Precise8": {
+      "source": "contract",
+      "client": "sprig",
+      "case": "click-command-suggestions-format",
+      "time_utc": "2026-12-29T06:42:57.917059+00:00",
+      "max_tokens": 8192,
+      "outcome": "acceptance_passed",
+      "verifier_sha256": "0f1283615e736600568ccc443e7cc443b439d4641c06e35fb273f582185f0194",
+      "driver_sha256": "2892231603111df2385efb4dac287fb1fbfbed61c45987d9459a044241711e3e",
+      "comparison_lock_sha256": "eb6f5cc6449b15fc120afd14295156e488ab09f8d59da342b0c4ef406445d820",
+      "verifier_intact": true,
+      "acceptance_passed": true,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true,
+        "progress": {
+          "fixed": 7,
+          "regressions": 0,
+          "remaining_command_suggestions": 0,
+          "remaining_option_suggestions": 0,
+          "remaining_unknown_options": 0
+        }
+      },
+      "approvals": {
+        "requests": 7,
+        "accepted": 7,
+        "rejected": 0,
+        "wait_ms": 79928.548
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 531405,
+        "http_ms": 272128.957,
+        "active_ms": 298576.603,
+        "length_errors": 0,
+        "reported_tokens": 152153
+      },
+      "uv_lock_sha256": "49717a01a72b837004c75249ff84d706b05f9a641a2a336949a35e8d8aa86a85",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "python_binding_guard": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 13,
+        "edit_proposals": 7,
+        "first_change_step": 5,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1885,
+        "changed": 4,
+        "files_array_rejections": 0
+      }
+    },
+    "d29Original8": {
+      "source": "contract",
+      "client": "sprig",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T06:48:44.974260+00:00",
+      "max_tokens": 8192,
+      "outcome": "acceptance_passed",
+      "verifier_sha256": "0f1283615e736600568ccc443e7cc443b439d4641c06e35fb273f582185f0194",
+      "driver_sha256": "2892231603111df2385efb4dac287fb1fbfbed61c45987d9459a044241711e3e",
+      "comparison_lock_sha256": "eb6f5cc6449b15fc120afd14295156e488ab09f8d59da342b0c4ef406445d820",
+      "verifier_intact": true,
+      "acceptance_passed": true,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 642,
+        "skipped": 0,
+        "public_exception_contract": true,
+        "progress": {
+          "fixed": 7,
+          "regressions": 0,
+          "remaining_command_suggestions": 0,
+          "remaining_option_suggestions": 0,
+          "remaining_unknown_options": 0
+        }
+      },
+      "approvals": {
+        "requests": 6,
+        "accepted": 6,
+        "rejected": 0,
+        "wait_ms": 62500.587
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 463434,
+        "http_ms": 229406.039,
+        "active_ms": 249860.159,
+        "length_errors": 0,
+        "reported_tokens": 132804
+      },
+      "uv_lock_sha256": "49717a01a72b837004c75249ff84d706b05f9a641a2a336949a35e8d8aa86a85",
+      "agent": {
+        "check_after_edit": true,
+        "compact_context": true,
+        "stable_prefix": true,
+        "syntax_guard": true,
+        "preserve_reasoning": true,
+        "recover_output_limit": true,
+        "deduplicate_reads": true,
+        "python_binding_guard": true,
+        "max_output_recoveries": 2,
+        "focus_after_inspections": 2,
+        "task_map_bytes": 2048,
+        "model_commands": "checks-only"
+      },
+      "work": {
+        "inspection_rounds": 4,
+        "inspection_calls": 10,
+        "edit_proposals": 6,
+        "first_change_step": 4,
+        "inspection_focus_step": 3,
+        "prepared_task_map_bytes": 1911,
+        "changed": 4,
+        "files_array_rejections": 1
+      }
+    },
+    "d29OcOriginal8": {
+      "source": "contract",
+      "client": "opencode",
+      "case": "click-command-suggestions",
+      "time_utc": "2026-12-29T06:54:29.758158+00:00",
+      "max_tokens": 8192,
+      "outcome": "step_limit",
+      "verifier_sha256": "0f1283615e736600568ccc443e7cc443b439d4641c06e35fb273f582185f0194",
+      "driver_sha256": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+      "comparison_lock_sha256": "eb6f5cc6449b15fc120afd14295156e488ab09f8d59da342b0c4ef406445d820",
+      "verifier_intact": true,
+      "acceptance_passed": false,
+      "post_check": {
+        "collected": 642,
+        "checks_passed": 635,
+        "skipped": 0,
+        "public_exception_contract": false,
+        "progress": {
+          "fixed": 0,
+          "regressions": 0,
+          "remaining_command_suggestions": 2,
+          "remaining_option_suggestions": 3,
+          "remaining_unknown_options": 2
+        }
+      },
+      "approvals": {
+        "requests": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "wait_ms": 0.0
+      },
+      "requests": {
+        "attempts": 8,
+        "bytes": 518523,
+        "http_ms": 136909.59,
+        "active_ms": 164337.844
+      },
+      "version": "1.18.34",
+      "opencode_entry_sha256": {
+        "driver": "33024a79a5cfbac58dce8ab5739c230cf26fb7670707264b112af6c1c91102c5",
+        "binary": "184f196ec97c843a64b2e1a2b49165f25e73a5d6993e2f842c9958c2b1f7a5b2",
+        "tools": "b8e417f125833f37a206fff491e4e710437630bdb9a67492021210713748dbfd",
+        "environment": "c19191011d9cc162357ca218b9695594eac0ca33aed459568d75f68f48c9b343",
+        "broker": "4bd9a55d818c8416e165fcf61eb4df4be137babba2231c9c2cf5cf7c85b720e2",
+        "package_lock": "2b170458aa273187c31eb354ce15a0b8892c71f76bb70fba0610cebb467712a3"
+      },
+      "tools": {
+        "list": 3,
+        "grep": 7,
+        "read": 12
+      }
+    }
+  }
+}

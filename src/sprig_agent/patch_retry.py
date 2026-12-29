@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import uuid
 
 from .config import Config, redact
+from .model_json import argument_value
 from .multi_patch import patch_action, patch_set
 from .revisions import MAX_RESUME_READS
 
@@ -14,8 +15,8 @@ CORRECTABLE = frozenset({
     "patch_ambiguous", "patch_coordinates", "patch_counts", "patch_format", "patch_mismatch", "patch_not_found",
     "patch_prefix",
 })
-RETRY_ERROR = ("Invalid or expired patch retry. No calls ran. Retry only the failed entry with its original "
-               "path and read_id when offered, or send a fresh proposal without retry_batch.")
+RETRY_ERROR = ("Invalid or expired patch retry. No calls ran. Follow the current patch_files retry instructions "
+               "or send a fresh proposal without retry_batch.")
 
 
 def _entry(name, args):
@@ -43,7 +44,7 @@ class PatchRetry:
     rules: dict | None
     calls: list
     files: list
-    failed: int
+    failed: int | None  # None needs an explicit list of every pinned target.
     token: str
     offered: bool = False
 
@@ -51,11 +52,26 @@ class PatchRetry:
     def capture(cls, tools, calls, requests, index, result):
         # Use only the in-process result. A tool-shaped record from restored
         # history, a partial write, or a refused approval cannot create a draft.
-        if (result.get("edit_failure", {}).get("reason") not in CORRECTABLE
+        failure = result.get("edit_failure", {})
+        quoted = failure == {"reason": "patch_manifest", "issue": "files_array"}
+        if ((not quoted and failure.get("reason") not in CORRECTABLE)
                 or result.get("changed") is not False or not tools.config.tool_enabled("patch_files")
-                or tools.config.read_only or tools.jobs.unsettled() or tools.history.state["pending"] is not None):
+                or tools.config.read_only or tools.jobs.unsettled() or tools.history.state["pending"] is not None
+                or sum(len(c["function"]["arguments"].encode()) for c in calls) > MAX_PROPOSAL_BYTES):
             return None
-        if len(requests) == 1 and requests[0][0] == "patch_files":
+        if quoted:
+            if (len(calls) != 1 or len(requests) != 1 or requests[0][0] != "patch_files"
+                    or set(requests[0][1]) != {"files"} or "approved" in result or "batch_id" in result
+                    or result.get("changed_files", 0) != 0):
+                return None
+            raw = requests[0][1]["files"]
+            if not isinstance(raw, str) or not raw.lstrip(" \r\n\t").startswith("["):
+                return None
+            try:
+                files, failed = argument_value(raw, depth=1), None
+            except (ValueError, RecursionError):
+                return None
+        elif len(requests) == 1 and requests[0][0] == "patch_files":
             args = requests[0][1]
             if set(args) != {"files"} or "batch_id" in result or result.get("changed_files") != 0:
                 return None
@@ -65,8 +81,8 @@ class PatchRetry:
             failed = index + 1
         else:
             return None
-        if (not 2 <= len(files) <= MAX_RESUME_READS or type(failed) is not int or not 1 <= failed <= len(files)
-                or sum(len(c["function"]["arguments"].encode()) for c in calls) > MAX_PROPOSAL_BYTES):
+        if (not isinstance(files, list) or not 2 <= len(files) <= MAX_RESUME_READS
+                or not quoted and (type(failed) is not int or not 1 <= failed <= len(files))):
             return None
         try:
             patch_set(files)
@@ -101,9 +117,14 @@ class PatchRetry:
         verified = tools.verified_read_sources(observations)
         if any(verified.get((path, digest)) != versions[identity][0] for path, digest, identity in observations):
             return None
-        hint = (f"Optional one-turn retry of all {len(self.files)} files from the last failed preflight. "
-                f"Set retry_batch to {self.token} and send only corrected entry #{self.failed} in files "
-                "(same path, read_id and line or exact mode). Call alone. Recheck all, approve each. Omit for a new patch.")
+        if self.failed is None:
+            hint = (f"To resubmit the last quoted array unchanged, call alone with retry_batch {self.token} "
+                    f"and files as an array of all {len(self.files)} original path and read_id pairs in order. "
+                    "No edits in the retry. Recheck all, approve each. For a new patch omit retry_batch.")
+        else:
+            hint = (f"Optional one-turn retry of all {len(self.files)} files from the last failed preflight. "
+                    f"Set retry_batch to {self.token} and send only corrected entry #{self.failed} in files "
+                    "(same path, read_id and line or exact mode). Call alone. Recheck all, approve each. Omit for a new patch.")
         detailed = list(schemas)
         for i, row in enumerate(schemas):
             if row["function"]["name"] == "patch_files":
@@ -119,6 +140,9 @@ class PatchRetry:
         if (not offered or set(args) != {"files", "retry_batch"} or args["retry_batch"] != self.token
                 or not self._current(tools)):
             return None
+        if self.failed is None:
+            targets = [{"path": row["path"], "read_id": row["read_id"]} for row in self.files]
+            return {"files": self.files} if args["files"] == targets else None
         try:
             corrected, = patch_set(args["files"])
         except ValueError:

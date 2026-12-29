@@ -38,6 +38,13 @@ def model_json(raw):
     return json.loads(raw, object_pairs_hook=_unique, parse_constant=_finite, parse_float=_finite)
 
 
+def argument_value(raw, *, depth=0):
+    """Decode one complete JSON value subject to the model argument limits."""
+    value = model_json(raw)
+    _validate(value, depth)
+    return value
+
+
 def _validate(value, depth=0):
     # Bound recursion independently of the interpreter's JSON decoder and avoid
     # allocating a second list proportional to the width of a large array.
@@ -100,8 +107,7 @@ def tool_arguments(function):
     name = function["name"]
     position = ""
     try:
-        value = model_json(function["arguments"])
-        _validate(value)
+        value = argument_value(function["arguments"])
         if not isinstance(value, dict):
             raise _InvalidValue("not_object")
         if OMITTED_ARGUMENTS_KEY in value:

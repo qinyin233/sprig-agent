@@ -2970,7 +2970,7 @@ class Agent:
             messages.append(message)
             self._checkpoint(messages)  # Save intent before any possible side effect.
             requests = [tool_arguments(call["function"]) for call in calls]
-            self.work_progress.model_response(step, self._offered_schemas, requests)
+            self.work_progress.model_response(step, self._offered_schemas, requests, draft=draft)
             if message["content"] and not (self.config.stream and self.emit_delta is not None):
                 self.emit(message["content"])
             if not calls:
@@ -3021,6 +3021,9 @@ class Agent:
                 if not expanded:
                     self._skip_batch(messages, calls, RETRY_ERROR, requests)
                     continue
+                self.work_progress.patch_retries["expanded"] += 1
+                if draft.failed is None:
+                    self.work_progress.patch_retries["quoted_expanded"] += 1
                 self.emit(f"[patch] Will recheck all {len(expanded['files'])} files. Each change needs fresh approval.")
                 requests = [("patch_files", expanded, None)]
             if any(call["function"]["name"] == "question" for call in calls):

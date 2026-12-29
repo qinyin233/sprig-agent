@@ -35,6 +35,7 @@ TUI 侧栏现在显示准备上下文、等待模型响应、工具处理、等�
 | --- | --- |
 | `model_responses` | 主循环采纳并完成意图保存回调的回复，含纯文本、参数有误的调用。旧引导下被整体丢弃的回复、协议解析失败和重试次数不计入。固定回放也会计数 |
 | `text_edit_offered_rounds` | 上述回复对应的请求中，至少提供了 `edit_file`、`edit_lines`、`patch_files` 之一的轮数。工具列在请求中仍须通过路径、版本和批准检查 |
+| `patch_retries` | `offered` 是提供了重提选项且收到回复的轮数，`requested` 是携带 `retry_batch` 的调用数，含过期或无效提案。`expanded` 是通过标识和目标核对、进入重新预检的次数。`quoted_offered` 和 `quoted_expanded` 只计[带引号数组](line-patches.md#重提误加引号的文件列表)。未发生的计数省略。写入结果另见 `edit_outcomes` |
 | `unoffered_calls` | 模型提出的调用中，工具名未在该次请求提供的次数。一个回复可有多次调用 |
 | `unoffered_tools` | 按内置工具名统计上面这些调用。任何其他名字都合并成 `unknown`，不记录原名或参数。禁用、当前阶段未提供和模型拼错名称需要分开排查 |
 | `inspection_rounds`、`inspection_calls` | [源码调查工具](work-progress.md)成功返回的轮数和调用次数。同轮成功两次算一轮，重置连续调查提醒时保留本次累计值 |

@@ -161,6 +161,15 @@ class ToolDiagnostics:
                         "files_field", "files_array", "empty_files", "single_file", "too_many_files",
                         "file_entry", "file_path", "read_id", "patch_text", "duplicate_path"}:
                     summary["patch_manifest_issue"] = issue
+                    if issue == "files_array" and isinstance(arguments, dict) and "files" in arguments:
+                        value = arguments["files"]
+                        if isinstance(value, str):
+                            shape = "array_text" if value.lstrip(" \r\n\t").startswith("[") else "string"
+                        elif isinstance(value, dict):
+                            shape = "object"
+                        else:
+                            shape = "other"
+                        summary["patch_files_shape"] = shape
                     if type(failure.get("index")) is int and 1 <= failure["index"] <= 16:
                         summary["patch_manifest_index"] = failure["index"]
                     if issue == "file_entry" and (shape := _entry_shape(arguments, failure.get("index"))):

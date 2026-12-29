@@ -24,6 +24,7 @@ class WorkSummary:
     text_edit_offered_rounds: int = 0
     unoffered_calls: int = 0
     unoffered_tools: tuple[tuple[str, int], ...] = ()
+    patch_retries: tuple[tuple[str, int], ...] = ()
     inspection_rounds: int = 0
     inspection_calls: int = 0
     repeated_inspection_rounds: int = 0
@@ -120,6 +121,7 @@ class WorkProgress:
     def __init__(self):
         self.model_responses = self.text_edit_offered_rounds = 0
         self.unoffered_tools = Counter()
+        self.patch_retries = Counter()
         self.prepared_task_maps = self.prepared_task_map_bytes = 0
         self.inspection_calls = 0
         self.inspection_rounds = 0
@@ -223,13 +225,20 @@ class WorkProgress:
         self._investigated_before_command = after_command and self.total_inspection_rounds >= INSPECTION_REMINDER_ROUNDS
         self.skipped_repair_step = None
 
-    def model_response(self, step, schemas, requests):
+    def model_response(self, step, schemas, requests, *, draft=None):
         self.model_responses += 1
         offered = {item["function"]["name"] for item in schemas}
         if offered.intersection({"edit_file", "edit_lines", "patch_files"}):
             self.text_edit_offered_rounds += 1
         self.unoffered_tools.update(name if name in TOOL_NAMES else "unknown"
                                     for name, _, _ in requests if name not in offered)
+        if draft is not None and draft.offered:
+            self.patch_retries["offered"] += 1
+            if draft.failed is None:
+                self.patch_retries["quoted_offered"] += 1
+        for name, args, _ in requests:
+            if name == "patch_files" and isinstance(args, dict) and "retry_batch" in args:
+                self.patch_retries["requested"] += 1
         self.command_proposals += sum(name in COMMANDS for name, _, _ in requests)
         count = sum(_edit(name, args) for name, args, _ in requests)
         if count and self.first_edit_step is None:
@@ -304,6 +313,7 @@ class WorkProgress:
         return WorkSummary(model_responses=self.model_responses, text_edit_offered_rounds=self.text_edit_offered_rounds,
                            unoffered_calls=self.unoffered_tools.total(),
                            unoffered_tools=tuple(self.unoffered_tools.items()),
+                           patch_retries=tuple(self.patch_retries.items()),
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
                            repeated_inspection_rounds=self.repeated_inspection_rounds,
                            repeat_focus_step=self.repeat_focus_step,

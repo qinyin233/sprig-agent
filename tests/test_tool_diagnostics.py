@@ -104,8 +104,20 @@ class ToolDiagnosticsTests(unittest.TestCase):
             expected = {"error": True, "edit_failure_reason": "patch_manifest"}
             if issue in issues:
                 expected["patch_manifest_issue"] = issue
+                if issue == "files_array":
+                    expected["patch_files_shape"] = "string"
             self.assertEqual(row, expected)
             self.assertEqual(tracker.record("edit_lines", {}, result), {"error": True})
+
+    def test_files_shape_has_fixed_categories_even_for_invalid_or_private_text(self):
+        tracker = module.ToolDiagnostics()
+        result = {"error": "private", "edit_failure": {"reason": "patch_manifest", "issue": "files_array"}}
+        for value, expected in ((" \n[private", "array_text"), ("private", "string"), ({"private": 1}, "object"),
+                                (None, "other"), (0, "other"), (False, "other")):
+            record = tracker.record("patch_files", {"files": value}, result)
+            self.assertEqual(record["patch_files_shape"], expected)
+            self.assertNotIn("private", repr(record))
+        self.assertNotIn("patch_files_shape", tracker.record("patch_files", {}, result))
 
     def test_grep_default_regex_literal_and_legacy_diagnostics_do_not_publish_patterns(self):
         tracker = module.ToolDiagnostics()

@@ -2,6 +2,8 @@
 
 实测见 [Windows 同模型对照及失败样本](live-evaluation-opencode-20261227.md)。
 
+[Click 与 Commander.js 后续对照](live-evaluation-opencode-20261229.md)列出三组同版本运行、任务文字试验和六次未完成的复测。
+
 沿用[客户端对照环境](client-comparison.md)和 npm 锁文件中的 OpenCode 1.18.34。Windows、macOS 和 Linux 的 x64 或 arm64 平台可使用锁定的原生包。安装依赖后，先在仓库根目录运行本地协议测试，不需要模型凭据。
 
 ```shell
