@@ -8,6 +8,7 @@ import re
 import uuid
 
 from .edit_batch import MAX_BATCH_FILES, path_key
+from .grep_arguments import grep_arguments
 from .message_origin import application_origin, user_request
 from .search import match_read_rows, source_window_mode, source_window_rows
 
@@ -41,6 +42,10 @@ def _visible_reads(function, result, retained):
     """Pair a visible version and window with the exact decoded row that owns them."""
     name = function.get("name")
     arguments = _object(function.get("arguments"), 16384)
+    if name == "grep":
+        arguments = grep_arguments(arguments)
+        if arguments is None:
+            return
     path = arguments.get("path", "." if name != "read_file" else None)
     if not isinstance(path, str):
         return

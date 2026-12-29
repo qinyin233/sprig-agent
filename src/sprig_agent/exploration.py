@@ -12,6 +12,7 @@ from .config import TOOL_NAMES, redact
 from .context import request_size
 from .context_edits import omit_invalid_arguments
 from .exploration_round import Steered, Turn, complete_round
+from .grep_arguments import grep_arguments
 from .investigation_controls import Stopped
 from .investigation_history import IDENTITY, observe, previous_report
 from .model_json import argument_receipts, tool_arguments
@@ -79,6 +80,10 @@ def _read(child, parts, name, arguments):
         return {"error": "exploration allows only workspace inspection tools"}
     if name == "read_file" and "image" in arguments:
         return {"error": "exploration supports text source reads"}
+    if name == "grep":
+        arguments = grep_arguments(arguments)
+        if arguments is None:
+            return {"error": "invalid or conflicting grep fields"}
     arguments = dict(arguments)
     arguments.setdefault("path", "/".join(parts) or ".")
     try:

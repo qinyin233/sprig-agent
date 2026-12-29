@@ -49,7 +49,9 @@ from .edit_batch import MAX_BATCH_FILES, EditPreview, digest, preflight
 from .line_edits import DuplicateBOM, LineEndingFailure, argument_error as line_argument_error, replace_lines, validate_edits
 from .line_patch import PatchFailure, parse_edits
 from .text_tail import MAX_TAIL_LINES, tail_page
-from .search import (FileGlob, MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
+from .file_selector import FileSelector
+from .grep_arguments import ContextSides, grep_arguments
+from .search import (MAX_MATCH_SYMBOL_BYTES, MAX_MATCH_SYMBOLS, MAX_SEARCH_CONTEXT, MAX_SEARCH_WINDOW_FILES,
                      MAX_WINDOW_MATCHES, WINDOW_MODES, RegexBudgetExceeded, RegexMatcher, SharedSearchContext,
                      declarations_for_hits,
                      enclosing_symbol, match_byte_offset, match_symbols, match_window_prefixes, matching_lines,
@@ -474,6 +476,10 @@ class Tools:
             if name in {"glob", "list_files"} or name == "project_map" and args.get("include_source") is not True:
                 continue
             single = name == "read_file"
+            if name == "grep":
+                args = grep_arguments(args)
+                if args is None:
+                    continue
             if name in {"search", "grep"}:
                 mode = args.get("output_mode", "content")
                 if mode not in ("read", *WINDOW_MODES) and not (mode == "content" and not self.config.read_only
@@ -712,6 +718,13 @@ class Tools:
                 arguments = read_window_arguments(arguments)
                 if arguments is None:
                     return redact(_field_error(name), self.config.secrets)
+            if name == "grep":
+                arguments = grep_arguments(arguments)
+                if arguments is None:
+                    result = {"argument_issue": "fields", "error": "Invalid grep fields. Use only one spelling per "
+                              "option. Prefer pattern, path, glob, ignore_case, literal, output_mode, context and limit. "
+                              "Line numbers are automatic in content mode."}
+                    return redact(result, self.config.secrets)
             if batch is not None:
                 arguments, deferred = batch.route(name, arguments)
                 if deferred is not None:
@@ -983,7 +996,7 @@ class Tools:
 
     def glob(self, pattern, path=".", *, hidden=False, limit=100):
         self._require_tool("glob")
-        matcher = FileGlob(pattern)
+        matcher = FileSelector(pattern)
         if type(hidden) is not bool or type(limit) is not int or not 1 <= limit <= 1000:
             raise ToolError("glob hidden must be boolean and limit an integer from 1 to 1000")
         parts = self._parts(path)
@@ -1882,7 +1895,8 @@ class Tools:
                            and type(context) is int and context > MAX_SEARCH_CONTEXT)
         if limited_context:
             context = MAX_SEARCH_CONTEXT
-        if isinstance(context, bool) or not isinstance(context, int) or not 0 <= context <= MAX_SEARCH_CONTEXT:
+        sides = context if isinstance(context, ContextSides) else (context,)
+        if any(type(value) is not int or not 0 <= value <= MAX_SEARCH_CONTEXT for value in sides):
             raise ToolError(f"context must be an integer between 0 and {MAX_SEARCH_CONTEXT}. "
                             "Use read_file offset/limit or symbol for more surrounding code.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
@@ -1916,7 +1930,7 @@ class Tools:
             if matches_per_file is _MISSING:
                 matches_per_file = 1
         position = self._search_position(cursor)
-        file_glob = FileGlob(glob) if glob is not _MISSING else None
+        file_glob = FileSelector(glob) if glob is not _MISSING else None
         matcher = RegexMatcher(query, ignore_case, self._check_cancelled) if regex else None
         parts = self._parts(path)
         field = "matches" if output_mode == "content" else "files"
@@ -1930,7 +1944,7 @@ class Tools:
             result["truncated"] = True
         if output_mode == "content" and context and self.config.deduplicate_reads:
             shared = SharedSearchContext()
-            result["shared_context"] = context
+            result["shared_context"] = context._asdict() if isinstance(context, ContextSides) else context
         if regex:
             result["timed_out"] = False
         capped_content = output_mode == "content" and matches_per_file is not _MISSING

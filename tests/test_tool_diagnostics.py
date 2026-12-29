@@ -118,6 +118,25 @@ class ToolDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(report))
         self.assertNotIn("regex", tracker.record("grep", {"literal": 1}, result))
 
+    def test_grep_parameter_summary_reports_only_fixed_categories(self):
+        tracker = module.ToolDiagnostics()
+        hidden = "private-data"
+        error = {"argument_issue": "fields", "error": hidden}
+        problems = [({"query": hidden}, "missing_pattern"),
+                    ({"pattern": hidden, "include": hidden, "glob": hidden}, "conflict"),
+                    ({"pattern": hidden, hidden: hidden}, "fields")]
+        for args, expected in problems:
+            summary = tracker.record("grep", args, error)
+            self.assertEqual(summary["binding_error"], expected)
+            self.assertNotIn(hidden, json.dumps(summary))
+        summary = tracker.record("grep", {"pattern": hidden, "dir_path": hidden, "include_pattern": hidden,
+                                          "-n": True, "regex": False}, {"matches": []})
+        self.assertEqual(summary["grep_options"], ["filter", "mode", "numbers", "scope"])
+        self.assertFalse(summary["regex"])
+        self.assertNotIn(hidden, json.dumps(summary))
+        self.assertNotIn("binding_error", summary)
+        self.assertNotIn("grep_options", tracker.record("grep", {"pattern": hidden}, {"matches": []}))
+
     def test_search_counts_and_coverage_do_not_publish_private_text(self):
         tracker = module.ToolDiagnostics()
         result = {"matches": [{"path": "private-path", "text": "private-content"}],

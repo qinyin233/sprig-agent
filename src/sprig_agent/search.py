@@ -7,6 +7,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import time
 
 from .config import redact
+from .grep_arguments import ContextSides
 from .syntax import IndexUnavailable
 
 REGEX_MEMORY = 1024 * 1024
@@ -227,7 +228,9 @@ def window_reader(text, check_cancelled):
 
 
 def _scoped_rows(arguments, rows):
-    scope = arguments.get("path", ".")
+    if "dir_path" in arguments and "path" in arguments:
+        return ()
+    scope = arguments.get("path", arguments.get("dir_path", "."))
     if not isinstance(scope, str) or not isinstance(rows, list) or len(rows) > MAX_SEARCH_WINDOW_FILES:
         return ()
     scope = PurePosixPath(scope)
@@ -401,7 +404,7 @@ class SharedSearchContext:
 
     @staticmethod
     def propose(rows, row):
-        # Windows arrive in line order, with one radius, from one verified
+        # Windows arrive in line order, with fixed bounds, from one verified
         # snapshot per path. Only the last accepted row can overlap a new one.
         if not rows or rows[-1]["path"] != row["path"]:
             return None, row
@@ -445,17 +448,22 @@ def matching_lines(text, query, ignore_case, context, check_cancelled, matcher=N
                     needle in (line.casefold() if ignore_case else line)):
                 yield {"line": number, "text": line}
         return
-    previous, pending = deque(maxlen=context), deque()
+    before, after = context if isinstance(context, ContextSides) else (context, context)
+    previous, pending = deque(maxlen=before), deque()
     for number, line in enumerate(io.StringIO(text, newline=""), 1):
         check_cancelled()
         line = line.rstrip("\r\n")
         for record in pending:
             record["after"].append(line)
-        if pending and len(pending[0]["after"]) == context:
+        if pending and len(pending[0]["after"]) == after:
             yield pending.popleft()
         if number >= start_line and (matcher(line) if matcher is not None else
                                      needle in (line.casefold() if ignore_case else line)):
-            pending.append({"line": number, "text": line, "before": list(previous), "after": []})
+            record = {"line": number, "text": line, "before": list(previous), "after": []}
+            if after:
+                pending.append(record)
+            else:
+                yield record
         previous.append(line)
     for record in pending:
         check_cancelled()

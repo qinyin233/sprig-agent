@@ -5,6 +5,17 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
+from sprig_agent.grep_arguments import grep_arguments
+
+
+_GREP_FIELDS = {
+    "scope": {"dir_path"}, "filter": {"include_pattern", "include"}, "exclusion": {"exclude_pattern", "exclude"},
+    "numbers": {"line_numbers", "-n"}, "mode": {"regex", "names_only"},
+    "case": {"caseSensitive", "case_sensitive", "-i"}, "context": {"-C", "context_lines"},
+    "bounds": {"total_max_matches", "head_limit", "max_matches_per_file"},
+    "asymmetric": {"-A", "-B", "before_context", "after_context"}, "ambiguous": {"lines", "query"},
+}
+
 
 def _entry_shape(arguments, index):
     """Identify the rejected layout without exporting a field name or a value."""
@@ -100,6 +111,15 @@ class ToolDiagnostics:
             if result.get("argument_issue") == "fields":
                 summary["binding_error"] = "missing_path" if "path" not in arguments else "fields"
         if name in {"search", "grep"}:
+            if name == "grep" and isinstance(arguments, dict):
+                fields = sorted(kind for kind, keys in _GREP_FIELDS.items() if not keys.isdisjoint(arguments))
+                if fields:
+                    summary["grep_options"] = fields
+                canonical = grep_arguments(arguments)
+                if result.get("argument_issue") == "fields":
+                    summary["binding_error"] = ("missing_pattern" if "pattern" not in arguments else
+                                                "conflict" if canonical is None else "fields")
+                arguments = canonical
             if isinstance(result.get("matches"), list):
                 summary["matched_lines"] = len(result["matches"])
                 if type(result.get("limited_files")) is int:

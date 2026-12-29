@@ -14,6 +14,30 @@
 
 有下一轮模型请求时，`grep` 和兼容的 `search` 还按请求剩余字节选择结果。预算紧张时，普通模式少返回几条完整记录，`read` 模式少返回几个完整命中。`windows` 尽量给后续文件也留出空间，先缩短各文件的完整匹配前缀，再使用路径与行号作为定位提示。返回的源码窗口与 `read_id` 仍来自同一次校验。
 
+## 只看命中前后需要的行
+
+在命中函数名后看实现，可用 `after_context`，省去命中之前的内容。检查调用前如何初始化参数时可只用 `before_context`。两个值各在 0–50 之间，未指定的一侧为 0。它们可以搭配，但不能和对称的 `context` 混用。分页须保持前后行数不变。结果的文件范围、路径检查和字节预算与普通搜索相同。
+
+```json
+{"pattern":"^export function render","path":"src","glob":"*.{ts,tsx}","after_context":8}
+```
+
+工具菜单保留精简字段。下表列出额外接受的写法。同一个选项只能传一次。未知字段、冲突的值和不能等价处理的筛选条件都会收到错误，绝不丢掉筛选条件再搜索。
+
+| 传入字段 | Sprig 含义 |
+| --- | --- |
+| `include` 或 `include_pattern` | `glob`，可用[花括号选择](file-glob.md#模式与范围) |
+| `dir_path` | `path`，也受子调查批准目录限制 |
+| `caseSensitive` 或 `case_sensitive` | 布尔值，与 `ignore_case` 正好相反 |
+| `regex` | 布尔值，与 `literal` 相反 |
+| `max_matches_per_file` | `matches_per_file`，各模式上限保持不变 |
+| `total_max_matches` 或 `head_limit` | `limit`，范围 1–1000 |
+| `names_only` | 真值对应 `files`，假值对应 `content`。也接受 `output_mode="files_with_matches"` |
+| `context_lines`、`-C`、`-A`、`-B` | 前两者为 `context`，后两者依次为后文、前文行数 |
+| `-i`、`-n`、`line_numbers` | `-i` 对应 `ignore_case`。后两者只接受 `content` 模式下的布尔真值，该模式自带行号 |
+
+字段对照取自 [OpenCode 的 grep 输入定义](https://github.com/anomalyco/opencode/blob/95bd945aeb5bfb7e7276cf9baead7086185e711c/packages/core/src/tool/plugin/grep.ts#L19-L42)和 [Gemini CLI 的 GrepToolParams](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/tools/grep.ts#L50-L85)。匹配仍用 Sprig 的 RE2、大小写和路径规则。比如含目录的 `grep.glob` 相对工作区匹配，`path` 仅缩小搜索范围。未支持的 `exclude_pattern` 会报错。基准报告只区分固定的参数类别与拒绝原因，不写出搜索词、路径、原始参数名或值。
+
 ## 为其他文件留出命中位置
 
 普通内容检索可以同时使用两个上限。下面的示例总共最多返回 6 条匹配记录，每个文件最多 1 条。
