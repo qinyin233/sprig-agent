@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import struct
 import time
+import unittest
 from unittest.mock import Mock, patch
 
 from PIL import Image
@@ -23,6 +24,51 @@ from tests.test_mcp_stdio import wire
 from tests.test_native_protocols import backend
 from tests.test_tui import response, call
 from tests.test_generation_options import envelope
+
+
+class RendererLimitTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the actual child code without changing this process's limits.
+        namespace = {"os": os, "struct": struct}
+        exec(pdf_pages._POSIX_LIMITS, namespace)
+        self.apply = namespace["apply_limits"]
+        self.resource = Mock(RLIMIT_CORE=1, RLIMIT_DATA=2, RLIMIT_AS=5, RLIM_INFINITY=-1)
+        self.resource.getrlimit.return_value = (-1, -1)
+
+    def test_darwin_limits_growth_above_existing_mappings_and_respects_lower_limits(self):
+        virtual, resident = 400 * 1024**3, 24 * 1024**2
+        budget = pdf_pages.MEMORY_LIMIT
+
+        def task_info(pid, flavor, arg, buffer, size):
+            self.assertEqual((pid, flavor, arg, size), (os.getpid(), 4, 0, 96))
+            struct.pack_into("=QQ", buffer, 0, virtual, resident)
+            return size
+
+        with patch("ctypes.CDLL") as library:
+            library.return_value.proc_pidinfo.side_effect = task_info
+            self.apply(self.resource, "darwin", budget)
+            cap = virtual + budget - resident
+            self.resource.setrlimit.assert_called_with(2, (cap, cap))
+            self.resource.setrlimit.assert_any_call(1, (0, 0))
+            self.resource.getrlimit.return_value = (virtual + 4096, virtual + 8192)
+            self.apply(self.resource, "darwin", budget)
+            self.resource.setrlimit.assert_called_with(2, (virtual + 4096, virtual + 4096))
+
+    def test_bad_task_info_aborts_and_other_posix_processes_keep_absolute_limit(self):
+        budget = pdf_pages.MEMORY_LIMIT
+        with patch("ctypes.CDLL") as library:
+            for count, virtual, resident in ((95, 2048, 1024), (96, 1, 2), (96, 2, 0), (96, budget, budget)):
+                def task_info(pid, flavor, arg, buffer, size):
+                    struct.pack_into("=QQ", buffer, 0, virtual, resident)
+                    return count
+                library.return_value.proc_pidinfo.side_effect = task_info
+                with self.subTest(count=count, resident=resident), self.assertRaises(ValueError):
+                    self.apply(self.resource, "darwin", budget)
+            self.resource.getrlimit.assert_not_called()
+            library.reset_mock()
+            self.apply(self.resource, "linux", budget)
+            library.assert_not_called()
+            self.resource.setrlimit.assert_called_with(5, (budget, budget))
 
 
 class PdfPageTests(DocumentFixture):
@@ -213,4 +259,16 @@ class PdfPageTests(DocumentFixture):
             self.run_doc(self.agent())
         child.close.assert_called_once()
         self.assertEqual(len(self.prompts), 1)
+        self.assertFalse(self.history)
+
+    def test_process_limit_failure_aborts_before_upload(self):
+        child = Mock()
+        child.read.return_value = b""
+        child.write.return_value = 0
+        child.poll.return_value = 8
+        with patch.object(pdf_pages, "Process", return_value=child), self.assertRaisesRegex(ValueError, "process limits"):
+            self.run_doc(self.agent())
+        child.close.assert_called_once()
+        self.assertEqual(len(self.prompts), 1)
+        self.provider.complete.assert_not_called()
         self.assertFalse(self.history)

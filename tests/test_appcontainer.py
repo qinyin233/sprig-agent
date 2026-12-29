@@ -140,6 +140,14 @@ class SnapshotTests(Fixture):
 
 @unittest.skipUnless(os.name == "nt", "real Windows AppContainer checks")
 class AppContainerCommandTests(Fixture):
+    def assert_python_output(self, result, expected):
+        # Some Windows runners deny CPython's optional realpath lookup.
+        # Allow only that exact, path-redacted warning, at most once per process.
+        warning = r"Failed to find real location of [REDACTED]\python\python.exe"
+        rows = result["output"].splitlines()
+        self.assertLessEqual(rows.count(warning), len(expected))
+        self.assertEqual([row for row in rows if row != warning], expected)
+
     def test_mapped_drive_rejected_before_any_launcher_probe_or_approval(self):
         from sprig_agent import windows_appcontainer
         def drive(anchor):
@@ -180,6 +188,32 @@ class AppContainerCommandTests(Fixture):
         self.assertEqual(len(self.ask), 1)
         run.assert_not_called()
 
+    def test_staging_path_is_private_in_stream_result_and_retained_log(self):
+        self.check.write_bytes(
+            b"from pathlib import Path\nimport sys, time\n"
+            b"raw = sys.executable.encode('utf8')\n"
+            b"out = sys.stdout.buffer\n"
+            b"out.write(b'diagnostic: ' + raw[:12])\nout.flush()\ntime.sleep(.05)\n"
+            b"out.write(raw[12:] + b'\\n')\n"
+            b"out.write(Path.cwd().as_posix().encode('utf8') + b'\\n')\n"
+            b"out.write(repr(sys.executable).encode('utf8') + b'\\n')\n"
+            b"sys.exit(7)\n")
+        for cap in (None, 65536):
+            cfg = replace(self.config, command_log_dir=self.parent / f"logs-{cap}", command_output_limit=cap)
+            output = []
+            with self.subTest(cap=cap), closing(Tools(cfg, lambda prompt: self.ask.append(prompt) or True,
+                                                       emit_output=output.append)) as tools:
+                result = tools.execute("run", {"argv": ["python", "check.py"]})
+                self.assertEqual(result.get("returncode"), 7)
+                self.assertTrue(result["log"]["saved"])
+                page = tools.execute("read_log", {"log_id": result["log"]["log_id"]})
+                for view in ("".join(output), result["output"], page["text"]):
+                    self.assertNotIn("sprig-check-", view)
+                    self.assertIn(r"diagnostic: [REDACTED]\python\python.exe", view)
+                    self.assertIn("[REDACTED]/workspace", view)
+                    self.assertIn(r"[REDACTED]\\python\\python.exe", view)
+        self.assertEqual(len(self.ask), 2)
+
     def test_approved_standard_library_script_and_separate_fixed_check_use_a_read_only_copy(self):
         from sprig_agent import windows_appcontainer
         prepare = windows_appcontainer.staging
@@ -187,7 +221,7 @@ class AppContainerCommandTests(Fixture):
             result = self.tools.execute("run", {"argv": ["python", "check.py"]})
             stage.assert_called_once_with(self.root)
         self.assertEqual(result.get("returncode"), 0, result)
-        self.assertEqual(result["output"].strip(), "verified")
+        self.assert_python_output(result, ["verified"])
         self.assertEqual(len(self.ask), 1)
         self.assertIn("AppContainer", self.ask[0])
         self.assertIn("Read-only", self.ask[0])
@@ -271,7 +305,7 @@ class AppContainerCommandTests(Fixture):
             with patch.dict(os.environ, {"SPRIG_ISOLATION_TEST": "local-only"}):
                 result = self.tools.execute("run", {"argv": ["python", "check.py"]})
             self.assertEqual(result.get("returncode"), 0, result)
-            self.assertEqual(result["output"].splitlines(), ["isolated", "isolated"])
+            self.assert_python_output(result, ["isolated", "isolated"])
             listener.setblocking(False)
             with self.assertRaises(BlockingIOError):
                 listener.accept()

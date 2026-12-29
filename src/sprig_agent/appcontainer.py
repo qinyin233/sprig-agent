@@ -215,6 +215,9 @@ class AppContainerSandbox:
             else:
                 executable = self.program[0]
             self.verify(argv)
-            yield Launch([str(executable), *argv[1:]], source.joinpath(*self.parts), self.env, (), container)
+            # Runtime diagnostics (including CPython startup) can contain the
+            # host user name. Keep the diagnostic but mask the disposable root.
+            paths = (str(base), base.as_posix(), str(base).replace("\\", "\\\\"))
+            yield Launch([str(executable), *argv[1:]], source.joinpath(*self.parts), self.env, (), container, paths)
             # A successful test of an outdated copy cannot certify current files.
             self.verify(argv)

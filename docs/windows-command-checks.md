@@ -26,6 +26,7 @@ model_commands = "checks-only"
 - `sandbox_sources` 需指定 1–32 个工作区下互不重叠的相对路径，用 `/` 分隔。可逐个选择文件，也可选整个子目录，不能选择 `.`。每个文件上限 8 MiB，合计 16 MiB。最多 4096 项、32 层。跳过目录内的 `__pycache__`、`.pytest_cache`、`.ruff_cache`、`.mypy_cache`。
 - 需要允许 `read_file`，选择目录还需 `list_files`。仅接收 UTF-8 普通文本。发现被忽略或受保护的路径、凭据匹配、二进制、硬链接、重解析点等问题时整次拒绝。请将不应该交给检查程序的材料留在所选范围之外。
 - `python`、`python3` 使用 Sprig 所在 CPython 的基础解释器和受限的标准库副本。通过 [`python._pth`](https://docs.python.org/3/library/sys_path_init.html#pth-files) 限制导入路径，不复制虚拟环境和第三方包。通常能从副本工作目录导入，使用 `-I` 或 `-P` 时不加入该目录。标准库依赖安装目录数据文件的功能可能不可用。
+- 某些 Windows 环境会拒绝 [CPython 启动时解析解释器路径](https://github.com/python/cpython/blob/3.13/Modules/getpath.py)的请求。Sprig 保留这条警告和实际退出码，在终端输出、工具结果和命令日志中将临时副本根路径替换为 `[REDACTED]`。替换覆盖原始路径、正斜杠和双反斜杠写法，不能识别任意编码或由程序改写的路径。
 - 系统程序按 System32 查找，`node` 还会查找 Program Files 下的 nodejs。也可明确给出工作区外的本机 `.exe` 绝对路径。检查程序本身须可由容器访问。需要本地固定盘或内存盘。不搜索工作区、宿主 PATH，不自动调用 shell。
 - 保留启动所需的最小 Windows 环境。不支持额外环境变量、继承用户环境、后台任务、命令备份、额外运行时挂载。依赖这些功能的检查应改用合适的运行环境。
 

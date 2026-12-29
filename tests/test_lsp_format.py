@@ -100,7 +100,7 @@ class LspFormattingTests(unittest.TestCase):
         self.assertIn('"tabSize": 4', self.approvals[0])
         self.assertEqual(path.read_bytes(), "🎍symbol()\r\nlast\r\n".encode())
         request, = [row for row in self.rpc() if row.get("method") == "textDocument/formatting"]
-        self.assertEqual(request["params"], {"textDocument": {"uri": path.as_uri()},
+        self.assertEqual(request["params"], {"textDocument": {"uri": path.resolve(strict=True).as_uri()},
                                              "options": {"tabSize": 4, "insertSpaces": True}})
         tools.approve = lambda _: True
         self.assertTrue(tools.change_action("undo")["changed"])

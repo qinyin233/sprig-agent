@@ -3493,28 +3493,41 @@ class Tools:
             finally:
                 self.read_versions.clear()
         sampled = output_limit > self.config.max_output
-        stream = (SampledCommandOutput(self.emit_output, self.config.secrets, self.config.max_output) if sampled
-                  else CommandOutput(self.emit_output, self.config.secrets))
-        capture = LogCapture(self.config.secrets) if preview is not None and "unavailable" not in preview else None
+
+        def output_channels(secrets):
+            stream = (SampledCommandOutput(self.emit_output, secrets, self.config.max_output) if sampled
+                      else CommandOutput(self.emit_output, secrets))
+            capture = LogCapture(secrets) if preview is not None and "unavailable" not in preview else None
+            return stream, capture
+
         def emit_chunk(data):
             stream.write(data)
             if capture is not None:
                 capture.write(data)
+
         self.read_versions.clear()
         if os.name == "nt":
             from .windows import run_command
             try:
                 with launch as command:
                     options = {}
+                    secrets = self.config.secrets
                     if command.container is not None or self.config.command_sandbox == "appcontainer":
                         if command.container is None or self.config.command_sandbox != "appcontainer":
                             raise ToolError("AppContainer launch policy changed. Request fresh approval.")
                         options["container"] = command.container
+                        secrets += command.private_paths
+                    stream, capture = output_channels(secrets)
                     result = run_command(command.argv, command.cwd, command.env, seconds, output_limit,
                                          self.cancel_event, emit_chunk, **options)
+                    if command.container is not None:
+                        # Unsampled replies and in-memory log retention use the
+                        # bounded command result separately from the live stream.
+                        result["output"] = redact(result["output"], secrets)
             finally:
                 self.read_versions.clear()
             return self._finish_foreground(result, stream, preview, capture, memory_generation)
+        stream, capture = output_channels(self.config.secrets)
         with launch as command:
             try:
                 process = subprocess.Popen(command.argv, cwd=command.cwd, env=command.env, stdin=subprocess.DEVNULL,

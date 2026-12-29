@@ -75,7 +75,12 @@ class AppContainerLaunchTests(unittest.TestCase):
 
     def test_process_tree_and_output_limits_still_apply(self):
         self.assertTrue(self.command("for /L %i in (1,1,800) do @echo line", cap=27)["output_limited"])
-        self.assertTrue(self.command("for /L %i in (1,1,200000000) do @ver > nul", seconds=0.2)["timed_out"])
+        # Exercise just the deadline. Redirecting VER to NUL also depends on
+        # the container being able to open a device on this Windows image.
+        timed = self.command("for /L %i in (1,1,200000000) do @set SPRIG_FIXTURE=%i", seconds=0.2)
+        self.assertEqual(timed["output"], "")
+        self.assertFalse(timed["output_limited"])
+        self.assertTrue(timed["timed_out"])
         result = self.command("cmd.exe /d /c type sample.txt")
         self.assertEqual((result["returncode"], result["output"].strip()), (0, "allowed"))
         self.assertNotEqual(self.command(r"cmd.exe /d /c type ..\other.txt")["returncode"], 0)

@@ -19,16 +19,42 @@ from .policy import command_environment
 MEMORY_LIMIT = 512 * 1024 * 1024
 # -I -B -S keeps workspace and user startup modules out of this child. Only
 # trusted package directories are appended, not sys.path or PYTHONPATH.
-WORKER = r"""
+_POSIX_LIMITS = r"""
+def darwin_budget(memory):
+    # XNU compares RLIMIT_DATA against the entire existing VM map, including
+    # shared reservations. Charge the resident bytes and cap further growth.
+    import ctypes
+    info = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+    info.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    info.restype = ctypes.c_int
+    # Darwin sys/proc_info.h: PROC_PIDTASKINFO, struct proc_taskinfo.
+    buf = ctypes.create_string_buffer(struct.calcsize("=6Q12i"))
+    if info(os.getpid(), 4, 0, buf, len(buf)) != len(buf):
+        raise ValueError("missing process memory accounting")
+    virtual, resident = struct.unpack_from("=QQ", buf)
+    if not 0 < resident <= virtual or resident >= memory:
+        raise ValueError("invalid or exhausted renderer memory budget")
+    return virtual + (memory - resident)
+
+def apply_limits(resource, platform, memory):
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if platform == "darwin":
+        limit, memory = resource.RLIMIT_DATA, darwin_budget(memory)
+    else:
+        limit = resource.RLIMIT_AS
+    soft, hard = resource.getrlimit(limit)
+    cap = min([memory] + [n for n in (soft, hard) if n != resource.RLIM_INFINITY])
+    resource.setrlimit(limit, (cap, cap))
+"""
+WORKER = _POSIX_LIMITS + r"""
 import io, math, os, struct, sys
 first, last, size, memory = map(int, sys.argv[1:5])
 if os.name == "posix":
     import resource
-    limit = resource.RLIMIT_DATA if sys.platform == "darwin" else resource.RLIMIT_AS
-    soft, hard = resource.getrlimit(limit)
-    cap = min([memory] + [n for n in (soft, hard) if n != resource.RLIM_INFINITY])
-    resource.setrlimit(limit, (cap, cap))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:
+        apply_limits(resource, sys.platform, memory)
+    except (AttributeError, OSError, OverflowError, ValueError):
+        sys.exit(8)
 sys.path.extend(sys.argv[5:])
 import pypdfium2 as pdf
 if any(flag.lower() in ("v8", "xfa") for flag in pdf.PDFIUM_INFO.flags):
@@ -107,6 +133,8 @@ def _exchange(process, data, deadline, check):
                 raise ValueError("selected page range extends past the last PDF page")
             if status == 5:
                 raise ValueError("rendered PDF exceeds the PNG limit, select fewer or smaller pages")
+            if status == 8:
+                raise ValueError("local PDF renderer could not enforce its process limits")
             if status != 0 or written != len(data):
                 raise ValueError("local PDF rendering failed")
             return output

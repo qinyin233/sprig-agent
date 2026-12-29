@@ -21,7 +21,7 @@ on:
         description: Focused regression cases
         type: choice
         default: both
-        options: [both, mcp, shutdown]
+        options: [both, mcp, shutdown, pdf-lsp]
 
 permissions:
   contents: read
@@ -49,7 +49,8 @@ jobs:
         run: >-
           uv run --locked python -c
           "import os, unittest;
-          cases = {'mcp': ['tests.test_mcp_stdio'],
+          cases = {'pdf-lsp': ['tests.test_pdf_pages', 'tests.test_pdf_inputs_ui', 'tests.test_lsp_format', 'tests.test_lsp_format_protocols', 'tests.test_pdf_inputs'],
+          'mcp': ['tests.test_mcp_stdio'],
           'shutdown': ['tests.test_tui.TuiTests.test_periodic_callbacks_stop_before_shutdown_removes_widgets',
           'tests.test_job_stdin.JobStdinTuiTests.test_enter_starts_and_feeds_owned_pipe_without_model_requests']};
           selected = os.environ['REGRESSION_CASE'];

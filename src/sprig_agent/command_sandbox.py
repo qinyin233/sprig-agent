@@ -32,6 +32,7 @@ class Launch:
     env: dict
     pass_fds: tuple
     container: object = None
+    private_paths: tuple[str, ...] = ()
 
 
 def identity(info):
