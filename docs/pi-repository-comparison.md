@@ -27,6 +27,7 @@ uv run --locked python -I -B scripts/benchmark-repository-task.py @common --clie
 
 - 依据 [Pi SDK 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md) 和 [完整配置示例](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/sdk/12-full-control.ts) 创建 `createAgentSession`。Pi 生成系统提示、构造 Chat Completions 请求、解析 SSE、选择工具并管理多轮历史。关闭扩展、项目指令发现、自动压缩、自动重试和思考模式。使用内存会话。
 - 保留 Pi 的 `read`、`edit`、`write`、`ls`、`find` 定义与结果格式。替换底层文件操作，目录和文件名来自初始快照。用 Node 的 glob 匹配已有文件，不能新增文件。Pi 的精确替换先在内存里生成新文件，再由 Python 核对原文并显示写入差异。可改范围仅限已存在的库源码。
+- Pi 1.0.0 在调用自定义文件操作前，会先用 `realpath` 给同一文件的修改排队。在 Node.js 24.24.0 上，直接查询虚拟工作区的绝对路径会被权限检查拒绝。适配器先将相对路径或虚拟绝对路径核对到快照中的文件，再在进程私有目录下生成相应的队列键。模型仍看到虚拟工作区，文件内容只通过 Python 代理读写，每次修改都要独立批准。
 - Pi 的标准 `grep` 实现会启动外部进程。保留其输入参数，由 Sprig 的受限 RE2 搜索返回 JSON。用 `run_check` 代替通用命令行，只允许预先固定的验收程序。工具能力、错误提示、分页和请求体大小仍可能影响两方差距。
 - Node 进程在独立的临时目录中启动，限制文件系统和子进程权限。真实密钥由 Python 进程持有。转发前将系统提示中的 SDK 安装路径替换为 `/pi-sdk`。只转发固定协议、模型、生成上限和工具集的请求，逐次按序列化字节和调用次数核算。SSE 字节流完整收完后交给 Pi，因此本测试不比较首字延迟。该配置不能作为运行不可信依赖或任意代码的系统沙箱。
 - 记录 SDK 启动耗时、请求体字节、HTTP 时间和审批等待。活动计时从 SDK 就绪开始，独立验收的等待和耗时单独处理。Pi 的 `tools` 是会话正常结束时收到的累积工具事件数，提前停止时可查看 `operations` 中的宿主调用。一次编辑可能有多次底层操作。

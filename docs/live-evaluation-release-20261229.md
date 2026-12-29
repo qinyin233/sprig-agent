@@ -31,6 +31,27 @@ Click 原题检查未知子命令、未知选项及相应建议。两边都没�
 uv run --locked python -m unittest -v tests.test_generation_options.GenerationOptionsTests.test_reads_between_two_truncations_do_not_unlock_checked_recovery
 ```
 
+### 把第五次回复换成已知正确的补丁
+
+[Click 对照测试](../benchmarks/repositories/click/tests/test_output_recovery.py)在两份干净副本中使用相同的前四次预设回复，依次为两次读取、一次输出截断、一次读取。第五次回复决定后续操作。三种协议各跑普通响应和 SSE，共 6 对。每次都用工作区外的真实 Click 检查独立复验。
+
+|第五次预设回复|请求数|任务内写入审批|任务内检查审批|独立复验|原失败修复数|新增失败数|
+|---|---:|---:|---:|---:|---:|---:|
+|再次截断|5|0|0|635/642|0|0|
+|返回四文件参考补丁，第六次提交验收|6|4|2|642/642|7|0|
+
+两组都另外确认一次独立复验，均无跳过。只有测试副本中的指定文件和固定检查由测试代码模拟确认。这个对照说明首次截断后，完整的修改仍能通过 Sprig 的预检、逐文件审批和验收。补丁直接取自参考版本，不能据此判断模型能否自行生成它。
+
+在源码根目录运行以下 PowerShell 命令。已有固定快照时跳过第一条。准备好快照和锁定依赖后，重放只访问本机 HTTP 服务，无需模型密钥。
+
+```powershell
+uv run --project benchmarks/repositories/click --locked python -I -B scripts/benchmark-edit-repo.py --fetch .\click-pinned
+$env:SPRIG_CLICK_FIXTURE = (Resolve-Path .\click-pinned).Path
+uv run --project benchmarks/repositories/click --locked python -I -B -m unittest discover -s benchmarks/repositories/click/tests -p test_output_recovery.py -v
+```
+
+POSIX 下将 `SPRIG_CLICK_FIXTURE` 设为快照目录的绝对路径，再执行最后一条命令。此项独立重放需运行 24 次外部检查，按需执行，不增加普通 CI 的运行次数。
+
 ## Commander.js 的九项失败是怎样修好的
 
 组合题包含帮助选项分组、父命令和子命令的同名选项来源、Unicode 可变参数三个问题。OpenCode 列目录 3 次、读取 14 次、检索 2 次，8 次请求后未提出修改。独立验收仍有 9 项失败。
@@ -48,8 +69,9 @@ Sprig 前三次请求用于读取和检索。第 4 次同时提出三份 `edit_l
 - [OpenCode 1.18.34](opencode-repository-comparison.md) 保留原生 CLI、会话及调度，经七个受控 MCP 工具访问临时副本，禁用原生 shell 及任意路径访问。Sprig 使用自身的系统提示、历史管理和工具。二者给模型看到的上下文不同。这组对照无法估计开放全部工具后的差距。
 - 双方使用 `--stream --max-steps 8 --max-tokens 8192 --max-context-bytes 524288 --request-timeout 120 --command-timeout 60 --independent-post-check`。OpenCode 原生请求带有 `stream_options.include_usage=true`。Sprig 另用 `--request-usage --model-commands checks-only --check-after-edit --preserve-reasoning --compact-context --deduplicate-reads --stable-prefix --task-map-bytes 2048 --syntax-guard --python-binding-guard --recover-output-limit --max-output-recoveries 2 --focus-after-inspections 2`。
 - 请求字节为累计请求体大小。活跃秒数含 HTTP，已扣除任务内人工审批等待。任务计时和审批数都不含另行执行的独立复验。每格仅一次生成，生成长度和服务等待时间都会影响活跃耗时。
-- 运行时从归档提取候选代码，复核文件后才运行。数值文件的 `source.git_subtrees` 可与发布标签下的目录对照。测量后新增了回归测试并更新了文档，`run_tests_subtree` 专指测量时的测试目录。数值文件不含密钥、服务地址、本机路径、原始对话、补丁或审批正文。
+- 运行时从归档提取候选代码，复核文件后才运行。数值文件的 `source.git_subtrees` 与候选提交 `5c859c8` 的三个目录一致。`run_tests_subtree` 专指测量时的测试目录，测量后补充了回归测试和文档。发布前还修复了 Pi 对照客户端的 Node.js 路径兼容性、macOS 的 PDF 按页渲染，以及 Windows 命令输出中 AppContainer 临时目录的遮盖。以下命令可检查全部代码差异。数值文件不含密钥、服务地址、本机路径、原始对话、补丁或审批正文。
 
 ```sh
-git rev-parse v0.2.0:src v0.2.0:benchmarks v0.2.0:scripts
+git rev-parse 5c859c8:src 5c859c8:benchmarks 5c859c8:scripts
+git diff --name-only 5c859c8 v0.2.0 -- src benchmarks scripts
 ```

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -98,6 +99,23 @@ class PiTaskTests(unittest.TestCase):
         self.assertIn("value = 8", captured[-1]["body"]["messages"][-1]["content"])
         self.assertEqual(report["independent_post_check"]["status"], "failed")
         self.assertFalse(report["acceptance_passed"])
+
+    def test_virtual_absolute_write_and_invalid_queue_paths(self):
+        virtual = Path(Path(tempfile.gettempdir()).anchor) / "workspace"
+        replies = [call("escape", "edit", {"path": "../private/auth.json", "edits": [
+                       {"oldText": "1", "newText": "2"}]}),
+                   call("missing", "write", {"path": "src/click/missing.py", "content": "wrong"}),
+                   call("save", "write", {"path": str(virtual / "src/click/demo.py"), "content": "value = 9\n"}),
+                   answer(API, True, text="Done")]
+        report, captured, approvals = self.execute(replies, [True, True], verify=True)
+        self.assertEqual(report["outcome"], "session_ended")
+        self.assertEqual(report["operations"], [{"name": "write", "success": True}])
+        self.assertEqual(len(approvals), 2)
+        self.assertEqual(report["independent_post_check"]["status"], "passed")
+        self.assertIn(virtual.as_posix(), captured[0]["body"]["messages"][0]["content"].splitlines())
+        for row, expected in zip(captured[1:], ("Outside the benchmark workspace", "Not a fixture file",
+                                                "Successfully wrote to src/click/demo.py"), strict=True):
+            self.assertIn(expected, row["body"]["messages"][-1]["content"])
 
     def test_budget_stops_before_dispatch_and_failed_request_has_no_retry(self):
         cases = [

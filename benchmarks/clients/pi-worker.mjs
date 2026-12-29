@@ -37,8 +37,8 @@ globalThis.fetch = async (input, options) => {
 };
 
 const cwd = path.resolve(path.parse(process.cwd()).root, "workspace");
-function workspaceName(absolute) {
-  const relative = path.relative(cwd, absolute);
+function workspaceName(absolute, root = cwd) {
+  const relative = path.relative(root, absolute);
   if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
     throw new Error("Outside the benchmark workspace");
   }
@@ -56,19 +56,24 @@ function definitions(sdk, paths) {
       if (parent !== file && !dirs.has(parent)) dirs.set(parent, new Set());
     }
   }
+  const fileOperations = (root) => ({
+    access: async (p) => {
+      if (!files.has(workspaceName(p, root))) throw new Error("Not a fixture file");
+    },
+    mkdir: async (p) => {
+      if (!dirs.has(workspaceName(p, root))) throw new Error("Only existing source files may change");
+    },
+    readFile: async (p) => Buffer.from(await rpc("read", { path: workspaceName(p, root) }), "utf8"),
+    writeFile: async (p, text) => rpc("write", { path: workspaceName(p, root), text }),
+  });
   const operations = {
+    ...fileOperations(cwd),
     exists: (p) => dirs.has(workspaceName(p)) || files.has(workspaceName(p)),
     stat: (p) => {
       if (!operations.exists(p)) throw new Error("Not found");
       return { isDirectory: () => dirs.has(workspaceName(p)) };
     },
     readdir: (p) => Array.from(dirs.get(workspaceName(p))),
-    access: async (p) => {
-      if (!files.has(workspaceName(p))) throw new Error("Not a fixture file");
-    },
-    mkdir: async (p) => {
-      if (!dirs.has(workspaceName(p))) throw new Error("Only existing source files may change");
-    },
     glob: (pattern, directory, { limit }) => {
       if (pattern.length > 512) throw new Error("Pattern too long");
       const root = workspaceName(directory);
@@ -76,9 +81,22 @@ function definitions(sdk, paths) {
       return paths.filter((p) => p.startsWith(prefix) && path.posix.matchesGlob(p.slice(prefix.length), pattern))
         .sort().slice(0, limit).map((p) => path.resolve(cwd, p));
     },
-    readFile: async (p) => Buffer.from(await rpc("read", { path: workspaceName(p) }), "utf8"),
-    writeFile: async (p, text) => rpc("write", { path: workspaceName(p), text }),
   };
+  // Pi calls realpath for its mutation queue before invoking custom operations.
+  // Keep those keys inside the private worker. The session sees only the virtual
+  // cwd and all file contents still go through the parent's approval broker.
+  function mutationTool(create) {
+    const root = path.join(process.cwd(), "workspace");
+    const tool = create(root, { operations: fileOperations(root) });
+    return {
+      ...tool,
+      execute(id, args, signal, update, ctx) {
+        const file = workspaceName(path.resolve(cwd, args.path.replace(/^@/, "")));
+        if (!files.has(file)) throw new Error("Not a fixture file");
+        return tool.execute(id, { ...args, path: file }, signal, update, { ...ctx, cwd: root });
+      },
+    };
+  }
   const opts = { operations };
   const textResult = (text) => ({ content: [{ type: "text", text }] });
   const grep = sdk.createGrepToolDefinition(cwd);
@@ -86,8 +104,8 @@ function definitions(sdk, paths) {
   // Keep its public schema but run the search within the parent's bounded reader.
   return [
     sdk.createReadToolDefinition(cwd, opts),
-    sdk.createEditToolDefinition(cwd, opts),
-    sdk.createWriteToolDefinition(cwd, opts),
+    mutationTool(sdk.createEditToolDefinition),
+    mutationTool(sdk.createWriteToolDefinition),
     sdk.createLsToolDefinition(cwd, opts),
     sdk.createFindToolDefinition(cwd, opts),
     {
