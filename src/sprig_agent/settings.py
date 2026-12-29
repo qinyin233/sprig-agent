@@ -15,13 +15,15 @@ from .usage_limits import LIMIT_FIELDS
 MAX_CONFIG = 65536
 DEFAULT_URL = "https://api.openai.com/v1"
 PRESETS = ("none", "coding")
-CODING_OPTIONS = ("compact_context", "deduplicate_reads", "stable_prefix", "syntax_guard", "recover_output_limit")
+CODING_OPTIONS = ("compact_context", "deduplicate_reads", "stable_prefix", "syntax_guard", "python_binding_guard",
+                  "recover_output_limit")
 AGENT_DEFAULTS = {
     "max_steps": 20, "timeout": 30, "max_output": 16000, "stream": False,
     "read_only": False, "inherit_env": False, "max_context_bytes": 131072,
     "compact_context": False, "request_usage": False, "project_instructions": True,
     "max_tokens": None, "thinking": False, "checks": (), "check_files": (),
     "check_before_task": False, "check_after_edit": False, "check_source_paths": (), "syntax_guard": False,
+    "python_binding_guard": False,
     "recover_output_limit": False, "max_output_recoveries": 1,
     "focus_after_inspections": 0,
     "recover_context_budget": False, "max_recovery_summaries": 1,
@@ -62,6 +64,7 @@ thinking = false # omit Sprig's thinking preset; server-default reasoning is unc
 # check_before_task = true # requires checks; each command still asks approval
 # check_after_edit = true # fixed checks after file edit batches; final checks still run
 # syntax_guard = true # reject new parser errors before proposing a write for approval
+# python_binding_guard = true # reject removed top-level Python bindings still used at runtime
 # check_source_paths = ["src/", "tests/test_api.py"] # send excerpts at failed check locations under these paths
 
 # [execution]
@@ -365,7 +368,7 @@ def _validate(data, directory, *, project=False):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
         for name in ("recover_output_limit", "max_output_recoveries", "recover_context_budget", "max_recovery_summaries",
-                     "check_source_paths", "syntax_guard", "focus_after_inspections", *LIMIT_FIELDS):
+                     "check_source_paths", "syntax_guard", "python_binding_guard", "focus_after_inspections", *LIMIT_FIELDS):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)
         if "profile" in data:

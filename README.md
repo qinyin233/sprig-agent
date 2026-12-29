@@ -21,6 +21,7 @@ uv run --locked sprig --tui --workdir .
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
 | 让模型首轮看到相关定义 | 启动时加 [`--task-map-bytes 2048`](docs/task-map.md#首轮地图)，会向提供商发送部分路径、声明名和行号，默认关闭 |
 | 编辑前拦住新引入的语法错误 | 启动时加 [`--syntax-guard`](docs/edit-syntax.md#写入前语法保护)，仍需审核通过检查的差异 |
+| 防止删掉仍在使用的 Python 定义 | 加 [`--python-binding-guard`](docs/edit-syntax.md#保留仍有引用的-python-定义)，或使用 `--preset coding` |
 | 处理合并冲突 | 输入 [`/resolve src/worker.py`](docs/conflict-resolution.md)，逐块选择并预览，批准后写入，不自动暂存 |
 
 **命令默认以当前用户权限运行。** 即使指定了工作目录，获准的命令仍可能访问目录外的文件和网络。请先检查[确认流程](#确认流程)。可选 [Linux 命令隔离](docs/command-sandbox.md) 或 [Windows AppContainer 只读副本检查](docs/windows-command-checks.md)。

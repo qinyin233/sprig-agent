@@ -16,7 +16,7 @@ from tests import test_settings as fixture, test_tui as tui
 from tests.test_requirement_edits import edit
 
 
-FIELDS = ("compact_context", "deduplicate_reads", "stable_prefix", "syntax_guard", "recover_output_limit")
+FIELDS = ("compact_context", "deduplicate_reads", "stable_prefix", "syntax_guard", "python_binding_guard", "recover_output_limit")
 
 
 class CodingPresetTests(unittest.TestCase):

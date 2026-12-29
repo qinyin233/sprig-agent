@@ -195,6 +195,7 @@ class Config:
     stable_prefix: bool = field(default=False, kw_only=True)
     task_map_bytes: int = field(default=0, kw_only=True)
     syntax_guard: bool = field(default=False, kw_only=True)
+    python_binding_guard: bool = field(default=False, kw_only=True)
     tui_theme: str | None = None
     tui_sidebar: bool = True
     tui_editor_height: int = 5
@@ -258,6 +259,8 @@ class Config:
             raise ValueError(f"execution.explore_parallelism must be an integer from 1 to {MAX_PARALLEL_REQUESTS}")
         if type(self.syntax_guard) is not bool:
             raise ValueError("agent.syntax_guard must be a boolean")
+        if type(self.python_binding_guard) is not bool:
+            raise ValueError("agent.python_binding_guard must be a boolean")
         if type(self.recover_output_limit) is not bool:
             raise ValueError("agent.recover_output_limit must be a boolean")
         if type(self.max_output_recoveries) is not int or not 1 <= self.max_output_recoveries <= 3:
@@ -687,6 +690,8 @@ class Config:
             binding["task_map_bytes"] = self.task_map_bytes
         if self.syntax_guard:
             binding["syntax_guard"] = True
+        if self.python_binding_guard:
+            binding["python_binding_guard"] = True
         if self.focus_after_inspections:
             binding["focus_after_inspections"] = self.focus_after_inspections
         if self.check_before_task:

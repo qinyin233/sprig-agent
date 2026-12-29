@@ -3158,7 +3158,7 @@ class Agent:
                             hint = redact(hint, self.config.secrets)
                             if len(hint.encode("utf-8")) <= self.config.max_output:
                                 self.emit(hint)
-                        if name == "patch_files" and visible.get("detail", "").startswith("Syntax guard:"):
+                        if name == "patch_files" and visible.get("detail", "").startswith(("Syntax guard:", "Python binding guard:")):
                             self.emit(f"[patch file {visible['stopped_file']}] {visible['detail']}")
                         rejected_edit = visible.get("edit_failure")
                         if (name in {"edit_file", "edit_lines", "patch_files"} and isinstance(rejected_edit, dict)

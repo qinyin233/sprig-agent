@@ -251,7 +251,7 @@ class RequestsBenchmarkTests(unittest.TestCase):
             adapter.assert_not_called()
             key.assert_not_called()
         with (patch.object(sys, "argv", base + ["--run", "--model", "fixture", "--stable-prefix", "--deduplicate-reads",
-                                               "--focus-after-inspections", "4",
+                                               "--focus-after-inspections", "4", "--python-binding-guard",
                                                "--model-commands", "checks-only"]),
               patch.object(sys, "version_info", (3, 12, 12)), patch.object(sys.stdin, "isatty", return_value=True),
               patch.object(sys.stdout, "isatty", return_value=True), patch.object(entry, "environment_api_key", return_value="fixture"),
@@ -259,6 +259,7 @@ class RequestsBenchmarkTests(unittest.TestCase):
                   return_value={"acceptance_passed": False}) as run, patch("builtins.print")):
             self.assertEqual(entry.main(), 1)
             self.assertTrue(run.call_args.args[1]["syntax_guard"])
+            self.assertTrue(run.call_args.args[1]["python_binding_guard"])
             self.assertEqual(run.call_args.args[1]["focus_after_inspections"], 4)
             self.assertTrue(run.call_args.args[1]["stable_prefix"])
             self.assertTrue(run.call_args.args[1]["deduplicate_reads"])

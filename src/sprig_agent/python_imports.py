@@ -211,6 +211,47 @@ class References:
             return cls(imports, None)
 
 
+class BindingGuard:
+    """Observe the two parses without keeping syntax trees or exposing names."""
+
+    def __init__(self, check_cancelled):
+        self.check = check_cancelled
+        self.first = True
+        self.declared = {}
+        self.issue = None
+
+    def inspect(self, tree):
+        self.observe(tree, References.collect(tree, self.check))
+
+    def observe(self, tree, references):
+        before, self.first = self.first, False
+        if references is None or references.unbound is None:
+            return  # Inconclusive, for example a wildcard import.
+        if not before:
+            for name, (kind, old_line) in self.declared.items():
+                self.check()
+                if name in references.unbound and name not in references.bindings:
+                    self.issue = {"binding": kind, "before_line": old_line, "line": references.unbound[name][0]}
+                    break
+            return
+        declared = {name: ("import", line) for name, line in references.imports.items()}
+        for node in tree.body:
+            self.check()
+            if isinstance(node, ast.ClassDef):
+                declared[node.name] = "class", node.lineno
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                declared[node.name] = "function", node.lineno
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        declared[target.id] = "value", node.lineno
+            elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
+                declared[node.target.id] = "value", node.lineno
+            if len(declared) > MAX_IMPORTS:
+                return
+        self.declared = declared
+
+
 def changed_references(before, after, check_cancelled):
     if before is None or after is None or after.unbound is None:
         return [], []

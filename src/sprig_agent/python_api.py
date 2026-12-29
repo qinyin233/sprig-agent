@@ -269,8 +269,9 @@ def _risks(old, new):
 class EditReview:
     """Consume the existing parses in order without retaining either syntax tree."""
 
-    def __init__(self, check_cancelled, *, creating, previous_formats=()):
+    def __init__(self, check_cancelled, *, creating, previous_formats=(), binding_guard=None):
         self.check = check_cancelled
+        self.binding_guard = binding_guard
         self.before = {} if creating else None
         self.references = References({}, {}) if creating else None
         self.docs = {}
@@ -284,17 +285,19 @@ class EditReview:
 
     def observe(self, tree):
         try:
+            references = References.collect(tree, self.check)
+            if self.binding_guard is not None:
+                self.binding_guard.observe(tree, references)
             current = declarations(tree, self.check)
             if self.before is None:
                 self.before = current
-                self.references = References.collect(tree, self.check)
+                self.references = references
                 self.docs = _documented_scopes(tree, self.check)
                 self.calls = call_pairs(tree, self.check)
                 self.assertions = AssertionSnapshot.collect(tree, self.check)
                 self.expressions = expression_issues(tree, self.check)
                 self.formats = format_issues(tree, self.check)
             else:
-                references = References.collect(tree, self.check)
                 removed, unresolved = changed_references(self.references, references, self.check)
                 duplicates = duplicate_imports(self.references, references, self.check)
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []

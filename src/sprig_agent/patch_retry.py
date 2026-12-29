@@ -10,7 +10,7 @@ from .revisions import MAX_RESUME_READS
 
 MAX_PROPOSAL_BYTES = 256 * 1024
 CORRECTABLE = frozenset({
-    "syntax_guard", "ambiguous", "not_found", "line_endings_mismatch", "duplicate_bom", "missing_line_ending",
+    "syntax_guard", "python_binding", "ambiguous", "not_found", "line_endings_mismatch", "duplicate_bom", "missing_line_ending",
     "patch_ambiguous", "patch_coordinates", "patch_counts", "patch_format", "patch_mismatch", "patch_not_found",
     "patch_prefix",
 })

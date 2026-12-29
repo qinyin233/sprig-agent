@@ -134,6 +134,7 @@ def main():
                         help="Sprig model command policy. Fixed checks always require fresh approval")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
+    parser.add_argument("--python-binding-guard", action="store_true", help="check removed Python bindings in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
                         help="allow output recovery within the Sprig model step budget")
     parser.add_argument("--max-output-recoveries", type=int, choices=(1, 2, 3))
@@ -163,6 +164,8 @@ def main():
             parser.error("request projection options require --run --client sprig")
         if args.syntax_guard and (not args.run or args.client != "sprig"):
             parser.error("--syntax-guard requires --run --client sprig")
+        if args.python_binding_guard and (not args.run or args.client != "sprig"):
+            parser.error("--python-binding-guard requires --run --client sprig")
         if args.fetch:
             report = task_module.fetch(args.fixture)
         else:
@@ -180,7 +183,7 @@ def main():
                 "max_output_recoveries": args.max_output_recoveries or 1,
                 "focus_after_inspections": args.focus_after_inspections or 0,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
-                "syntax_guard": args.syntax_guard}
+                "syntax_guard": args.syntax_guard, "python_binding_guard": args.python_binding_guard}
             if args.model_commands is not None:
                 options["model_commands"] = args.model_commands
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)

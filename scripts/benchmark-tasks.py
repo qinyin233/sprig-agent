@@ -274,6 +274,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "task_map_bytes": config.task_map_bytes,
                   "deduplicate_reads": config.deduplicate_reads, "stable_prefix": config.stable_prefix,
                   "syntax_guard": config.syntax_guard,
+                  "python_binding_guard": config.python_binding_guard,
                   "max_context_bytes": config.max_context_bytes, "compact_context": config.compact_context,
                   "synthetic_history": bool(case.get("history_reads")),
                   "outcome": outcome if valid else "verifier_modified", "acceptance_passed": completed and valid,

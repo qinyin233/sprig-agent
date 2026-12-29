@@ -754,6 +754,8 @@ def main(argv=None):
                              "inspection rounds (0 disables, default 0)")
     parser.add_argument("--syntax-guard", action=argparse.BooleanOptionalAction, default=None,
                         help="reject newly introduced parse errors in supported source files before asking to write")
+    parser.add_argument("--python-binding-guard", action=argparse.BooleanOptionalAction, default=None,
+                        help="reject removed top-level Python bindings with unresolved runtime uses before asking to write")
     parser.add_argument("--recover-output-limit", action=argparse.BooleanOptionalAction, default=None,
                         help="allow fresh model requests after output-token limits within max-steps")
     parser.add_argument("--max-output-recoveries", type=int, default=None,

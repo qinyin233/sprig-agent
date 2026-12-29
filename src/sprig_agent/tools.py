@@ -2881,21 +2881,23 @@ class Tools:
                     "edit_failure": {"reason": "unknown_read_id", "source": "read_id"}}
         return digest
 
-    def _edit_syntax(self, path, before, after, data, previous_formats=()):
+    def _edit_syntax(self, path, before, after, data, previous_formats=(), *, binding_guard=None):
         language = language_for(path)
         if language is None:
             return None, None, ()
 
         review = None
-        if (language == "python" and not self._edit_preview and (self._api_reviews is not None or self.config.syntax_guard)
+        if (language == "python" and not self._edit_preview
+                and (self._api_reviews is not None or self.config.syntax_guard or binding_guard is not None)
                 and self.config.tool_enabled("read_file")):
             from .python_api import EditReview
-            review = EditReview(self._check_cancelled, creating=before is None, previous_formats=previous_formats)
+            review = EditReview(self._check_cancelled, creating=before is None, previous_formats=previous_formats,
+                                binding_guard=binding_guard)
+        on_python = review.observe if review else binding_guard.inspect if binding_guard else None
 
         def inspect(text):
             try:
-                return self.index.syntax.diagnostics(text, language, self._check_cancelled,
-                                                     on_python=review.observe if review else None)
+                return self.index.syntax.diagnostics(text, language, self._check_cancelled, on_python=on_python)
             except (IndexUnavailable, RecursionError, MemoryError):
                 return {"status": "unavailable", "reason": "parse_limit"}
             except (ImportError, ValueError, RuntimeError):
@@ -3050,14 +3052,18 @@ class Tools:
                 expected, prior, _ = self._format_history[parts]
                 if digest(before_raw) == expected:
                     previous_formats = prior
-            guarded = (config.syntax_guard and self._edit_preview != "fragment"
-                       and (before_stat is None or before != after))
+            binding_guard = None
+            if config.python_binding_guard and before_stat is not None and language_for(path) == "python":
+                from .python_imports import BindingGuard
+                binding_guard = BindingGuard(self._check_cancelled)
+            guarded = ((config.syntax_guard or binding_guard is not None)
+                       and self._edit_preview != "fragment" and (before_stat is None or before != after))
             if guarded:
                 syntax, review, active = self._edit_syntax(path, before if before_stat else None, after, data,
-                                                           previous_formats)
+                                                           previous_formats, binding_guard=binding_guard)
                 self._check_cancelled()
                 issue = first_parse_error(syntax)
-                if issue and issue["before"] in {"parsed", "absent"}:
+                if config.syntax_guard and issue and issue["before"] in {"parsed", "absent"}:
                     problem = "Syntax guard: proposal does not parse"
                     failure = {"reason": "syntax_guard"}
                     if config.tool_enabled("read_file"):
@@ -3070,6 +3076,15 @@ class Tools:
                                 failure["position"] = proposal_position(
                                     before, after, positions, issue, self._check_cancelled, hunk=line_patch is not _MISSING)
                     return with_edit_failure(config, {"error": problem + ". Revise and retry.", "changed": False}, failure)
+                if (binding_guard and binding_guard.issue and syntax["before"]["status"] == "parsed"
+                        and syntax["after"]["status"] == "parsed"):
+                    failure = {"reason": "python_binding"}
+                    problem = "Python binding guard: check removed definitions."
+                    if config.tool_enabled("read_file"):
+                        failure.update(binding_guard.issue)
+                        problem = (f"Python binding guard: removed {failure['binding']} at old L{failure['before_line']}"
+                                   f" still used at proposed L{failure['line']}.")
+                    return with_edit_failure(config, {"error": problem, "changed": False}, failure)
             if self._edit_preview:
                 return EditPreview(path, parts, self._revision(before_stat), digest(before_raw), digest(data), rules,
                                    line_edits if by_line else None)

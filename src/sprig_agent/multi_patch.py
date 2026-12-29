@@ -82,7 +82,7 @@ def _bounded(tools, summary, details, error=None, failure=None, *, syntax=()):
         return len(json.dumps(redact(candidate, secrets), ensure_ascii=False).encode("utf-8")) <= budget
 
     # Keep the parser's line and column ahead of the optional classification.
-    syntax_rejection = failure and failure.get("reason") == "syntax_guard"
+    syntax_rejection = failure and failure.get("reason") in {"syntax_guard", "python_binding"}
     if failure and not syntax_rejection:
         summary = with_edit_failure(tools.config, summary, failure)
     if error:
