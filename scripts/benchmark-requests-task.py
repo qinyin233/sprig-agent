@@ -137,6 +137,7 @@ def main():
     parser.add_argument("--recover-output-limit", action="store_true",
                         help="allow output recovery within the Sprig model step budget")
     parser.add_argument("--max-output-recoveries", type=int, choices=(1, 2, 3))
+    parser.add_argument("--focus-after-inspections", type=int, metavar="N")
     parser.add_argument("--independent-post-check", action="store_true",
                         help="request approval for a separate fixed check after the client stops")
     args = parser.parse_args()
@@ -151,6 +152,11 @@ def main():
             parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.model_commands is not None and (not args.run or args.client != "sprig"):
             parser.error("--model-commands requires --run --client sprig")
+        if args.focus_after_inspections is not None:
+            if not args.run or args.client != "sprig":
+                parser.error("--focus-after-inspections requires --run --client sprig")
+            if not 0 <= args.focus_after_inspections <= 100:
+                parser.error("--focus-after-inspections must be between 0 and 100")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
             parser.error("--task-map-bytes requires --run --client sprig")
         if (args.deduplicate_reads or args.stable_prefix) and (not args.run or args.client != "sprig"):
@@ -172,6 +178,7 @@ def main():
                 "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
                 "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
                 "max_output_recoveries": args.max_output_recoveries or 1,
+                "focus_after_inspections": args.focus_after_inspections or 0,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard}
             if args.model_commands is not None:

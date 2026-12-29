@@ -23,6 +23,7 @@ AGENT_DEFAULTS = {
     "max_tokens": None, "thinking": False, "checks": (), "check_files": (),
     "check_before_task": False, "check_after_edit": False, "check_source_paths": (), "syntax_guard": False,
     "recover_output_limit": False, "max_output_recoveries": 1,
+    "focus_after_inspections": 0,
     "recover_context_budget": False, "max_recovery_summaries": 1,
     **dict.fromkeys(LIMIT_FIELDS),
 }
@@ -54,6 +55,7 @@ thinking = false # omit Sprig's thinking preset; server-default reasoning is unc
 # compact_context = true
 # recover_output_limit = true # discard incomplete responses and try again within max_steps
 # max_output_recoveries = 1 # 2 or 3 only adds attempts after new failed edit checks
+# focus_after_inspections = 3 # highlight verified source once after 3 inspection rounds (0 disables)
 # recover_context_budget = true # ask before each summary, counted within max_steps
 # max_recovery_summaries = 1 # raise to allow saving partial progress across multiple summaries
 # checks = [["uv", "run", "python", "-m", "unittest", "discover", "-s", "tests", "-q"]]
@@ -363,7 +365,7 @@ def _validate(data, directory, *, project=False):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
         for name in ("recover_output_limit", "max_output_recoveries", "recover_context_budget", "max_recovery_summaries",
-                     "check_source_paths", "syntax_guard", *LIMIT_FIELDS):
+                     "check_source_paths", "syntax_guard", "focus_after_inspections", *LIMIT_FIELDS):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)
         if "profile" in data:

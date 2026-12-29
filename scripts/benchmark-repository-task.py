@@ -148,6 +148,7 @@ def main():
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true")
     parser.add_argument("--max-output-recoveries", type=int, choices=(1, 2, 3))
+    parser.add_argument("--focus-after-inspections", type=int, metavar="N")
     parser.add_argument("--independent-post-check", action="store_true",
                         help="propose a separate fixed check after the Sprig run, including incomplete runs")
     parser.add_argument("--report", type=Path, help="explicitly create a new numeric report; never overwrite a file")
@@ -170,8 +171,10 @@ def main():
                 or (args.stream and (not streaming_client or not args.run)) or args.request_usage
                 or args.preserve_reasoning or args.compact_context or args.deduplicate_reads or args.stable_prefix
                 or args.task_map_bytes or args.recover_output_limit or args.model_commands is not None
-                or args.syntax_guard or args.wire_api != "chat_completions"):
+                or args.focus_after_inspections is not None or args.syntax_guard or args.wire_api != "chat_completions"):
             parser.error("the selected runtime options require --run --client sprig")
+        if args.focus_after_inspections is not None and not 0 <= args.focus_after_inspections <= 100:
+            parser.error("--focus-after-inspections must be between 0 and 100")
         if args.independent_post_check and not args.run:
             parser.error("--independent-post-check requires --run")
         if args.request_usage and not args.stream:
@@ -231,6 +234,7 @@ def main():
                                model_commands=args.model_commands or "ask",
                                recover_output_limit=args.recover_output_limit, task_map_bytes=args.task_map_bytes,
                                max_output_recoveries=args.max_output_recoveries or 1,
+                               focus_after_inspections=args.focus_after_inspections or 0,
                                syntax_guard=args.syntax_guard)
                 if args.request_deadline is not None:
                     options["request_deadline"] = args.request_deadline

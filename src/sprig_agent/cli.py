@@ -724,6 +724,9 @@ def main(argv=None):
                         help="propose fixed --check commands before every task/continue/resume; fresh approval required; final checks still run")
     parser.add_argument("--check-after-edit", action=argparse.BooleanOptionalAction, default=None,
                         help="propose fixed checks after successful file-edit batches; fresh approval and final acceptance still required")
+    parser.add_argument("--focus-after-inspections", type=int, metavar="N",
+                        help="highlight verified source ranges once after N successful "
+                             "inspection rounds (0 disables, default 0)")
     parser.add_argument("--syntax-guard", action=argparse.BooleanOptionalAction, default=None,
                         help="reject newly introduced parse errors in supported source files before asking to write")
     parser.add_argument("--recover-output-limit", action=argparse.BooleanOptionalAction, default=None,

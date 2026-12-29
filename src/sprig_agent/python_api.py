@@ -5,6 +5,7 @@ from inspect import Parameter, Signature
 from itertools import chain
 
 from .python_assertions import AssertionSnapshot, assertion_changes
+from .python_expressions import LABELS as EXPRESSION_LABELS, added_expressions, expression_issues
 from .python_formats import changed_formats, format_issues
 from .python_imports import References, changed_references
 from .python_initializers import Initializers, collect_initializers, removed_initializers
@@ -275,6 +276,7 @@ class EditReview:
         self.docs = {}
         self.calls = None
         self.assertions = AssertionSnapshot() if creating else None
+        self.expressions = {} if creating else None
         self.formats = {} if creating else None
         self.previous_formats = previous_formats
         self.active_formats = ()
@@ -289,6 +291,7 @@ class EditReview:
                 self.docs = _documented_scopes(tree, self.check)
                 self.calls = call_pairs(tree, self.check)
                 self.assertions = AssertionSnapshot.collect(tree, self.check)
+                self.expressions = expression_issues(tree, self.check)
                 self.formats = format_issues(tree, self.check)
             else:
                 references = References.collect(tree, self.check)
@@ -296,16 +299,18 @@ class EditReview:
                 embedded = _new_headers(self.docs, _documented_scopes(tree, self.check)) if self.docs else []
                 repeated = repeated_pairs(self.calls, call_pairs(tree, self.check)) if self.calls else []
                 assertions = assertion_changes(self.assertions, AssertionSnapshot.collect(tree, self.check))
+                expressions = added_expressions(self.expressions, expression_issues(tree, self.check))
                 formats, active = changed_formats(self.formats, format_issues(tree, self.check), self.previous_formats)
                 self.report = compare(self.before, current, self.check, removed, unresolved, embedded, repeated,
-                                      assertions, formats)
+                                      assertions, formats, expressions)
                 if self.report:
                     self.active_formats = active
         except (MemoryError, RecursionError, TypeError, ValueError):
             self.before = None  # Optional feedback must not obscure syntax or the edit.
 
 
-def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=(), assertions=(), formats=()):
+def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=(), repeated=(),
+            assertions=(), formats=(), expressions=()):
     if before is None or after is None:
         return None
     changes = []
@@ -340,13 +345,15 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         else:
             continue
         changes.append(item)
-    if not (changes or removed or returns or unresolved or embedded or repeated or assertions or missing_initializers or formats):
+    if not (changes or removed or returns or unresolved or embedded or repeated or assertions
+            or missing_initializers or formats or expressions):
         return None
     changes.sort(key=lambda row: (not (row.get("risks") or row["change"] == "removed"),
                                   row["kind"] != "constructor"))
     # Prefer a mix of regression types even during a broad cleanup.
     changes = [*assertions[:1], *formats[:1], *missing_initializers[:1], *embedded[:1], *removed[:1], *returns[:1],
-               *unresolved[:1], *repeated[:1], *changes, *assertions[1:], *missing_initializers[1:],
+               *unresolved[:1], *repeated[:1], *expressions[:2], *changes, *expressions[2:],
+               *assertions[1:], *missing_initializers[1:],
                *embedded[1:], *unresolved[1:], *removed[1:], *returns[1:], *repeated[1:], *formats[1:]]
     advice = []
     if assertions:
@@ -372,6 +379,8 @@ def compare(before, after, check_cancelled, removed=(), unresolved=(), embedded=
         advice.append("New unbound references. Check definitions, renamed parameters and calls at the listed lines.")
     if repeated:
         advice.append("A pair of calls now occurs twice in one block. Check for an unintended repeated effect.")
+    if expressions:
+        advice.append("Review the new expressions for unintended text, redundant operations or overwritten names.")
     if not advice:
         advice.append("Check direct calls, keyword arguments and defaults against the requested contract.")
     return {"changes": changes[:MAX_CHANGES], "omitted": max(0, len(changes) - MAX_CHANGES),
@@ -382,6 +391,9 @@ def summary(review, *, allow_repair=True):
     """Short local feedback. Keep identifiers and the original code out of the transcript."""
     labels = []
     for item in review["changes"]:
+        if item["kind"] == "expression":
+            labels.append(f"L{item['line']} {EXPRESSION_LABELS[item['change']]}")
+            continue
         if item["kind"] == "format":
             description = {"missing_format_argument": "missing format argument",
                            "invalid_format_template": "invalid format string or field numbering",
@@ -433,9 +445,16 @@ def summary(review, *, allow_repair=True):
     return " | ".join(labels)
 
 
+def repair_clue(item):
+    """Exclude ordinary declaration churn from failed-check repair guidance."""
+    return (item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
+                                    "unresolved", "final_return_removed", "base_init_removed")
+            or item.get("kind") in {"import", "format", "expression"})
+
+
 def approval_warning(review):
     """Line-only observations. Never replace or abbreviate the proposed diff."""
-    issues = [row for row in review["changes"] if row["kind"] == "format" or row["change"] in (
+    issues = [row for row in review["changes"] if row["kind"] in {"format", "expression"} or row["change"] in (
         "always_truthy", "empty_test", "base_init_removed", "unresolved")]
     return "\n[Python review] " + summary({"changes": issues, "omitted": 0}, allow_repair=False) if issues else ""
 

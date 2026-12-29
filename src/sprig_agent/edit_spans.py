@@ -42,6 +42,21 @@ def spans(before, after, check):
     return result
 
 
+def _review_lines(entry, locations):
+    """Intersect review locations with the new lines in the actual approved diff."""
+    if "python_api_review" not in entry:
+        return
+    from .python_api import repair_clue
+    lines = {item.get(key) for item in entry["python_api_review"]["changes"] if repair_clue(item)
+             for key in ("line", "use_line", "other_line")}
+    hits = sorted(line for line in lines if type(line) is int
+                  and any(start <= line <= end for start, end in locations["after_lines"]))
+    if hits:
+        locations["review_lines"] = hits
+        locations["note"] = ("Compare the failed check with warnings on these edited lines. "
+                             "They do not prove the cause. Use this read_id for a small supported fix.")
+
+
 def after_failed_check(tools, batch, history, projected):
     """Require a complete visible batch, its exact journal suffix, and all current versions."""
     config, state = tools.config, tools.history.state
@@ -78,6 +93,8 @@ def after_failed_check(tools, batch, history, projected):
                 if any(secret in text for secret in secrets):
                     return {}
             locations = spans(before, after, check)
+            if locations:
+                _review_lines(entry, locations)
             if not locations or redact(locations, secrets) != locations:
                 return {}
             entry["approved_diff"] = locations

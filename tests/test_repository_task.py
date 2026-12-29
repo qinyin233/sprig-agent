@@ -53,6 +53,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
                 "--check-before-task", "--check-after-edit", "--compact-context", "--syntax-guard",
                 "--model-commands", "checks-only", "--max-output-recoveries", "2",
+                "--focus-after-inspections", "3",
                 "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
         with (patch.object(sys, "argv", argv), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True),
@@ -72,9 +73,11 @@ class RepositoryTaskTests(unittest.TestCase):
             for flag in ("stream", "request_usage", "check_before_task", "check_after_edit",
                          "compact_context", "preserve_reasoning", "recover_output_limit", "syntax_guard"):
                 self.assertIs(options[flag], True)
+            self.assertEqual(options["focus_after_inspections"], 3)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
+                      ["--focus-after-inspections", "-1"], ["--client", "pi", "--focus-after-inspections", "2"],
                       ["--max-output-recoveries", "2"], ["--max-output-recoveries", "4"],
                       ["--recover-output-limit", "--max-output-recoveries", "2"],
                       ["--client", "mini", "--task-map-bytes", "1024"],

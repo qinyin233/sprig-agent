@@ -57,6 +57,8 @@ def configuration_schema():
         "check_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
                                "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
         "syntax_guard": {**boolean, "default": False, "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."},
+        "focus_after_inspections": {**integer(0, 100), "default": 0,
+                                    "description": "Highlight verified source ranges once after N inspection rounds. Zero disables. Trusted user or profile setting."},
         "recover_output_limit": {**boolean, "default": False, "description": "Allow fresh requests after output-token limits within max_steps. Trusted user or profile setting."},
         "max_output_recoveries": {**integer(1, 3), "default": 1, "description": "Cap output recoveries per run. Each additional recovery needs a new failed edit check immediately before the truncated reply. Trusted user or profile setting."},
         "recover_context_budget": {**boolean, "default": False, "description": "Offer individually approved summaries after a local or recognized provider context limit. Trusted user or profile setting."},

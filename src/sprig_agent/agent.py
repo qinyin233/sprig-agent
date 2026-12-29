@@ -1629,14 +1629,20 @@ class Agent:
         report["after_bytes"] = size
         return True
 
-    def _show_inspected_ranges(self, messages, report, schemas, remaining):
+    def _show_inspected_ranges(self, messages, report, schemas, remaining, *, allow_focus=True):
         """Leave time for check feedback without withdrawing any tools or inventing a new task."""
         after_command = self.work_progress.post_command_inspection
-        if (not 2 <= remaining <= 4 or not isinstance(self.tools, Tools) or self.config.read_only
-                or not self.config.check_before_task or not self.config.check_after_edit
-                or self.baseline_status != "failed" or self.had_rejected_action
-                or not (self.work_progress.only_prolonged_inspection or after_command) or self.tools.jobs.unsettled()
+        no_baseline = not self.config.check_before_task and self.baseline_status == "not_run"
+        failed_baseline = self.config.check_before_task and self.baseline_status == "failed"
+        if (remaining < 2 or not isinstance(self.tools, Tools) or self.config.read_only
+                or self.had_rejected_action or self.tools.jobs.unsettled()
                 or not {"read_file", "edit_lines"} <= {schema["function"]["name"] for schema in schemas}):
+            return
+        scheduled = (allow_focus and not self._failed_edit and not self._command_reads and not self._resumed_reads
+                     and self.work_progress.due_for_focus(self.config.focus_after_inspections))
+        if not scheduled and (remaining > 4 or not self.config.checks or not self.config.check_after_edit
+                or not (failed_baseline or no_baseline)
+                or not (self.work_progress.only_prolonged_inspection or (failed_baseline and after_command))):
             return
         known = dict(self.tools.read_versions.snapshot())
         candidates = {}
@@ -1655,17 +1661,34 @@ class Agent:
             return
         # Only opaque application IDs and integers go after tool results.
         # Keep filenames and file contents out of this application message.
-        status = ("The earlier baseline predates a command. Current status unverified." if after_command
-                  else "Baseline failed.")
-        note = (f"Application progress, no new user request or approval. {status} {remaining} further "
-                "responses after this one. For requested implementation, propose the smallest supported "
-                "edit now with edit_lines so you can use check feedback. If blocked, target the specific "
-                "missing evidence. For reviews give findings. Do not guess. Writes and checks need fresh approval. "
-                "Visible line ranges by read_id: " + json.dumps(coverage, **JSON_OPTIONS))
+        if scheduled:
+            note = (f"Application reminder. Focused response after {self.work_progress.inspection_rounds} inspection rounds. "
+                    f"{remaining} further responses available within the step limit. For a review, report findings. "
+                    "For requested implementation, propose a small working change now if supported. "
+                    "Use edit_lines with the exact read_id from the same file. Propose related changes together. "
+                    "Otherwise target the specific missing evidence. Do not guess. No new user request. "
+                    "Writes and commands need fresh approval. ")
+        else:
+            if no_baseline:
+                status = "No pre-task check ran. Current behavior unverified."
+            elif after_command:
+                status = "The earlier baseline predates a command. Current status unverified."
+            else:
+                status = "Baseline failed."
+            note = (f"Application progress, no new user request or approval. {status} {remaining} further "
+                    "responses after this one. For requested implementation, propose the smallest supported "
+                    "edit now with edit_lines so you can use check feedback. If blocked, target the specific "
+                    "missing evidence. For reviews give findings. Do not guess. Writes and checks need fresh approval. ")
+        note += "Visible line ranges by read_id: " + json.dumps(coverage, **JSON_OPTIONS)
         if redact(note, self.config.secrets) == note:
             messages.append(application_message(note))
-            if not self._advice_fits(messages, report, schemas):
+            limit = None
+            if self.config.max_session_request_bytes is not None:
+                limit = self.session_limits()["max_session_request_bytes"]["remaining"]
+            if not self._advice_fits(messages, report, schemas, limit=limit):
                 messages.pop()
+            elif scheduled:
+                report["inspection_focus"] = True
 
     def _show_revision_retry(self, messages, report, schemas, index, path, result):
         if result["edit_failure"]["reason"] == "stale_revision":
@@ -1742,6 +1765,7 @@ class Agent:
         shown = {}
         if not pending or not any(schema["function"]["name"] == "read_file" for schema in schemas):
             return shown
+        from .python_api import repair_clue
         for index in reversed(range(len(messages))):
             self._check_cancelled()
             row = messages[index]
@@ -1753,10 +1777,7 @@ class Agent:
                         and self._fit_tool_observations(messages, report, schemas, {index: candidate})):
                     changes = (item for entry in candidate.get("files", (candidate,))
                                for item in entry.get("python_api_review", {}).get("changes", ()))
-                    if any(item.get("change") in ("always_truthy", "empty_test", "repeated_calls", "inside_docstring",
-                                                  "unresolved", "final_return_removed", "base_init_removed")
-                           or item.get("kind") in {"import", "format"} for item in changes):
-                        shown[row["tool_call_id"]] = original
+                    shown[row["tool_call_id"]] = original, any(map(repair_clue, changes))
                 if not pending:
                     break
         return shown
@@ -2183,7 +2204,11 @@ class Agent:
         else:
             self._repair_tools = None
             if not recovering_output:
-                self._show_inspected_ranges(messages, report, schemas, remaining)
+                self._show_inspected_ranges(messages, report, schemas, remaining,
+                                            allow_focus=not resume_reads and request_ceiling is None)
+                if report.get("inspection_focus"):
+                    focus_reason = "inspection_focus"
+                    self.emit("[inspection] Highlighted rechecked line ranges. Available tools and approvals unchanged.")
                 if period := self.work_progress.repetition(step):
                     repeated_work = ("The last two rounds returned identical results." if period == 1 else
                                      f"The same {period} rounds of calls and results occurred twice in a row.")
@@ -2235,6 +2260,8 @@ class Agent:
             self.on_request_ready()
         if focus_reason == "inspection_cycle":
             self.work_progress.repeat_focus_step = step
+        elif focus_reason == "inspection_focus":
+            self.work_progress.inspection_focus_step = step
         self._event("model", reason=focus_reason)
         check_request()
         def retry_notice(info):

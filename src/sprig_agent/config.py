@@ -224,6 +224,7 @@ class Config:
     explore_parallelism: int = 1
     recover_output_limit: bool = False
     max_output_recoveries: int = field(default=1, kw_only=True)
+    focus_after_inspections: int = field(default=0, kw_only=True)
     recover_context_budget: bool = False
     max_recovery_summaries: int = field(default=1, kw_only=True)
     max_session_requests: int | None = field(default=None, kw_only=True)
@@ -261,6 +262,8 @@ class Config:
             raise ValueError("agent.recover_output_limit must be a boolean")
         if type(self.max_output_recoveries) is not int or not 1 <= self.max_output_recoveries <= 3:
             raise ValueError("agent.max_output_recoveries must be an integer between 1 and 3")
+        if type(self.focus_after_inspections) is not int or not 0 <= self.focus_after_inspections <= 100:
+            raise ValueError("agent.focus_after_inspections must be an integer between 0 and 100")
         if type(self.recover_context_budget) is not bool:
             raise ValueError("agent.recover_context_budget must be a boolean")
         if type(self.max_recovery_summaries) is not int or not 1 <= self.max_recovery_summaries <= 100:
@@ -684,6 +687,8 @@ class Config:
             binding["task_map_bytes"] = self.task_map_bytes
         if self.syntax_guard:
             binding["syntax_guard"] = True
+        if self.focus_after_inspections:
+            binding["focus_after_inspections"] = self.focus_after_inspections
         if self.check_before_task:
             binding["check_before_task"] = True
         if self.check_after_edit:

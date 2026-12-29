@@ -84,16 +84,24 @@ def checked_targets(config, messages, failures, renewed, check_cancelled):
 
 
 def reviewed_target(config, messages, failures, shown, check_cancelled):
-    """A fresh local warning must have fit beside this entire edit receipt."""
+    """Require one visible warning and complete successful receipts for the entire response."""
     tail = messages[-MAX_RESUME_MESSAGES:]
     edits = _failed_edits(config, tail, len(tail), failures)
-    if len(edits) != 1:
+    targets = []
+    warned = False
+    for call, receipt in edits:
+        check_cancelled()
+        # Use the exact receipt captured before request-only review annotations.
+        original, clue = shown.get(call["id"], (receipt.get("content"), False))
+        bound = _receipt_targets(call, original, check_cancelled)
+        if not bound or len(targets) + len(bound) > MAX_RESUME_READS:
+            return ()
+        targets.extend(bound)
+        warned |= clue
+    if (not warned or len({path for path, _, _ in targets}) != len(targets)
+            or len({identity for _, _, identity in targets}) != len(targets)):
         return ()
-    (call, _), = edits
-    original = shown.get(call["id"])
-    if not original:
-        return ()
-    return _receipt_targets(call, original, check_cancelled)
+    return tuple(targets)
 
 
 def visible_checkpoint_edits(config, history, projected, failures, check_cancelled):

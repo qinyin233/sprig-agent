@@ -139,6 +139,13 @@
           "default": false,
           "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
         },
+        "focus_after_inspections": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0,
+          "description": "Highlight verified source ranges once after N inspection rounds. Zero disables. Trusted user or profile setting."
+        },
         "recover_output_limit": {
           "type": "boolean",
           "default": false,
@@ -1586,6 +1593,13 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
+              },
+              "focus_after_inspections": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0,
+                "description": "Highlight verified source ranges once after N inspection rounds. Zero disables. Trusted user or profile setting."
               },
               "recover_output_limit": {
                 "type": "boolean",

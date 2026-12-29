@@ -26,6 +26,7 @@ class WorkSummary:
     inspection_calls: int = 0
     repeated_inspection_rounds: int = 0
     repeat_focus_step: int | None = None
+    inspection_focus_step: int | None = None
     command_proposals: int = 0
     approved_commands: int = 0
     command_exit_codes: int = 0
@@ -125,6 +126,7 @@ class WorkProgress:
         self._batch_step = 0
         self._period = 0
         self.repeat_focus_step = None
+        self.inspection_focus_step = None
         self._last_counted_step = None
         self.file_changes = 0
         self.command_proposals = self.command_approvals = self.command_exit_codes = 0
@@ -204,6 +206,12 @@ class WorkProgress:
         if not period or self.repeat_focus_step is not None:
             return False
         return period > 1 or (len(self._batch_keys) >= 3 and self._batch_keys[-3] == self._batch_keys[-1])
+
+    def due_for_focus(self, threshold):
+        """One opportunity per invocation, never after an action or new guidance."""
+        return (0 < threshold <= self.inspection_rounds and self.only_inspected
+                and self.repeat_focus_step is None and self.inspection_focus_step is None
+                and not self.edit_proposals and not self.command_proposals)
 
     def reset_inspections(self, *, after_command=False):
         self._reset_reminder()
@@ -294,6 +302,7 @@ class WorkProgress:
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
                            repeated_inspection_rounds=self.repeated_inspection_rounds,
                            repeat_focus_step=self.repeat_focus_step,
+                           inspection_focus_step=self.inspection_focus_step,
                            command_proposals=self.command_proposals, approved_commands=self.command_approvals,
                            command_exit_codes=self.command_exit_codes, edit_proposals=self.edit_proposals,
                            first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,

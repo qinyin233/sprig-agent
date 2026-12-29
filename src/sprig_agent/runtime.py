@@ -65,6 +65,8 @@ def work_label(snapshot, *, chinese=False):
     offered = f"{work['text_edit_offered_rounds']}/{work['model_responses']}"
     if chinese:
         parts = [f"源码调查 {work['inspection_rounds']} 轮", f"提供文本编辑工具 {offered} 轮"]
+        if work.get("inspection_focus_step"):
+            parts.append(f"第 {work['inspection_focus_step']} 轮集中处理")
         if work.get("repeated_inspection_rounds"):
             parts.append(f"重复调查 {work['repeated_inspection_rounds']} 轮")
         if work['unoffered_calls']:
@@ -78,6 +80,8 @@ def work_label(snapshot, *, chinese=False):
             parts.append(f"首次确认改动第 {work['first_change_step']} 轮")
     else:
         parts = [f"inspection rounds {work['inspection_rounds']}", f"text edits offered {offered}"]
+        if work.get("inspection_focus_step"):
+            parts.append(f"focused at step {work['inspection_focus_step']}")
         if work.get("repeated_inspection_rounds"):
             parts.append(f"repeated inspections {work['repeated_inspection_rounds']}")
         if work['unoffered_calls']:
@@ -128,6 +132,9 @@ def runtime_label(event, *, chinese=False):
     if event.phase == "model" and event.reason == "inspection_cycle":
         label = ("调查结果重复，本轮可定向读取或提出修改" if chinese else
                  "repeated results, targeted reads or edits this step") + " | " + label
+    if event.phase == "model" and event.reason == "inspection_focus":
+        label = ("本轮集中处理，可定向读取、提议编辑或说明发现" if chinese else
+                 "focused step for targeted reads, edits or findings") + " | " + label
     if event.tool:
         label += f" | #{event.action} {event.tool}"
     if event.check:

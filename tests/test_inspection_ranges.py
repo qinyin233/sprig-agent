@@ -88,6 +88,49 @@ class InspectionRangesTests(unittest.TestCase):
                 self.assertNotIn(MARKER, json.dumps(history))
                 self.assertEqual(history, validate_history(history))
 
+    def test_without_baseline_the_model_can_use_evidence_early_without_assuming_any_failure(self):
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.target.write_bytes(ORIGINAL)
+                requests, approvals = [], []
+
+                def propose(data):
+                    last = data["input" if protocol == "responses" else "messages"][-1]
+                    note = last["content"][-1]["text"] if protocol == "messages" else last["content"]
+                    self.assertIn(MARKER, note)
+                    self.assertIn("No pre-task check", note)
+                    self.assertNotIn("failed", note)
+                    self.assertNotIn(self.target.name, note)
+                    self.assertIn("4 further", note)
+                    identity, = json.loads(note.split(MARKER)[1])
+                    self.assertEqual(json.loads(note.split(MARKER)[1])[identity], [[1, 3]])
+                    self.assertTrue({"read_file", "grep", "run_check", "edit_lines"} <= offered(data))
+                    return answer(protocol, stream, calls=[("fix", "edit_lines", {
+                        "path": self.target.name, "read_id": identity,
+                        "edits": [{"start_line": 2, "end_line": 2, "lines": ["after"]}]})])
+
+                replies = [answer(protocol, stream, calls=[(f"line{i}", "read_file",
+                           {"path": self.target.name, "offset": i, "limit": 1})]) for i in range(1, 4)]
+                replies.extend([propose, answer(protocol, stream, text="Checked")])
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.cfg, wire_api=protocol, stream=stream, base_url=url,
+                                  check_before_task=False, model_commands="checks-only" if stream else "ask")
+                    with closing(Tools(cfg, lambda p: approvals.append(p.split()[0]) or True)) as tools:
+                        agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                        history, done = agent.run("Change the second line and verify")
+                self.assertTrue(done)
+                self.assertEqual(agent.baseline_status, "not_run")
+                self.assertEqual(agent.work_progress.first_change_step, 4)
+                self.assertEqual(len(requests), 5)
+                self.assertEqual(approvals, ["WRITE", "RUN", "RUN"])
+                self.assertEqual([r["sprig_check"] for r in history if "sprig_check" in r],
+                                 ["edit-check", "acceptance"])
+                self.assertEqual(self.target.read_bytes(), ORIGINAL.replace(b"before", b"after"))
+                self.assertTrue(all(r["bytes"] <= cfg.max_context_bytes for r in requests))
+                self.assertEqual([i for i, r in enumerate(requests) if MARKER in json.dumps(r["body"])], [3])
+                self.assertNotIn(MARKER, json.dumps(history))
+                self.assertEqual(history, validate_history(history))
+
     def test_foreground_probe_then_three_inspections_index_only_newly_read_lines(self):
         def read(line):
             return f"line{line}", "read_file", {"path": self.target.name, "offset": line, "limit": 1}
@@ -279,3 +322,35 @@ class InspectionRangesTests(unittest.TestCase):
         agent, rows = self.investigated(self.cfg)
         agent.tools.read_versions.clear()
         absent()
+
+    def test_unverified_advice_needs_current_windows_and_uninterrupted_inspection(self):
+        cfg = replace(self.cfg, check_before_task=False)
+        for condition in ("live", "moved", "command", "changed", "disabled", "ignored", "guidance", "denied", "budget"):
+            with self.subTest(condition=condition):
+                self.target.write_bytes(ORIGINAL)
+                agent, rows = self.investigated(cfg)
+                agent.baseline_status = "not_run"
+                if condition == "moved":
+                    rows = rows[:2]
+                if condition == "command":
+                    agent.work_progress.reset_inspections(after_command=True)
+                    for i in range(4, 7):
+                        agent.work_progress.observe(i, "read_file", {})
+                if condition == "changed":
+                    self.target.write_bytes(ORIGINAL + b"other")
+                if condition == "disabled":
+                    agent.config = replace(cfg, check_after_edit=False)
+                if condition == "guidance":
+                    rows.append({"role": "user", "content": "New task"})
+                if condition == "denied":
+                    agent.had_rejected_action = True
+                rules = self.root / ".sprigignore"
+                if condition == "ignored":
+                    rules.write_bytes(b"target.txt\n")
+                size = request_size(cfg, rows, agent.schemas)
+                report = dict(budget_bytes=size if condition == "budget" else cfg.max_context_bytes,
+                              before_bytes=size, after_bytes=size, compaction_triggered=False)
+                agent._show_inspected_ranges(rows, report, agent.schemas, 3)
+                self.assertEqual(MARKER in json.dumps(rows), condition == "live")
+                self.assertEqual(report["after_bytes"], request_size(cfg, rows, agent.schemas))
+                rules.unlink(missing_ok=True)
