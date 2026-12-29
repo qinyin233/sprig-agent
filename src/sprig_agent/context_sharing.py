@@ -15,6 +15,7 @@ _WHOLE = {"path", "sha256", "read_id", "content", "truncated"}
 _PAGE = _WHOLE | {"offset", "end_line", "total_lines", "line_truncated", "next_offset", "range_complete", "line_numbers"}
 _INSPECTIONS = {"list_files", "glob", "grep", "search", "project_map"}
 _MAX_LINES = 32768
+_MAX_TARGETS = 8
 
 
 class _Window(NamedTuple):
@@ -68,19 +69,78 @@ def _window(function, message, complete, remaining, check):
     return _Window(message["tool_call_id"], version, start, end, lines)
 
 
-def _reference(older, later):
+def _overlap(older, later):
     start, end = max(older.start, later.start), min(older.end, later.end)
     if (end < start or older.lines[start - older.start:end + 1 - older.start]
             != later.lines[start - later.start:end + 1 - later.start]):
         return None
+    return start, end, later.identity
+
+
+def _cover(matches):
+    """Cover the union once. At each uncovered line prefer the farthest intact page."""
+    pending = sorted(matches, key=lambda row: row[0])
+    result = []
+    cursor = i = 0
+    while i < len(pending):
+        start, end, identity = pending[i]
+        cursor = max(cursor, start)
+        i += 1
+        while i < len(pending) and pending[i][0] <= cursor:
+            if pending[i][1] > end:
+                _, end, identity = pending[i]
+            i += 1
+        if end >= cursor:
+            result.append((cursor, end, identity))
+            cursor = end + 1
+    return result
+
+
+def _reference(older, matches):
     path, digest, _, numbered, _ = older.version
-    marker = {"path": path, "sha256": digest, "context_elided": True, "line_numbers": numbered,
-              "shared_lines": {"tool_call_id": later.identity, "start_line": start, "end_line": end}}
-    for a, b in ((older.start, start - 1), (end + 1, older.end)):
-        if a <= b:
+    marker = {"path": path, "sha256": digest, "context_elided": True, "line_numbers": numbered}
+    references = [{"tool_call_id": identity, "start_line": start, "end_line": end}
+                  for start, end, identity in matches]
+    if len(references) == 1:
+        marker["shared_lines"] = references[0]
+    else:
+        marker["shared_ranges"] = references
+    cursor = older.start
+    for start, end, _ in (*matches, (older.end + 1, older.end, None)):
+        if cursor < start:
             marker.setdefault("unique_lines", []).append({
-                "start_line": a, "end_line": b, "content": "".join(older.lines[a - older.start:b + 1 - older.start])})
+                "start_line": cursor, "end_line": start - 1,
+                "content": "".join(older.lines[cursor - older.start:start - older.start])})
+        cursor = end + 1
     return json.dumps(marker, **JSON_OPTIONS)
+
+
+def _best_reference(window, candidates, before, secrets, wire_size, check):
+    matches, best = [], None
+    for later in candidates:
+        check()
+        overlap = _overlap(window, later)
+        if overlap is None:
+            continue
+        matches.append(overlap)
+        marker = _reference(window, [overlap])
+        if redact(marker, secrets) != marker:
+            continue
+        after = wire_size(marker)
+        if before - after >= 128 and (best is None or after < best[0]):
+            best = after, marker
+    if len(matches) > 1:
+        spans = _cover(matches)
+        if 2 <= len(spans) <= _MAX_TARGETS:
+            check()
+            marker = _reference(window, spans)
+            if redact(marker, secrets) == marker:
+                after = wire_size(marker)
+                # More references cost attention. Require additional savings
+                # over the best one-page representation, not just the original.
+                if (best[0] if best else before) - after >= 128:
+                    return after, marker
+    return best
 
 
 def share_read_lines(messages, config, complete, wire_size, check_cancelled):
@@ -117,14 +177,7 @@ def share_read_lines(messages, config, complete, wire_size, check_cancelled):
         best = None
         if index < cutoff and candidates:
             before = wire_size(message["content"])
-            for later in candidates:
-                check()
-                marker = _reference(window, later)
-                if not marker or redact(marker, config.secrets) != marker:
-                    continue
-                after = wire_size(marker)
-                if before - after >= 128 and (best is None or after < best[0]):
-                    best = after, marker
+            best = _best_reference(window, candidates, before, config.secrets, wire_size, check)
         if best is None:
             candidates.append(window)
             continue

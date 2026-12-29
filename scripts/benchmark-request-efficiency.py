@@ -29,8 +29,14 @@ def snapshot(repository, fixture):
     return task, path, files[path]
 
 
-def proposals(path):
-    for number, (offset, limit) in enumerate(((1, 90), (110, 50), (170, 30), (25, 80), (110, 50), (215, 30))):
+PATTERNS = {
+    "overlap": ((1, 90), (110, 50), (170, 30), (25, 80), (110, 50), (215, 30)),
+    "split": ((1, 140), (201, 40), (270, 30), (1, 50), (51, 35), (86, 55)),
+}
+
+
+def proposals(path, pattern="overlap"):
+    for number, (offset, limit) in enumerate(PATTERNS[pattern]):
         args = {"path": path, "offset": offset, "limit": limit}
         yield {"role": "assistant", "content": None, "tool_calls": [
             {"id": f"window_{number}", "type": "function",
@@ -59,9 +65,9 @@ def common_history(previous, current):
     return count
 
 
-def run(config, task, path):
+def run(config, task, path, pattern="overlap"):
     client = Mock()
-    client.complete.side_effect = proposals(path)
+    client.complete.side_effect = proposals(path, pattern)
     def deny(*_):
         raise ValueError("an approval was requested by a read-only replay")
 
@@ -76,7 +82,9 @@ def run(config, task, path):
     return {"wire_api": config.wire_api, "stream": config.stream,
             "deduplicate_reads": config.deduplicate_reads, "stable_prefix": config.stable_prefix,
             "requests": len(requests), "request_bytes": sum(map(len, requests)),
-            "final_bytes": len(requests[-1]), "final_references": requests[-1].count(b'\\"shared_lines\\"'),
+            "final_bytes": len(requests[-1]),
+            "final_references": sum(requests[-1].count(field) for field in (b'\\"shared_lines\\"', b'\\"shared_ranges\\"')),
+            "multi_range_references": requests[-1].count(b'\\"shared_ranges\\"'),
             "common_history_bytes": sum(common_history(a, b) for a, b in pairwise(requests))}
 
 
@@ -84,6 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository", choices=("click", "requests"))
     parser.add_argument("fixture", type=Path)
+    parser.add_argument("--pattern", choices=PATTERNS, default="overlap")
     args = parser.parse_args()
     task, name, data = snapshot(args.repository, args.fixture)
     rows = []
@@ -95,8 +104,9 @@ def main():
                                                   (False, True), (False, True)):
             cfg = Config(root, "offline", stream=stream, wire_api=api, compact_context=True,
                          max_steps=12, read_only=True, deduplicate_reads=dedup, stable_prefix=stable)
-            rows.append(run(cfg, task, name))
-    print(json.dumps({"repository": args.repository, "path": name, "offline": True, "rows": rows}, indent=2))
+            rows.append(run(cfg, task, name, args.pattern))
+    print(json.dumps({"repository": args.repository, "path": name, "pattern": args.pattern, "offline": True,
+                      "rows": rows}, indent=2))
 
 
 if __name__ == "__main__":
