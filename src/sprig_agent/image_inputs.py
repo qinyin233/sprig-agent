@@ -8,6 +8,7 @@ import struct
 import zlib
 
 from .config import redact
+from .pdf_inputs import PDF_KEY, wire_pdf
 
 IMAGE_KEY = "sprig_images"
 MAX_IMAGE_BYTES = 1024 * 1024
@@ -172,6 +173,8 @@ def images(message, secrets=(), check=lambda: None):
 
 
 def wire_content(message, protocol, secrets=(), check=lambda: None):
+    if PDF_KEY in message:
+        return wire_pdf(message, protocol, secrets, check)
     selected = images(message, secrets, check)
     if not selected:
         return message.get("content")

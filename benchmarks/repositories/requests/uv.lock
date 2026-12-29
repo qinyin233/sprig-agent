@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -1422,6 +1422,7 @@ requires-dist = [
     { name = "google-re2", specifier = "==1.1.20251105" },
     { name = "jsonschema", specifier = ">=4.26" },
     { name = "pillow", specifier = ">=12.2,<14" },
+    { name = "pypdfium2", marker = "extra == 'pdf'", specifier = ">=5.16.1,<6" },
     { name = "pyte", specifier = "==0.8.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "textual", specifier = ">=8.2.8" },
@@ -1434,9 +1435,13 @@ requires-dist = [
     { name = "tree-sitter-rust", specifier = "==0.24.2" },
     { name = "tree-sitter-typescript", specifier = "==0.23.2" },
 ]
+provides-extras = ["pdf"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "trustme", specifier = ">=1.2.1" }]
+dev = [
+    { name = "pypdfium2", specifier = ">=5.16.1,<6" },
+    { name = "trustme", specifier = ">=1.2.1" },
+]
 
 [[package]]
 name = "sprig-requests-task-validation"

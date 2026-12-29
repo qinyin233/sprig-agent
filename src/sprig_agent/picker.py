@@ -135,6 +135,7 @@ class PickerScreen(ModalScreen[tuple[str, str | tuple[str, ...]] | None]):
             query = query.removeprefix("/").strip().casefold()
             # Keep legacy aliases discoverable without invalidating same-named user templates.
             available = {**COMMANDS, "investigate": "逐项批准只读调查，--path 目录，--also 并行，--resume 续查",
+                         "pdf": "批准后发送完整 PDF 或 1 至 4 页图片，[--pages 首 末] 路径.pdf -- 问题",
                          "investigations": "查看或停止调查，verify 复核文件，share 附加到主对话",
                          **{row.name: "任务模板：" + row.description for row in self.app.config.prompt_templates}}
             choices = [("/" + name, "/" + name + "  " + text) for name, text in available.items() if query in name] if self.local_choices is None else [

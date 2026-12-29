@@ -57,6 +57,7 @@ from .edit_batch import path_key
 from .patch_retry import PatchRetry, RETRY_ERROR
 from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
+from .pdf_inputs import PDF_KEY, PdfSelection, capture as capture_pdf
 from .message_origin import INVESTIGATION_KEY, ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
@@ -199,6 +200,7 @@ class Agent:
         self.verification_state = "unverified"
         self._running = False
         self._context_files = []
+        self._context_pdf = None
         self._tool_images = []
         self._resumed_reads = {}
         self._command_reads = None
@@ -1041,6 +1043,7 @@ class Agent:
             self._goal_run.repeats = 0
         self._set_edit_scope(None)
         self._tool_images = []  # New human guidance ends previous pixel-send consent.
+        self._context_pdf = None
         self._check_locations.clear()
         self._repair_batch = None
         self._failed_edit = None
@@ -1202,6 +1205,8 @@ class Agent:
         if frames:
             reference_index = len(messages)
             messages.append(reference_message(frames))
+        if self._context_pdf is not None and step == 1:
+            messages.append(self._context_pdf.message())
         if self._context_files:
             messages.append(snapshot_message(self._context_files,
                 "Explicitly selected files for this run only; this is context, not a new task. "
@@ -2276,6 +2281,11 @@ class Agent:
             self.work_progress.inspection_focus_step = step
         self._event("model", reason=focus_reason)
         check_request()
+        if step == 1 and self._context_pdf is not None:
+            if (not any(message.get(PDF_KEY) is self._context_pdf for message in messages)
+                    or isinstance(self.provider, Provider) and self.provider.config is not self.config):
+                raise ValueError("PDF request context changed. No request sent.")
+            self._context_pdf.verify(self.config, self.tools, check_request)
         def retry_notice(info):
             self._preflight_session(info["request_bytes"])
             self.emit(f"[provider retry] HTTP {info['status']}; waiting {info['delay_seconds']:.2f}s; "
@@ -2573,7 +2583,7 @@ class Agent:
         if error.code not in {"timeout", "connection_error", "request_deadline", "incomplete_stream"} and not (
                 error.code == "http_error" and (error.status == 408 or error.status in RETRY_STATUSES)):
             return
-        if (self._step >= self.config.max_steps or self._stop_reason or self._context_files or self._tool_images
+        if (self._step >= self.config.max_steps or self._stop_reason or self._context_files or self._tool_images or self._context_pdf
                 or self.runtime_state.phase != "model" or self._retry_blocked()):
             return
         context = self._retry_context(messages)
@@ -2639,6 +2649,7 @@ class Agent:
             raise
         finally:
             self._context_files = []
+            self._context_pdf = None
             self._check_reports.clear()
             self._check_locations.clear()
             self._repair_batch = None
@@ -2719,7 +2730,14 @@ class Agent:
                 self._set_edit_scope({"id": self._run_id, "name": requirement,
                                       "revision": selected["revision"], "source": selected["source_message"]})
                 preflight = True
-            if context_files:
+            if context_files and any(isinstance(item, PdfSelection) for item in context_files):
+                if (len(context_files) != 1 or not isinstance(task, str) or not task.strip()
+                        or requirement is not None or goal is not None):
+                    raise ValueError("submit one PDF with a new standalone task")
+                selected = capture_pdf(context_files[0], self.config, self.tools, self._check_cancelled)
+                self._context_pdf = selected.prepare(self.config, self.tools, self._check_cancelled)
+                del selected
+            elif context_files:
                 self._context_files, _ = self._file_snapshots(context_files)
             if context_files or preflight:
                 # Fail before changing history, checkpointing or running baseline
@@ -2735,6 +2753,8 @@ class Agent:
                     raise ProviderError(("selected files exceed" if context_files else "task exceeds")
                                         + f" the request context budget ({budget['after_bytes']} of {budget['budget_bytes']} bytes); "
                                         "no request sent", code="request_budget")
+            if self._context_pdf is not None:
+                self._context_pdf.approve(self.tools, self._check_cancelled)
             history, complete = self._run(task, messages, retry=interrupted)
             if self._goal_run:
                 checks = len(self.config.checks) if complete else 0

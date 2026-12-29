@@ -19,6 +19,7 @@ from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ra
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
+from .pdf_inputs import PDF_KEY, Document
 from .message_origin import INVESTIGATION_KEY, ORIGIN, application_origin, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
@@ -54,6 +55,9 @@ def provider_messages(config, messages, *, check_cancelled=None):
                 raise ValueError("invalid runtime budget notice")
             notice = message[RUN_NOTICE]
         application_origin(message)  # Validate before dropping delivery identities/metadata.
+        if PDF_KEY in message and (type(message[PDF_KEY]) is not Document or message[PDF_KEY].owner() is not config
+                                   or set(message) != {"role", "content", ORIGIN, PDF_KEY}):
+            raise ValueError("invalid transient PDF request")
         if local_record(message) or INVESTIGATION_KEY in message:
             index += 1
             continue
@@ -102,9 +106,9 @@ def request_payload(config, messages, tools, *, check_cancelled=None):
         return redact(payload(config, selected, tools, check_cancelled=check_cancelled), config.secrets)
     if any("native_state" in message for message in selected):
         raise ValueError("native protocol history cannot be sent through Chat Completions")
-    selected = [{**{key: value for key, value in message.items() if key != IMAGE_KEY},
+    selected = [{**{key: value for key, value in message.items() if key not in (IMAGE_KEY, PDF_KEY)},
                  "content": wire_content(message, "chat_completions", config.secrets, check_cancelled or (lambda: None))}
-                if IMAGE_KEY in message else message for message in selected]
+                if IMAGE_KEY in message or PDF_KEY in message else message for message in selected]
     payload = {"model": config.model, "messages": redact(selected, config.secrets)}
     if tools:
         payload.update(tools=tools, tool_choice="auto")

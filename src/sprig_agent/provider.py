@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 from .config import redact
+from .pdf_inputs import PDF_KEY
 from .json_budget import JsonBudgetExceeded
 from .model_json import model_json
 from .metrics import FAILURE_CODES, TRANSPORT_FAILURE_CODES, MeasuredResponse, Measurements, RequestMeasurement
@@ -276,7 +277,9 @@ class Provider:
                 check_cancelled()
             if self.config is not config:
                 raise ProviderError('provider configuration changed; request stopped without resending', code='invalid_request')
-        for attempt in range(config.retry_attempts + 1):
+        # Sending the original PDF was approved for exactly one HTTP attempt.
+        retries = 0 if any(PDF_KEY in row for row in messages) else config.retry_attempts
+        for attempt in range(retries + 1):
             measurement = RequestMeasurement(config.stream,
                 (lambda value: on_measurement('started', value)) if on_measurement is not None else None)
             try:
@@ -306,7 +309,7 @@ class Provider:
                 if error.code == "output_limit":
                     measurement.observe_finish("length")
                 if (error.retryable and error.code == 'http_error' and measurement.status == error.status
-                        and attempt < config.retry_attempts):
+                        and attempt < retries):
                     base = min(2 ** attempt, 10)
                     delay = max(random.uniform(base, min(base * 1.25, 10)), error.retry_after or 0)
                     if delay < deadline - time.monotonic():

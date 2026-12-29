@@ -22,6 +22,7 @@ from .summary import summary_state
 from .command_logs import log_state
 from .input_inbox import INPUT_ID, UserInput, InputChanged, delivered_inputs, input_state, remaining_inputs, input_revision
 from .image_inputs import IMAGE_KEY, images
+from .pdf_inputs import PDF_KEY
 from .message_origin import INVESTIGATION_KEY, ORIGIN, application_origin
 from .requirements import REQUIREMENT_KEY, change as requirement_change
 from .requirement_checks import CHECK_KEY, marker as check_marker
@@ -118,6 +119,8 @@ def validate_history(messages):
     for index, message in enumerate(messages):
         if not isinstance(message, dict):
             raise SessionError("invalid session message")
+        if PDF_KEY in message:
+            raise SessionError("one-off PDF data cannot be saved or restored")
         role, content = message.get("role"), message.get("content")
         try:
             is_application = application_origin(message)

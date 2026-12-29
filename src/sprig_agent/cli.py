@@ -11,6 +11,7 @@ import uuid
 from . import __version__
 from .agent import Agent, SYSTEM_PROMPT
 from .attachments import LineSelection, TailSelection, attachment_argument, line_bounds, tail_count
+from .pdf_inputs import PdfSelection, page_bounds, parse_pdf_command
 from .changes import ChangeError, ChangeHistory
 from .change_receipts import RECORD_ID
 from .config import TOOL_NAMES, redact, terminal_text
@@ -75,7 +76,7 @@ def check_argv(text):
 
 
 def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, switch_model=None, fork_conversation=None,
-         pending_control=None, terminal_inputs=None, revise_conversation=None):
+         pending_control=None, terminal_inputs=None, revise_conversation=None, initial_pdf=None):
     """Keep context across turns; queued work also needs explicit /queue run."""
     status = 0
     history_ready = True
@@ -118,7 +119,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
 
     from . import goals
 
-    def run(task, *, requirement=None, retry=False, goal=None):
+    def run(task, *, requirement=None, retry=False, goal=None, pdf=None):
         nonlocal messages, status
         if pending():
             status = 2
@@ -142,6 +143,8 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                     options["goal"] = goal
                 if retry:
                     options["retry"] = True
+                if pdf is not None:
+                    options["context_files"] = (pdf,)
                 messages, complete = agent.run(task, messages, **options)
                 if goal or (retry and goals.local_record(messages[-1])):
                     emit(goals.describe(messages, agent.config.max_output))
@@ -184,7 +187,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                         agent.record_workspace_change(messages, {"action": "command", "path": ".", "outcome": "uncertain"})
 
     if task or (messages is not None and autostart):
-        run(task)
+        run(task, pdf=initial_pdf)
     elif pending():
         emit("Saved inputs await recovery: /pending previews them; /pending apply adds them locally; /pending discard asks fresh approval. /continue then requests the model.")
     emit("Chat ready. Enter a task; /continue, /help, /status, /ref PATH, /refs, /unref PATH, /context, /changes or /exit.")
@@ -345,6 +348,7 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit("/resolve --apply 1=ours,2=theirs SNAPSHOT PATH requests a diff. Choose ours, theirs, base or both. No staging.")
                 emit("/logs lists this conversation's retained output; /log ID [OFFSET] pages historical text; /logs clear requires fresh approval. Disk retention is opt-in via --command-log-dir or storage.command_log_dir.")
                 emit("/add [--tail COUNT | --lines START END | --] PATH attaches a snapshot locally for the next request and conversation history.")
+                emit("/pdf [--pages START END] PATH.pdf -- QUESTION selects 1-4 locally rendered pages or the entire PDF including hidden data. First request only.")
                 emit("/ref PATH adds a live file reference; /unref PATH removes it; /refs lists metadata; /refs clear removes all. No model request is sent. Small complete files refresh before requests; larger files provide path/size only.")
                 emit("/worktrees lists checkouts; /worktree PATH creates one; /integrate-worktree PATH fast-forwards the current branch; /merge-worktree PATH also previews and delivers clean divergent merges; /remove-worktree PATH retains HEAD and removes a clean linked checkout. Each Git command requires approval.")
                 emit("Enter a task to continue. /continue resumes with a fresh step budget. "
@@ -436,6 +440,11 @@ def chat(agent, task, messages, emit, *, autostart=True, model_selection=None, s
                 emit(json.dumps(agent.tools.skills.catalog(), ensure_ascii=False))
             elif task.startswith("/skill "):
                 emit(json.dumps(agent.tools.skill(**skill_arguments(task.partition(" ")[2])), ensure_ascii=False))
+            elif task.split(None, 1)[:1] == ["/pdf"]:
+                if queued_or_pending():
+                    raise ValueError("resolve queued and pending inputs before submitting a PDF")
+                pdf, question = parse_pdf_command(task)
+                run(question, pdf=pdf)
             elif task.split(None, 1)[:1] == ["/add"]:
                 if not history_ready:
                     raise ValueError("recover the conversation before adding a snapshot")
@@ -651,6 +660,10 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--workdir", default=".")
     parser.add_argument("--file", action="append", default=[], metavar="RELATIVE_PATH", help="attach a complete workspace text or image snapshot before the task; repeatable, privacy and context limits apply")
+    parser.add_argument("--pdf", action="append", default=[], metavar="PATH",
+                        help="review one whole PDF (including hidden data) for the first HTTP attempt only, requires a task")
+    parser.add_argument("--pdf-pages", nargs=3, action="append", default=[], metavar=("PATH", "START", "END"),
+                        help="review local PDF rendering, then send 1-4 page images once (1-based, inclusive)")
     parser.add_argument("--file-range", nargs=3, action="append", default=[], metavar=("PATH", "START", "END"),
                         help="attach inclusive 1-based lines of a workspace text file before the task; repeatable")
     parser.add_argument("--file-tail", nargs=2, action="append", default=[], metavar=("PATH", "COUNT"),
@@ -805,6 +818,13 @@ def main(argv=None):
     try:
         args.file.extend(LineSelection(path, *line_bounds(start, end)) for path, start, end in args.file_range)
         args.file.extend(TailSelection(path, tail_count(count)) for path, count in args.file_tail)
+        pdf_count = len(args.pdf) + len(args.pdf_pages)
+        if pdf_count and (pdf_count != 1 or args.file or not args.task or not args.task.strip()):
+            raise ValueError("use one --pdf or --pdf-pages with a task and without other snapshots")
+        initial_pdf = PdfSelection(args.pdf[0]) if args.pdf else None
+        if args.pdf_pages:
+            path, start, end = args.pdf_pages[0]
+            initial_pdf = PdfSelection(path, page_bounds(start, end))
         manage_sessions = args.list_sessions or args.delete_session or args.prune_sessions or args.session_usage is not None
         worktree_path = args.create_worktree or args.remove_worktree or args.integrate_worktree or args.merge_worktree
         manage_worktrees = args.list_worktrees or worktree_path is not None
@@ -955,7 +975,8 @@ def main(argv=None):
             model_selection = ModelSelection(settings, options, os.environ, config)
             save_name = args.save_session or ("auto-" + uuid.uuid4().hex if config.auto_save_session and not args.resume else None)
             return run_tui(config, args.task, session_dir, save_name, args.resume,
-                           change_dir=change_dir, show_metrics=show_metrics, files=args.file, model_selection=model_selection)
+                           change_dir=change_dir, show_metrics=show_metrics, files=args.file, model_selection=model_selection,
+                           initial_pdf=initial_pdf)
         emit = lambda text: print(terminal_text(redact(text, config.secrets)), flush=True)
         confirm = lambda text: approve(redact(text, config.secrets))
         emit_delta = lambda text: print(terminal_text(text), end="", flush=True)
@@ -1118,13 +1139,14 @@ def main(argv=None):
                 return agent, messages, result
             return chat(agent, args.task, messages, emit, autostart=bool(args.task or args.resume),
                         model_selection=model_selection, switch_model=switch_model, fork_conversation=fork_conversation,
-                        pending_control=pending_control, terminal_inputs=terminal_inputs,
+                        pending_control=pending_control, terminal_inputs=terminal_inputs, initial_pdf=initial_pdf,
                         revise_conversation=lambda target, body, history: fork_conversation(target, history, replacement=body))
         if args.resume and store.pending_inputs(session_name)["pending"]:
             emit("Saved pending inputs require explicit recovery. Resume with --chat and use /pending apply or /pending discard, then /continue. No model request sent.")
             return 2
         with feedback_scope(terminal_inputs):
-            _, complete = agent.run(args.task, messages)
+            options = {"context_files": (initial_pdf,)} if initial_pdf else {}
+            _, complete = agent.run(args.task, messages, **options)
         return 0 if complete else 2
     except KeyboardInterrupt:
         print("Interrupted; no pending actions will be replayed on resume", file=sys.stderr)

@@ -204,6 +204,8 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 | `TASK` | 新会话必填；使用 `--chat`、`--tui` 或恢复会话时可省略 |
 | `--workdir` | `.`，文件工具的工作根目录 |
 | `--file RELATIVE_PATH` | 可重复；附加[完整 UTF-8 快照](docs/file-snapshots.md)或[原生图片](docs/image-inputs.md)，单文件 1 MiB、整批 2 MiB 读取上限，仍受实际请求预算约束；TUI 也可 `/add 路径` |
+| `--pdf PATH` | [PDF 输入](docs/pdf-inputs.md)，TUI 或 chat 输入 `/pdf 文件.pdf -- 问题`。核对并批准后仅第一次请求发送原件，含隐藏内容。上限 1 MiB |
+| `--pdf-pages PATH START END` | [选取 PDF 页面](docs/pdf-inputs.md#只发送选中的页面)，例如 `/pdf --pages 2 3 文件.pdf -- 问题`。批准本地渲染，再确认仅发送 1 到 4 页图片 |
 | `--file-range PATH START END` | 可重复；指定从 1 开始的闭区间，[附加完整行段](docs/file-snapshots.md#按行选择附件) |
 | `--file-tail PATH N` | 保存最后 1–2,000 行快照。chat/TUI 可用 `/add --tail N 路径`、`/add --lines 起 止 路径` |
 | `--attachment-scan-bytes N` | 每批显式附件的本地源文件扫描上限，默认 8 MiB，最多 64 MiB。选入正文及模型工具上限不变 |
@@ -522,7 +524,7 @@ uv run python scripts/live-tui-smoke.py
 
 - `run` 默认未启用操作系统级隔离，可能访问工作目录之外的文件、网络或其他环境变量中的秘密。程序会移除子进程环境中的 API 密钥变量，并遮盖已知密钥的原文。请勿假定所有秘密都能被检测或隐藏
 - 文件工具的路径检查不构成面对恶意并发文件修改、硬链接或任意命令的完整安全边界。需要隔离时，请另外使用受限账户或容器
-- 支持文本与静态图片输入、普通 function tools、MCP HTTP/stdio 和公开网页文本读取；尚无 PDF/音频、浏览器操作或多代理；上下文压缩需要用户明确启用
+- 支持文本、静态图片和单次 PDF 输入、普通 function tools、MCP HTTP/stdio、公开网页文本读取和[并行只读调查](docs/exploration.md)。音频、浏览器操作和多代理并行写入尚未提供。上下文压缩需要用户明确启用
 - `--max-steps` 限制循环步数，`--max-context-bytes` 限制发送大小；均不是精确 token / 费用预算，也不保证适合每个模型的上下文窗口
 - 网络请求默认不重试，临时 HTTP 错误可明确启用有界重试。Windows 命令使用 Job Object，POSIX 使用进程组。Linux 的 pidfd 和 `/proc` 可用时，同一归属会话内的其他进程组也会回收。独立会话和外部服务有自己的生命周期。[进程清理](docs/background-jobs.md)
 - HTTP 超时是 socket 等待超时，持续缓慢返回的响应可能超过所设秒数；响应仍有 2 MiB 大小限制，可用 Ctrl-C 中断

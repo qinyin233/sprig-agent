@@ -101,6 +101,8 @@ def snapshots(config, tools, paths, check_cancelled):
 
     def capture(path, limit, group=()):
         nonlocal scan_remaining
+        if path.lower().endswith(".pdf"):
+            raise ValueError("use /pdf or --pdf to send a PDF with fresh approval")
         with tools._parent(path) as (parent, name), parent.open_read(name) as handle:
             before = os.fstat(handle.fileno())
             if before.st_size > scan_remaining:
@@ -119,6 +121,8 @@ def snapshots(config, tools, paths, check_cancelled):
                     chunk = handle.read(min(65536, limit - consumed + 1))
                     if not chunk:
                         return
+                    if not consumed:
+                        tools._text_header(chunk)
                     consumed += len(chunk)
                     if consumed > limit:
                         raise ValueError("attachment grew beyond its byte limit; no partial content attached")

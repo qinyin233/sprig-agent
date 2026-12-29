@@ -692,7 +692,15 @@ class Tools:
             "st_dev", "st_ino", "st_mode", "st_nlink", "st_uid", "st_gid", "st_size",
             "st_mtime_ns", "st_ctime_ns", "st_file_attributes"))
 
+    @staticmethod
+    def _text_header(data):
+        # Some valid PDFs consist entirely of UTF-8 bytes. Do not leak their
+        # source through grep, a renamed file, a short prefix or byte paging.
+        if data.startswith((b"%PDF-", b"\xef\xbb\xbf%PDF-")):
+            raise ToolError("PDF contents require explicit user selection with /pdf or --pdf")
+
     def _decode(self, data):
+        self._text_header(data)
         if b"\0" in data:
             raise ToolError("binary files are not supported")
         try:
@@ -1135,6 +1143,7 @@ class Tools:
     def _read_prefix(self, path, parts, raw):
         truncated = len(raw) > self.config.max_output
         if truncated:
+            self._text_header(raw)
             # A byte cap may bisect a UTF-8 character. Ignore only that trailing fragment.
             import codecs
             decoder = codecs.getincrementaldecoder("utf-8")()

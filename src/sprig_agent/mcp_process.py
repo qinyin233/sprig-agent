@@ -178,7 +178,7 @@ def _start_pty(argv, directory, env, size, pass_fds):
 class Process:
     _directory_guard = None  # ConsoleProcess has its own startup and does not take a guard.
 
-    def __init__(self, argv, directory, env, *, terminal=None, pass_fds=(), directory_guard=None):
+    def __init__(self, argv, directory, env, *, terminal=None, pass_fds=(), directory_guard=None, windows_job_memory=None):
         self.closed = False
         self.terminal = terminal is not None
         self.master = None
@@ -187,7 +187,8 @@ class Process:
             raise ValueError('owned terminal sessions are unavailable on this host')
         if os.name == "nt":
             from .windows import StdioProcess
-            self.child = StdioProcess(argv, directory, env, terminal=terminal)
+            options = {"job_memory": windows_job_memory} if windows_job_memory is not None else {}
+            self.child = StdioProcess(argv, directory, env, terminal=terminal, **options)
             if directory_guard is not None:
                 try:
                     # Windows can resolve the initial cwd after CreateProcess returns.

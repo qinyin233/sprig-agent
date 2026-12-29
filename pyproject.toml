@@ -43,6 +43,11 @@ classifiers = [
 [project.scripts]
 sprig = "sprig_agent.cli:main"
 
+[project.optional-dependencies]
+pdf = [
+    "pypdfium2>=5.16.1,<6",
+]
+
 # Use setuptools' editable import hook rather than a locale-sensitive source
 # path in .pth (not portable from Python 3.13 to Windows Python 3.11).
 [tool.setuptools.package-dir]
@@ -54,5 +59,6 @@ where = ["src"]
 
 [dependency-groups]
 dev = [
+    "pypdfium2>=5.16.1,<6",
     "trustme>=1.2.1",
 ]

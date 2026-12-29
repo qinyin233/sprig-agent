@@ -393,7 +393,7 @@ def check_command_launcher(executable):
 
 class StdioProcess:
     """Launch into a kill-on-close job before any child instruction executes."""
-    def __init__(self, argv, directory, env, *, console=False, terminal=None):
+    def __init__(self, argv, directory, env, *, console=False, terminal=None, job_memory=None):
         if console and terminal is not None:
             raise ValueError('inherited console and pseudoconsole are mutually exclusive')
         self.job, self.process = None, None
@@ -426,6 +426,10 @@ class StdioProcess:
             self.job = checked(create_job(None, None))
             limits = ExtendedLimits()
             limits.basic.flags = 0x2000
+            if job_memory is not None:
+                # Include the venv redirector and any descendants in the limit.
+                limits.basic.flags |= 0x200  # JOB_OBJECT_LIMIT_JOB_MEMORY
+                limits.job_memory = job_memory
             checked(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
             names = ('stdin', 'stdout') if terminal is not None else ('stdin', 'stdout', 'stderr')
             for descriptor, name in enumerate(names):

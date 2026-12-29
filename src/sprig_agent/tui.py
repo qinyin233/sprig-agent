@@ -30,6 +30,7 @@ from .config import SHORTCUT_ACTIONS, redact, terminal_text
 from .composer import DraftPastes, MAX_PASTE_BYTES, paste_text
 from .attachments import attachment_argument, attachment_query, selection as file_selection
 from .mentions import DraftFiles, file_label, mention_query, range_query
+from .pdf_inputs import parse_pdf_command, pdf_query
 from .model_selection import ModelSwitch
 from .model_probe import probe_model
 from .conversation_fork import ConversationFork, timeline_page, turn_catalog
@@ -379,7 +380,7 @@ class SprigApp(App[int]):
     """
 
     def __init__(self, config, task=None, session_dir=None, save_session=None, resume=None, provider=None, change_dir=None, files=(),
-                 model_selection=None, provider_factory=None):
+                 model_selection=None, provider_factory=None, initial_pdf=None):
         super().__init__()
         self.config = config
         self.model_selection = model_selection
@@ -390,6 +391,7 @@ class SprigApp(App[int]):
         self.model_keys = shortcuts.get("recent_models", ())
         self.set_keymap({"sprig." + action: ",".join(keys) for action, keys in shortcuts.items() if keys})
         self.initial_task = task
+        self.initial_pdf = initial_pdf
         self.session_dir = Path(session_dir or Path.home() / ".local/state/sprig-agent/sessions")
         self.session_name = save_session or resume
         self.store = None
@@ -590,9 +592,10 @@ class SprigApp(App[int]):
             self.append("发现已保存的待处理要求；/pending 查看，/pending apply 加入对话，/pending discard 逐次确认丢弃。之后 /continue 才请求模型。\n")
         if self.initial_task:
             if self.recovered_inputs["pending"]:
-                self.query_one("#task", TextArea).load_text(self.initial_task)
+                prefix = self.initial_pdf.command() if self.initial_pdf else ""
+                self.query_one("#task", TextArea).load_text(prefix + self.initial_task)
             else:
-                self.start(self.initial_task)
+                self.start(self.initial_task, context_files=(self.initial_pdf,) if self.initial_pdf else ())
 
     def refresh_plan(self):
         if not self._ui_ready or self._unmounted or not self.is_running:
@@ -1628,6 +1631,11 @@ class SprigApp(App[int]):
                     return
                 if command in {"/resolve", "/add"} and kind != "command" and value.startswith("--"):
                     value = "-- " + value
+                if command and command.split(" ", 1)[0] == "/pdf" and kind != "command":
+                    if not value.casefold().endswith(".pdf") or " -- " in value or value.startswith("-"):
+                        self.notify("请选择名称有效的 PDF 文件", severity="warning")
+                        return
+                    value += " -- "
                 editor.load_text((value if kind == "command" else command + " " + value) + (" " if kind == "command" else ""))
                 editor.move_cursor(editor.document.end)
                 editor.focus()
@@ -1887,10 +1895,10 @@ class SprigApp(App[int]):
             self.screen.focus_next()
             return
         command, separator, query = text.partition(" ")
-        if separator and command in {"/add", "/ref", "/resolve"}:
-            if command == "/add":
+        if separator and (command in {"/add", "/ref", "/resolve"} or command == "/pdf" and " -- " not in query):
+            if command in {"/add", "/pdf"}:
                 try:
-                    prefix, query, _ = attachment_query(query)
+                    prefix, query, _ = (pdf_query if command == "/pdf" else attachment_query)(query)
                 except ValueError as error:
                     self.reject_input(str(error))
                     return
@@ -1963,6 +1971,16 @@ class SprigApp(App[int]):
             return
         if not event.literal and command.startswith("//"):
             task = command[1:]  # A literal task starting with a slash.
+        elif not event.literal and command_name == ["/pdf"]:
+            if event.files:
+                self.reject_input("PDF 需要单独提交，请移除其他文件。")
+                return
+            try:
+                pdf, task = parse_pdf_command(command)
+            except ValueError as error:
+                self.reject_input(str(error))
+                return
+            event.files = (pdf,)
         elif (not event.literal or event.scoped_work) and command_name == ["/goal"]:
             self.slash_command(command, submission=event)
             return
@@ -2003,7 +2021,8 @@ class SprigApp(App[int]):
         else:
             previous = self._draft_submission
             latest_user = next((message for message in reversed(self.messages or []) if user_request(message)), {})
-            retry = previous is not None and previous[2] == task and latest_user.get("content") == redact(task, self.config.secrets)
+            retry = (command_name != ["/pdf"] and previous is not None and previous[2] == task
+                     and latest_user.get("content") == redact(task, self.config.secrets))
             self._draft_submission = (event.editor.id, event.draft, task)
             self.start(None if retry else task, context_files=event.files, preflight=event.preflight or templated)
 
@@ -2438,6 +2457,8 @@ class SprigApp(App[int]):
                         "/lsp code_actions SERVER PATH 行 列 [结束行 结束列]；/lsp apply_code_action ID（新批准选择并逐文件审阅）\n"
                         "/continue /new /files /add 文件路径 /ref 文件路径 /unref 文件路径 /refs [clear]\n"
                         "/add --tail 30 日志路径 或 /add --lines 5 10 文件路径；只在本轮使用请按 @关键词#-30 加 Tab。\n"
+                        "/pdf 文件.pdf -- 问题  逐次批准，首个请求发送整份原件，可能包含隐藏内容。\n"
+                        "/pdf --pages 2 3 文件.pdf -- 问题  单独批准本地渲染，再核对页码发送图片。\n"
                         "/checks [目录] 查看项目检查建议；启动时用 --use-check ID 选择\n"
                         "/verify [需求名称 检查编号 ...] 逐次批准并运行所选固定检查\n"
                         "/repro [偏移] 看失败消息号；show、source、run、report 消息号；export 消息号 路径\n"
@@ -2988,8 +3009,10 @@ class SprigApp(App[int]):
             self._lifecycle_lock.release()
 
 
-def run_tui(config, task=None, session_dir=None, save_session=None, resume=None, change_dir=None, show_metrics=False, files=(), model_selection=None):
-    app = SprigApp(config, task, session_dir, save_session, resume, change_dir=change_dir, files=files, model_selection=model_selection)
+def run_tui(config, task=None, session_dir=None, save_session=None, resume=None, change_dir=None, show_metrics=False, files=(),
+            model_selection=None, initial_pdf=None):
+    app = SprigApp(config, task, session_dir, save_session, resume, change_dir=change_dir, files=files,
+                   model_selection=model_selection, initial_pdf=initial_pdf)
     try:
         return app.run() or 0
     finally:
