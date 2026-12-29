@@ -10,7 +10,7 @@ from .config import redact
 from .context_folding import MAX_GROUP_CALLS, inspection_rows
 from .check_repro import hide_check_paths, model_check_message
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
-from .message_origin import ORIGIN, user_request
+from .message_origin import INVESTIGATION_KEY, ORIGIN, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
 from .requirement_edits import EDIT_SCOPE
@@ -111,7 +111,7 @@ def public_message(row):
     from .image_inputs import IMAGE_KEY
     result = {key: value for key, value in row.items()
               if key not in {"native_state", "reasoning_content", "sprig_input_id", IMAGE_KEY, CHECK_KEY, EDIT_SCOPE,
-                             EDIT_IDS, GOAL_KEY}}
+                             EDIT_IDS, GOAL_KEY, INVESTIGATION_KEY}}
     if IMAGE_KEY in row:
         result[IMAGE_KEY] = [{key: value for key, value in image.items() if key != "data"} for image in row[IMAGE_KEY]]
         result["image_pixels_omitted"] = True

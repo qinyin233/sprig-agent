@@ -629,6 +629,18 @@ class SprigApp(App[int]):
         panel.display = bool(rows)
 
     def investigation_command(self, text):
+        from .investigation_command import command
+        try:
+            action = command(self.config, text)
+        except ValueError as error:
+            self.reject_input(self.safe(error))
+            return False
+        if action:
+            if self.busy or self.has_pending_requirements():
+                self.reject_input("请等待当前操作结束并先处理待发送要求，再发起或分享调查。")
+                return False
+            self.start(local=action)
+            return True
         words = text.split()
         board = self.agent.investigations
         if len(words) == 1 and self.busy:
@@ -1134,7 +1146,7 @@ class SprigApp(App[int]):
         status, message = 0, "完成"
         preserve_history = local and local[0] in {
             "conversation-revise", "model-catalog-refresh", "change-review", "conflict-review", "requirement-board",
-            "model-probe", "check-repro", "history-search", "investigation-history", "turn-list"}
+            "model-probe", "check-repro", "history-search", "investigation-history", "investigate", "investigation-share", "turn-list"}
         try:
             if local:
                 name, arguments = local
@@ -1296,6 +1308,24 @@ class SprigApp(App[int]):
                     self.messages, result = self.agent.update_references(messages=self.messages, **arguments)
                 elif name == "summary":
                     result = self.agent.summarize(self.messages, **arguments)
+                elif name == "investigate":
+                    from .investigation_command import run
+                    self.messages, rows = run(self.agent, self.messages, arguments)
+                    complete = 0
+                    for i, report in enumerate(rows, 1):
+                        if report.get("status") == "complete":
+                            complete += 1
+                            note = " · 已截短" if report["truncated"] else ""
+                            self.emit(self.safe(f"[本地调查 {i}/{len(rows)} · {report['investigation_id']}{note}]\n"
+                                                + report["findings"]))
+                        else:
+                            self.emit(self.safe(f"[调查 {i}/{len(rows)}] " + report.get("error", "未批准或未完成")))
+                    return (0 if complete == len(rows) else 2,
+                            f"调查完成 {complete}/{len(rows)}，未附加到主对话。可用 /investigations share ID 分享。")
+                elif name == "investigation-share":
+                    from .investigation_command import share
+                    self.messages, shared = share(self.agent, self.messages, arguments)
+                    return (0, "调查报告已附加，下次请求时发送。") if shared else (2, "未分享调查报告。")
                 elif name == "investigation-history":
                     from .investigation_history import lookup
                     result = lookup(self.messages, self.tools, arguments)
@@ -1494,7 +1524,7 @@ class SprigApp(App[int]):
         local_only = verification or targeted or self.local_action in {
             "requirement-evidence", "requirement-changes", "requirement-revert", "requirement-board",
             "model-catalog-refresh", "change-review", "conflict-review", "resolve", "model-probe", "check-repro", "check-setup", "history-search",
-            "investigation-history", "turn-list", "turn-restore"}
+            "investigation-history", "investigate", "investigation-share", "turn-list", "turn-restore"}
         if (verification or targeted) and (self._input_inbox.batch(delivery="steer") or self._input_retry or self._input_inbox.blocked):
             status, message = 2, "检查后有新要求或保存待确认；未请求模型，请明确继续或处理 /pending"
         if self._queue_running and self.agent.had_rejected_action and status == 0:
@@ -1905,8 +1935,12 @@ class SprigApp(App[int]):
             return
         command = "" if templated else task.strip()
         command_name = command.split(None, 1)[:1]
-        if command_name == ["/investigations"] and (event.files or event.literal or len(task.splitlines()) != 1):
-            self.reject_input("本地调查指令只接收一行且不附加文件。发送正文可用 //investigations 开头。")
+        if command_name in (["/investigate"], ["/investigations"]):
+            if event.files or event.literal or len(task.splitlines()) != 1:
+                self.reject_input("调查指令只接收一行且不附加文件。发送正文可在指令前再加 /。")
+                return
+            if self.investigation_command(command) is not False and event.editor.text == event.draft:
+                event.editor.load_text("")
             return
         queue_mode = getattr(event, 'queue_paste_mode', None)
         if command_name == ['/queue'] and (not event.literal or queue_mode is not None):
@@ -2322,9 +2356,8 @@ class SprigApp(App[int]):
         argument = argument.strip()
         if text.split(None, 1)[:1] == ["/goal"]:
             return self.goal_command(text[len("/goal"):], submission)
-        if text.split(None, 1)[:1] == ["/investigations"]:
-            self.investigation_command(text)
-            return
+        if text.split(None, 1)[:1] in (["/investigate"], ["/investigations"]):
+            return self.investigation_command(text)
         if text.split(None, 1) and text.split(None, 1)[0] == "/queue":
             command = "/queue"
         if text.split(None, 1)[:1] == ["/requirements"]:
@@ -2385,7 +2418,9 @@ class SprigApp(App[int]):
                         "/help /keys /plan /status /config /models /context /usage /usage limits /cancel /exit\n"
                         "/goal 目标内容 立即开始，/goal 查看，/goal edit 新目标 调整，/goal pause 暂停\n"
                         "/goal resume 继续，/goal done 由你确认完成，/goal clear 解除目标。输入普通文字可中途引导。\n"
+                        "/investigate [--path 目录 | --resume ID] 问题，追加 --also 可并行，单独批准，报告默认保留在本地\n"
                         "/investigations 查看进行中的只读调查，/investigations stop ID 只停止一项\n"
+                        "/investigations share ID 预览并批准后，把报告附加到主对话，下次请求时发送\n"
                         "空闲时 /investigations [list [OFFSET] | show ID | verify ID] 本地列出、查看或复核历史文件版本\n"
                         "/editor 或 Ctrl+G（可信配置的外部编辑器；返回草稿，不自动发送）\n"
                         "/skills（已配置技能摘要） /skill NAME [PATH [OFFSET PAGE_SHA256]]（本地预览，不运行脚本）\n"

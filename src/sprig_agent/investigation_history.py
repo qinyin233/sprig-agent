@@ -5,12 +5,14 @@ import json
 import re
 
 from .config import redact
+from .message_origin import INVESTIGATION_KEY, ORIGIN, application_message, application_origin
 from .tools import ToolError
 
 IDENTITY = re.compile(r"[0-9a-f]{32}")
 MAX_READS = 8
 MISSING = "no complete investigation with that ID in this conversation"
 USAGE = "Use /investigations [list [OFFSET] | show ID | verify ID]. Use at least 8 unique hex digits."
+LOCAL = "Local read-only investigation. Use /investigations to review."
 
 
 def observe(reads, result):
@@ -40,12 +42,56 @@ class Report:
     scope: str
     task: str
     result: dict
+    private: bool = False
 
 
-def _reports(history, check, only=None):
+def local_record(scope, task, result):
+    return {**application_message(LOCAL), INVESTIGATION_KEY: {"scope": scope, "task": task, "result": result}}
+
+
+def validate_record(row):
+    """No model messages or action identifiers are accepted in a private report."""
+    if (set(row) != {"role", "content", ORIGIN, INVESTIGATION_KEY} or not application_origin(row)
+            or row["content"] != LOCAL):
+        raise ValueError("invalid investigation origin")
+    data = row[INVESTIGATION_KEY]
+    if not isinstance(data, dict) or set(data) != {"scope", "task", "result"}:
+        raise ValueError("invalid investigation data")
+    scope, task, result = data["scope"], data["task"], data["result"]
+    if (not isinstance(scope, str) or not 1 <= len(scope.encode()) <= 4096 or "\0" in scope
+            or not isinstance(task, str) or not task.strip() or "\0" in task or len(task.encode()) > 2048
+            or not isinstance(result, dict)
+            or set(result) - {"approved", "status", "model_calls", "investigation_id", "findings", "truncated", "source_reads"}
+            or result.get("approved") is not True or result.get("status") != "complete"
+            or not isinstance(result.get("investigation_id"), str) or not IDENTITY.fullmatch(result["investigation_id"])
+            or type(result.get("model_calls")) is not int or not 1 <= result["model_calls"] <= 3
+            or type(result.get("truncated")) is not bool
+            or not isinstance(result.get("findings"), str) or not result["findings"].strip()
+            or len(result["findings"]) > 4096):
+        raise ValueError("invalid investigation report")
+    reads = result.get("source_reads", [])
+    if (not isinstance(reads, list) or len(reads) > MAX_READS or not all(map(_valid_read, reads))
+            or len(json.dumps(result, ensure_ascii=False).encode()) > 4096):
+        raise ValueError("invalid investigation receipts")
+    return Report(scope, task, result, True)
+
+
+def _reports(history, check, only=None, *, include_private=True):
     reports, calls, invalid = {}, {}, set()
     for row in history or ():
         check()
+        if INVESTIGATION_KEY in row:
+            calls = {}
+            if include_private:
+                entry = validate_record(row)
+                key = entry.result["investigation_id"]
+                if (only is None or key == only) and key not in invalid:
+                    before = reports.pop(key, None)
+                    if before and (before.scope != entry.scope or before.task != entry.task):
+                        invalid.add(key)
+                    else:
+                        reports[key] = entry
+            continue
         if row["role"] != "tool":
             calls = {call["id"]: call["function"]["arguments"] for call in row.get("tool_calls", ())
                      if call["function"]["name"] == "explore"} if row["role"] == "assistant" else {}
@@ -82,13 +128,23 @@ def _reports(history, check, only=None):
     return reports
 
 
-def previous_report(parent, identity):
-    """Only a completed tool result can establish a scope for a fresh approval."""
-    previous = _reports(parent._current_history, parent._check_cancelled, identity).get(identity)
+def previous_report(parent, identity, *, include_private=False):
+    """Model-initiated continuation cannot retrieve the user's private reports."""
+    previous = _reports(parent._current_history, parent._check_cancelled, identity,
+                        include_private=include_private).get(identity)
     if previous is None:
         raise ToolError(MISSING)
+    check_visibility(parent.tools, previous)
     return previous.scope, {"original_task": previous.task, "findings": previous.result["findings"],
                             "truncated": previous.result.get("truncated") is not False}
+
+
+def select_report(history, check, prefix):
+    if isinstance(prefix, str) and re.fullmatch(r"[0-9a-f]{8,32}", prefix):
+        selected = [entry for key, entry in _reports(history, check).items() if key.startswith(prefix)]
+        if len(selected) == 1:
+            return selected[0]
+    raise ValueError("Use a unique completed investigation ID from /investigations list.")
 
 
 def _valid_read(item):
@@ -101,7 +157,23 @@ def _valid_read(item):
                     and 1 <= pair[0] <= pair[1] for pair in lines))
 
 
-def _verify(tools, report):
+def check_visibility(tools, report):
+    """Re-check source paths without reading file bodies or creating edit handles."""
+    try:
+        scope = tools._parts(report.scope)
+        reads = report.result.get("source_reads", [])
+        if not isinstance(reads, list) or len(reads) > MAX_READS or not all(map(_valid_read, reads)):
+            raise ValueError
+        for item in reads:
+            tools._require_tool("read_file")
+            parts = tools._parts(item["path"])
+            if len(parts) <= len(scope) or parts[:len(scope)] != scope:
+                raise ValueError
+    except (ToolError, OSError, ValueError):
+        raise ValueError("Investigation sources are no longer available under the current policy.") from None
+
+
+def verify(tools, report):
     reads = report.result.get("source_reads", [])
     if not isinstance(reads, list) or len(reads) > MAX_READS or not all(map(_valid_read, reads)):
         raise ValueError("Invalid investigation source records.")
@@ -133,8 +205,8 @@ def lookup(history, tools, arguments):
     def fits(data):
         return len(json.dumps(redact(data, config.secrets), ensure_ascii=False).encode()) <= limit
 
-    reports = _reports(history, tools._check_cancelled)
     if not arguments or arguments[0] == "list":
+        reports = _reports(history, tools._check_cancelled)
         if len(arguments) > 2 or len(arguments) == 2 and not re.fullmatch("[0-9]{1,8}", arguments[1]):
             raise ValueError(USAGE)
         offset = int(arguments[1]) if len(arguments) == 2 else 0
@@ -144,6 +216,8 @@ def lookup(history, tools, arguments):
             entry = reports[identity]
             reads = entry.result.get("source_reads")
             item = {"id": identity, "reads": len(reads) if isinstance(reads, list) else 0}
+            if entry.private:
+                item["private"] = True
             task = redact(entry.task, config.secrets)
             labeled = {**item, "task": task[:80] + ("…" if len(task) > 80 else "")}
             if fits({"reports": [*entries, labeled], "next_offset": index + 1}):
@@ -157,10 +231,8 @@ def lookup(history, tools, arguments):
         result = {"reports": entries, "next_offset": next_offset if next_offset < len(ids) else None}
     elif (len(arguments) == 2 and arguments[0] in {"show", "verify"}
           and re.fullmatch(r"[0-9a-f]{8,32}", arguments[1])):
-        matches = [report for key, report in reports.items() if key.startswith(arguments[1])]
-        if len(matches) != 1:
-            raise ValueError("Use a unique completed investigation ID from /investigations list.")
-        result = _verify(tools, matches[0]) if arguments[0] == "verify" else matches[0].result
+        report = select_report(history, tools._check_cancelled, arguments[1])
+        result = verify(tools, report) if arguments[0] == "verify" else report.result
     else:
         raise ValueError(USAGE)
     if not fits(result):

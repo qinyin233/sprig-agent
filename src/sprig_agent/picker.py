@@ -133,7 +133,10 @@ class PickerScreen(ModalScreen[tuple[str, str | tuple[str, ...]] | None]):
         self.query_one("#picker-options", OptionList).clear_options()
         if self.commands:
             query = query.removeprefix("/").strip().casefold()
-            available = {**COMMANDS, **{row.name: "任务模板：" + row.description for row in self.app.config.prompt_templates}}
+            # Keep legacy aliases discoverable without invalidating same-named user templates.
+            available = {**COMMANDS, "investigate": "逐项批准只读调查，--path 目录，--also 并行，--resume 续查",
+                         "investigations": "查看或停止调查，verify 复核文件，share 附加到主对话",
+                         **{row.name: "任务模板：" + row.description for row in self.app.config.prompt_templates}}
             choices = [("/" + name, "/" + name + "  " + text) for name, text in available.items() if query in name] if self.local_choices is None else [
                 (key, label) for key, label in self.local_choices if query in label.casefold()]
             limited = len(choices) > 20

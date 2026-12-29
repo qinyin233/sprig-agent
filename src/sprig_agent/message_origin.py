@@ -3,6 +3,7 @@ from .input_inbox import INPUT_ID
 from .requirements import REQUIREMENT_KEY
 
 ORIGIN = "sprig_origin"
+INVESTIGATION_KEY = "sprig_investigation"
 
 
 def application_origin(message):

@@ -56,7 +56,7 @@ from .tools import schema as tool_schema
 from .edit_batch import path_key
 from .line_patch import patch_format_hint
 from .attachments import snapshots as file_snapshots, snapshot_message
-from .message_origin import ORIGIN, application_message, application_origin
+from .message_origin import INVESTIGATION_KEY, ORIGIN, application_message, application_origin
 from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_frame as requirement_frame,
                            state as requirement_state)
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
@@ -1156,7 +1156,8 @@ class Agent:
         # Normalize older checkpoints only in the projection, after summary validation.
         recovering_output = _output_notice(messages[-1])
         messages = [dict(messages[0]), *(_request_row(row) for row in messages[1:]
-                                         if REQUIREMENT_KEY not in row and not goals.local_record(row))]
+                                         if REQUIREMENT_KEY not in row and INVESTIGATION_KEY not in row
+                                         and not goals.local_record(row))]
         if recovering_output:
             direction = ("Give concise findings or identify the missing evidence." if self.config.read_only else
                          "Propose a single focused next action or answer briefly.")

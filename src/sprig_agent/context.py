@@ -19,7 +19,7 @@ from .search import (MAX_RANGE_LINES, MAX_READ_RANGES, normalize_read_ranges, ra
 from .session import application_check
 from .input_inbox import INPUT_ID
 from .image_inputs import IMAGE_KEY, wire_content
-from .message_origin import ORIGIN, application_origin, user_request
+from .message_origin import INVESTIGATION_KEY, ORIGIN, application_origin, user_request
 from .requirements import REQUIREMENT_KEY
 from .requirement_checks import CHECK_KEY
 from .check_repro import (OBSERVATION_KEY, absolute_check_paths, check_command, mask_check_paths,
@@ -37,7 +37,7 @@ LOG_READ_RESERVE = 4096
 _OMITTED_READ = "Past read omitted; reread source. Full history saved."
 RUN_NOTICE = "sprig_run_notice"
 _LOCAL_FIELDS = {ORIGIN, "sprig_check", INPUT_ID, REQUIREMENT_KEY, CHECK_KEY, EDIT_SCOPE, OBSERVATION_KEY, RUN_NOTICE,
-                 EDIT_IDS, GOAL_KEY}
+                 EDIT_IDS, GOAL_KEY, INVESTIGATION_KEY}
 
 
 def provider_messages(config, messages, *, check_cancelled=None):
@@ -54,7 +54,7 @@ def provider_messages(config, messages, *, check_cancelled=None):
                 raise ValueError("invalid runtime budget notice")
             notice = message[RUN_NOTICE]
         application_origin(message)  # Validate before dropping delivery identities/metadata.
-        if local_record(message):
+        if local_record(message) or INVESTIGATION_KEY in message:
             index += 1
             continue
         if IMAGE_KEY in message and any(key in message for key in (INPUT_ID, "sprig_check")):

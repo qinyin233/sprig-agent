@@ -22,7 +22,7 @@ from .summary import summary_state
 from .command_logs import log_state
 from .input_inbox import INPUT_ID, UserInput, InputChanged, delivered_inputs, input_state, remaining_inputs, input_revision
 from .image_inputs import IMAGE_KEY, images
-from .message_origin import ORIGIN, application_origin
+from .message_origin import INVESTIGATION_KEY, ORIGIN, application_origin
 from .requirements import REQUIREMENT_KEY, change as requirement_change
 from .requirement_checks import CHECK_KEY, marker as check_marker
 from .check_repro import OBSERVATION_KEY, validate_observation
@@ -126,6 +126,12 @@ def validate_history(messages):
             raise SessionError(str(error)) from None
         if not isinstance(role, str):
             raise SessionError("invalid session role")
+        if INVESTIGATION_KEY in message:
+            from .investigation_history import validate_record
+            try:
+                validate_record(message)
+            except (ValueError, TypeError, RecursionError):
+                raise SessionError("invalid private investigation record") from None
         if EDIT_IDS in message and role != "tool":
             raise SessionError("local edit receipt requires a tool result")
         if GOAL_KEY in message and (role != "user" or set(message) - {"role", "content", ORIGIN, GOAL_KEY}):
@@ -195,6 +201,8 @@ def validate_history(messages):
             row = {"role": role, "content": content}
             if is_application:
                 row[ORIGIN] = "application"
+            if INVESTIGATION_KEY in message:
+                row[INVESTIGATION_KEY] = message[INVESTIGATION_KEY]
             if GOAL_KEY in message:
                 row[GOAL_KEY] = message[GOAL_KEY]
             if receipt is not None:

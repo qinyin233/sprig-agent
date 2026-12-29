@@ -9,6 +9,34 @@
 explore = true
 ```
 
+## 从终端直接调查
+
+在 TUI 或 chat 输入下面任意一行，按 Enter。第一行只需启用 `explore`。第二行还需 `explore_parallelism = 2` 或更大。
+
+```text
+/investigate --path src --requests 2 请求重试在哪里决定？请给出文件和行号
+/investigate --path client 谁设置了超时？ --also --path server 何时结束长连接？
+```
+
+1. 每项单独展示问题、目录、模型和请求上限。全部审批结束才发出请求。拒绝一项不会为它发请求。直接调查省去主模型分派和总结，使用原有会话用量限额。每项默认最多三次请求，`--requests 1` 只有一次回答机会，没有源码读取轮次。
+2. 每个调查只接收自己的问题、配置的项目规则和获批范围内的只读结果。使用工作区相对目录和 `/`，目录带空格时用双引号。省略目录表示工作区根目录。每个问题最多 2048 个 UTF-8 字节，独立的 `--also` 分隔问题。问题以选项开头时先写 `--`。整条指令用一行，不接受附加文件。若已有同名提示模板，模板优先，可改用 `/investigations run`。
+3. TUI 用 `/investigations` 看进度，`/investigations stop ID` 停一项。输入新的引导会中止还在等待的直接调查。引导保留在待处理列表，明确继续后再交给主对话。已经发出的请求仍会计入用量。
+
+直接调查完成后保留有界报告、原问题、目录和可用的源码指纹，不保留子任务对话。若启用了会话保存，报告随会话保存在本地，未加密。主模型的普通请求、自动摘要、`read_history` 和模型发起的续查都看不到私有报告正文。运行调查本身会向当前模型服务发送获批的调查内容。
+
+用 `/investigations list` 找到报告 ID。下列示例用 `1234abcd` 代表至少八位、在会话里唯一的 ID 前缀。
+
+```text
+/investigations show 1234abcd
+/investigations verify 1234abcd
+/investigate --resume 1234abcd 检查刚才提到的超时分支是否会重试
+/investigations share 1234abcd
+```
+
+续查沿用原目录并重新申请批准。分享会展示即将附加的完整内容和文件版本对比。批准后，报告以不可信数据附加到主对话，下次请求时才发送。版本相同只能说明记录的源码指纹匹配，无法确认报告结论。没有读取指纹的报告也可能包含不准确的引用。分享期间检测到文件对比结果变化、来源被隐私规则隐藏或会话切换时会停止。更新过的报告仍需单独分享。
+
+## 由主模型分派调查
+
 模型提议时，审批界面显示调查任务、工作区相对目录、当前模型与服务地址，以及最多 1–3 次额外请求。每次请求的截止时间取当前设置和 60 秒中较小者。默认每次运行最多弹出一次调查审批，拒绝后消耗 0 次子任务请求。`[tools] explore = false` 可以禁用此工具。
 
 子任务使用当前模型和协议，带上调查描述和已有的项目规则。规则包括配置指定的文件，以及启用自动发现时的祖先和调查目录 `AGENTS.md`。普通源码读取从审批时打开的目录句柄开始，遵守工作区隐私规则和工具禁用。子任务可使用文本 `read_file`、`list_files`、`glob`、`grep` 和 `project_map`。最后一次请求只生成调查报告，读取源码需要至少两次请求的额度。
@@ -25,7 +53,7 @@ explore = true
 explore_parallelism = 2
 ```
 
-可以直接提出“分别只读调查 client 的重试和 server 的超时，比较两边的截止时间”。模型需要在同一响应中提出两个独立的 `explore` 调用，不混合其他操作。一次运行只允许一批调查。是否发起调查仍由模型提议。
+也可以直接提出“分别只读调查 client 的重试和 server 的超时，比较两边的截止时间”。此时模型需要在同一响应中提出两个独立的 `explore` 调用，不混合其他操作。一次运行只允许一批调查。在这种方式下由模型决定是否提议调查，成功的报告会返回主对话。
 
 1. 按提议顺序逐个批准。看到第二个弹窗时，第一个调查尚未发送模型请求。拒绝某个目录不会给它发请求，已批准的其他目录可以继续。超出并发上限或同一批复用相同调查标识时，整批跳过。
 2. 各个调查使用独立的只读上下文。每一轮只让网络请求并行，目录复查、本地工具、审批和会话保存均由原线程执行。每轮等已发出的请求结束，再处理结果并准备下一轮。慢请求会影响下一轮的启动时间。
@@ -50,6 +78,7 @@ explore_parallelism = 2
 
 ```shell
 uv run --locked python -m unittest tests.test_parallel_exploration tests.test_usage_groups tests.test_exploration -v
+uv run --locked python -m unittest tests.test_user_investigation tests.test_user_investigation_ui -v
 uv run --locked python -I -B scripts/benchmark-exploration.py
 ```
 

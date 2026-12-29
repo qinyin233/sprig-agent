@@ -1,7 +1,7 @@
 """A fresh, approved and bounded workspace investigation."""
 
 from collections.abc import Generator
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 import json
@@ -198,24 +198,26 @@ def _minimum(arguments):
     return min(2, count) if type(count) is int and 1 <= count <= MAX_REQUESTS else 0
 
 
-def batch_error(parent, requests):
+def batch_error(parent, requests, *, direct=False):
     """Do not silently start a subset when a batch cannot afford a reporting turn."""
-    if len(requests) > parent.config.explore_parallelism or parent._step >= parent.config.max_steps:
+    if len(requests) > parent.config.explore_parallelism or not direct and parent._step >= parent.config.max_steps:
         return "Too many investigations or no remaining parent response. No investigations started."
     followups = [args["resume"] for _, args, _ in requests if isinstance(args.get("resume"), str)]
     if len(followups) != len(set(followups)):
         return "Use each investigation ID only once per batch. No investigations started."
     limits = parent.session_limits()
     cap = limits.get("max_session_requests")
-    if cap is not None and (cap["remaining"] or 0) < sum(_minimum(args) for _, args, _ in requests) + 1:
+    if cap is not None and (cap["remaining"] or 0) < sum(_minimum(args) for _, args, _ in requests) + int(not direct):
+        if direct:
+            return "Session requests insufficient for this investigation batch."
         return "Session requests insufficient for the investigation batch and a parent response."
     return None
 
 
-def explore_batch(parent, requests, wire_budget, steering_before):
+def explore_batch(parent, requests, wire_budget, steering_before, *, direct=False):
     """One approved group per run. Approvals and results follow the proposed order."""
     total = len(requests)
-    if not 2 <= total <= parent.config.explore_parallelism or parent._explore_used:
+    if not (1 if direct else 2) <= total <= parent.config.explore_parallelism or parent._explore_used:
         raise ValueError("unexpected investigation batch")
     config, tools, owner = parent.config, parent.tools, parent.tools._conversation_version
     items = []
@@ -225,7 +227,7 @@ def explore_batch(parent, requests, wire_budget, steering_before):
         for index, (_, args, _) in enumerate(requests):
             parent._check_cancelled()
             parent.emit(f"[tool] explore {index + 1}/{total}")
-            with parent._tool_activity("explore") as activity:
+            with (nullcontext() if direct else parent._tool_activity("explore")) as activity:
                 item = Investigation(activity=activity, label=f"{index + 1}/{total}")
                 items.append(item)
                 if parent._new_steering(steering_before):
@@ -236,7 +238,8 @@ def explore_batch(parent, requests, wire_budget, steering_before):
                     continue
                 remaining = reserved + sum(minimum[index + 1:])
                 item.flow = group.enter_context(closing(_investigate(
-                    parent, args, wire_budget, batch=item, reserved=remaining, steering_before=steering_before)))
+                    parent, args, wire_budget, batch=item, reserved=remaining, steering_before=steering_before,
+                    direct=direct)))
                 item.advance()
                 if item.turn is not None:
                     reserved += item.reserved
@@ -244,7 +247,7 @@ def explore_batch(parent, requests, wire_budget, steering_before):
     return items
 
 
-def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, steering_before=None):
+def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, steering_before=None, direct=False):
     tools, config = parent.tools, parent.config
     if (not isinstance(tools, Tools) or not parent._running or not available(config)
             or not any(row["function"]["name"] == "explore" for row in parent._offered_schemas)):
@@ -266,9 +269,8 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
     if any(not row["remaining"] for row in limits.values()):
         return {"error": "session limit reached or usage unavailable; no exploration request sent"}
     if "max_session_requests" in limits:
-        # Keep one attempt for the parent to read the report. A multi-step
-        # investigation needs at least one tool turn and one reporting turn.
-        room = limits["max_session_requests"]["remaining"] - 1 - reserved
+        # A user-requested report ends here. Model delegation needs a parent follow-up.
+        room = limits["max_session_requests"]["remaining"] - int(not direct) - reserved
         if room < min(2, requests):
             return {"error": "session requests insufficient for exploration and a parent response"}
         requests = min(requests, room)
@@ -277,7 +279,7 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
     try:
         if identity is not None:
             try:
-                path, prior = previous_report(parent, identity)
+                path, prior = previous_report(parent, identity, include_private=direct)
             except (ToolError, ValueError, RecursionError):
                 return {"error": "no complete investigation with that ID in this conversation"}
         if len(task.encode("utf-8")) > 2048:
@@ -291,7 +293,7 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
             control = parent.investigations.prepare(batch.label if batch else "1/1", requests)
             try:
                 result = yield from _run(parent, redact(task, config.secrets), parts, directory, chain, requests,
-                                         report_id, prior, wire_budget, batch, steering_before, control)
+                                         report_id, prior, wire_budget, batch, steering_before, control, direct)
             finally:
                 stopped = control.close()
             if stopped:
@@ -304,11 +306,16 @@ def _investigate(parent, arguments, wire_budget, *, batch=None, reserved=0, stee
         return {"error": "exploration directory, task or request is unavailable"}
 
 
-def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget, batch, steering_before, control):
+def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_budget, batch, steering_before, control,
+         direct):
 
     tools, config = parent.tools, parent.config
     version = tools._conversation_version
     scope = "/".join(parts) or "."
+    # A fresh task has no file data until after approval. A continuation
+    # already has historical findings whose sources passed the current policy.
+    policy = tools.policy.patterns if prior is not None else None
+    secrets = frozenset(config.secrets)
 
     def check():
         parent._check_cancelled()
@@ -317,12 +324,16 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
         if parent._new_steering(steering_before):
             raise Steered
         if (parent.config is not config or parent.tools is not tools or tools.config is not config
-                or tools._conversation_version != version):
+                or tools._conversation_version != version or frozenset(config.secrets) != secrets):
             raise ToolError("exploration owner or policy changed")
 
     def check_scope():
+        nonlocal policy
         check()
         tools._parts(scope)
+        if policy is not None and tools.policy.patterns != policy:
+            raise ToolError("exploration privacy rules changed")
+        policy = tools.policy.patterns
         with tools._command_directory(parts, chain):
             pass
 
@@ -361,6 +372,9 @@ def _run(parent, task, parts, directory, chain, requests, identity, prior, wire_
                    f"Task: {json.dumps(task, ensure_ascii=False)}")
     if previous:
         description += f"\nContinue investigation {identity}.\n{previous}"
+    if direct:
+        description += ("\nDirect request. The task and report stay in local session history. "
+                        "Only an explicit share can attach the report to the main conversation.")
     if batch is not None:
         description += f"\nInvestigation {batch.label}. Each task requires its own approval before dispatch."
     if not tools.request_approval(redact(description, config.secrets)):
