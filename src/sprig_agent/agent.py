@@ -2922,6 +2922,21 @@ class Agent:
             self._event("finished", outcome, reason=self._stop_reason)
             return messages, result
 
+    def _accept_after_tools(self, messages, seen_ids, *, early=False):
+        self._check_cancelled()
+        if self._steer(messages) or self._job_notices(messages):
+            return "steered"
+        if early:
+            self.emit("[acceptance] Offering fresh final checks without another model request.")
+        return self._verify(messages, seen_ids)
+
+    def _can_skip_wrap_up(self, messages):
+        # Explicit scoped work can require more than the fixed checks.
+        return (self.config.finish_on_checks and self.edit_check_status == "passed"
+                and not self._goal_run and not self.had_rejected_action
+                and not any(row["text"] is not None for row in requirement_state(messages).values())
+                and all(item["status"] == "completed" for item in self.plan_snapshot()["plan"]))
+
     def _run(self, task=None, messages=None, *, retry=None):
         self.baseline_status = "not_run"
         self.edit_check_status = "not_run"
@@ -3306,11 +3321,9 @@ class Agent:
                 checked_current_edits = (only_passed_checks and last_edit_end is not None and not any(
                     row["role"] == "user" and not application_origin(row) for row in messages[last_edit_end:]))
                 if edited or checked_current_edits:
-                    self._check_cancelled()
-                    if not self._steer(messages) and not self._job_notices(messages):
-                        status = self._verify(messages, seen_ids)
-                        if status in {"passed", "blocked", "incomplete"}:
-                            return messages, status == "passed"
+                    status = self._accept_after_tools(messages, seen_ids)
+                    if status in {"passed", "blocked", "incomplete"}:
+                        return messages, status == "passed"
                     continue
             if self.config.check_after_edit and edited and not batch_steered and isinstance(self.tools, Tools) and self.tools.jobs.unsettled():
                 self.edit_check_status = "deferred"
@@ -3327,6 +3340,10 @@ class Agent:
                     raise
                 if self.edit_check_status in {"blocked", "incomplete"}:
                     return messages, False
+                if batch_completed and self._can_skip_wrap_up(messages):
+                    status = self._accept_after_tools(messages, seen_ids, early=True)
+                    if status in {"passed", "blocked", "incomplete"}:
+                        return messages, status == "passed"
         self.emit("Maximum model steps reached; stopped. Last tool results are available in the session if saving is enabled.")
         self._stop_reason = "step_limit"
         return messages, False

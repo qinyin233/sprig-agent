@@ -270,6 +270,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "request_usage": config.request_usage, "max_steps": config.max_steps,
                   "check_before_task": config.check_before_task, "baseline_status": agent.baseline_status,
                   "check_after_edit": config.check_after_edit, "preserve_reasoning": config.preserve_reasoning,
+                  "finish_on_checks": config.finish_on_checks,
                   "recover_output_limit": config.recover_output_limit,
                   "max_output_recoveries": config.max_output_recoveries,
                   "focus_after_inspections": config.focus_after_inspections,

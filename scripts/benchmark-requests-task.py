@@ -125,6 +125,7 @@ def main():
     parser.add_argument("--request-interval", type=float, default=0)
     parser.add_argument("--check-before-task", action="store_true")
     parser.add_argument("--check-after-edit", action="store_true")
+    parser.add_argument("--finish-on-checks", action="store_true", help="offer fresh full acceptance after passing edit checks")
     parser.add_argument("--preserve-reasoning", action="store_true")
     parser.add_argument("--check-history-format", choices=("tool_calls", "observations"), default="tool_calls")
     parser.add_argument("--stream", action="store_true")
@@ -152,6 +153,8 @@ def main():
             parser.error("--independent-post-check requires --run")
         if args.recover_output_limit and (not args.run or args.client != "sprig"):
             parser.error("--recover-output-limit requires --run --client sprig")
+        if args.finish_on_checks and not (args.run and args.client == "sprig" and args.check_after_edit):
+            parser.error("--finish-on-checks requires --run --client sprig --check-after-edit")
         if args.max_output_recoveries is not None and not (args.recover_output_limit and args.check_after_edit):
             parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.model_commands is not None and (not args.run or args.client != "sprig"):
@@ -200,6 +203,8 @@ def main():
                 options["fast"] = True
             if args.fast_after_seconds:
                 options["fast_after_seconds"] = args.fast_after_seconds
+            if args.finish_on_checks:
+                options["finish_on_checks"] = True
             if args.model_commands is not None:
                 options["model_commands"] = args.model_commands
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)

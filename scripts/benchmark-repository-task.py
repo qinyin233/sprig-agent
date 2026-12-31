@@ -141,6 +141,7 @@ def main():
     parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS, help="explicit effort for compatible Sprig models")
     parser.add_argument("--check-before-task", action="store_true", help="run fixed baseline checks with fresh approval before the normal model loop")
     parser.add_argument("--check-after-edit", action="store_true", help="propose a fresh fixed check after a successful edit batch")
+    parser.add_argument("--finish-on-checks", action="store_true", help="offer fresh full acceptance after passing edit checks")
     parser.add_argument("--max-context-bytes", type=int, default=131072)
     parser.add_argument("--request-interval", type=float, default=0, help="0-60 seconds between backend starts; no automatic retry")
     parser.add_argument("--request-timeout", type=float, default=30, help="backend timeout in seconds (0 < value <= 120)")
@@ -197,6 +198,8 @@ def main():
             parser.error("--independent-post-check requires --run")
         if args.request_usage and not args.stream:
             parser.error("--request-usage requires --stream")
+        if args.finish_on_checks and not args.check_after_edit:
+            parser.error("--finish-on-checks requires --check-after-edit")
         if args.max_output_recoveries is not None and not (args.recover_output_limit and args.check_after_edit):
             parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.report and (args.report.exists() or args.report.is_symlink() or not args.report.parent.is_dir()):
@@ -248,6 +251,7 @@ def main():
                 options.update(wire_api=args.wire_api, fast=args.fast, reasoning_effort=args.reasoning_effort,
                                fast_after_seconds=args.fast_after_seconds,
                                check_after_edit=args.check_after_edit,
+                               finish_on_checks=args.finish_on_checks,
                                stream=args.stream, request_usage=args.request_usage,
                                preserve_reasoning=args.preserve_reasoning, compact_context=args.compact_context,
                                deduplicate_reads=args.deduplicate_reads, stable_prefix=args.stable_prefix,

@@ -139,6 +139,11 @@
           "default": false,
           "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
         },
+        "finish_on_checks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Offer fresh final acceptance directly after passing edit checks. Requires check_after_edit and fixed checks."
+        },
         "python_binding_guard": {
           "type": "boolean",
           "default": false,
@@ -1661,6 +1666,11 @@
                 "type": "boolean",
                 "default": false,
                 "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."
+              },
+              "finish_on_checks": {
+                "type": "boolean",
+                "default": false,
+                "description": "Offer fresh final acceptance directly after passing edit checks. Requires check_after_edit and fixed checks."
               },
               "python_binding_guard": {
                 "type": "boolean",

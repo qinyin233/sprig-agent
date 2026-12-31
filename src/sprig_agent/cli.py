@@ -773,6 +773,8 @@ def main(argv=None):
                         help="propose fixed --check commands before every task/continue/resume; fresh approval required; final checks still run")
     parser.add_argument("--check-after-edit", action=argparse.BooleanOptionalAction, default=None,
                         help="propose fixed checks after successful file-edit batches; fresh approval and final acceptance still required")
+    parser.add_argument("--finish-on-checks", action=argparse.BooleanOptionalAction, default=None,
+                        help="offer independent final acceptance directly after passing edit checks, without another model turn. Requires --check-after-edit")
     parser.add_argument("--focus-after-inspections", type=int, metavar="N",
                         help="highlight verified source ranges once after N successful "
                              "inspection rounds (0 disables, default 0)")
@@ -892,7 +894,7 @@ def main(argv=None):
                 options["model"] = "model-catalog"
         if args.use_check:
             inspection, _ = settings.resolve({**options, "checks": [], "check_before_task": False,
-                                               "check_after_edit": False}, os.environ)
+                                               "check_after_edit": False, "finish_on_checks": False}, os.environ)
             with closing(Tools(inspection, lambda _: False)) as inspector:
                 options["checks"] = check_setup.select(inspector, args.use_check)
         config, details = settings.resolve(options, os.environ)

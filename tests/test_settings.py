@@ -137,6 +137,27 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("attachment-scan-bytes", error)
 
+    def test_finish_on_checks_requires_trusted_explicit_opt_in_and_edit_checks(self):
+        self.write('provider="local"\n[providers.local]\nmodel="fixture"\n'
+                   '[agent]\nchecks=[["python","-V"]]\ncheck_after_edit=true\n'
+                   '[profiles.repair.agent]\nfinish_on_checks=true\n')
+        settings = load_settings(self.path)
+        ordinary, _ = self.resolve(settings)
+        self.assertNotIn("finish_on_checks", ordinary.binding())
+        repair, info = self.resolve(settings, profile="repair")
+        self.assertIs(repair.binding()["finish_on_checks"], True)
+        self.assertIs(public_config(repair, info)["agent"]["finish_on_checks"], True)
+        with self.assertRaises(ValueError):
+            replace(repair, check_after_edit=False)
+        with self.assertRaises(ValueError):
+            replace(repair, finish_on_checks=1)
+        with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.finish_on_checks"):
+            settings.with_project(self.write("[agent]\nfinish_on_checks=true", self.root / "project.toml"))
+        for flag, expected in (("--finish-on-checks", True), ("--no-finish-on-checks", False)):
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "repair", flag, "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertIs(json.loads(body)["agent"]["finish_on_checks"], expected)
+
     def test_fast_after_is_trusted_local_policy_with_cli_override(self):
         self.write(TEMPLATE + "\n[providers.agnes.generation]\nfast_after_seconds=120\n"
                    "\n[profiles.quiet.generation]\nfast_after_seconds=0\n")

@@ -209,6 +209,7 @@ class Config:
     model_catalog: tuple = field(default=(), repr=False, compare=False)
     check_before_task: bool = False
     check_after_edit: bool = False
+    finish_on_checks: bool = field(default=False, kw_only=True)
     instruction_files: tuple = ()
     response_language: str | None = None
     tui_keybindings: tuple = ()
@@ -451,6 +452,8 @@ class Config:
             raise ValueError("check-before-task must be a boolean and requires fixed acceptance checks")
         if type(self.check_after_edit) is not bool or (self.check_after_edit and not self.checks):
             raise ValueError("check-after-edit must be a boolean and requires fixed acceptance checks")
+        if type(self.finish_on_checks) is not bool or (self.finish_on_checks and not self.check_after_edit):
+            raise ValueError("finish-on-checks must be a boolean and requires check-after-edit and fixed acceptance checks")
         for argv in self.checks:
             if (not isinstance(argv, tuple) or not argv or len(argv) > 256
                     or any(not isinstance(arg, str) or "\0" in arg for arg in argv) or not argv[0]
@@ -729,6 +732,8 @@ class Config:
             binding["check_before_task"] = True
         if self.check_after_edit:
             binding["check_after_edit"] = True
+        if self.finish_on_checks:
+            binding["finish_on_checks"] = True
         if self.read_only:
             binding["read_only"] = True
         if self.inherit_env:

@@ -25,7 +25,7 @@ TOPICS = {
     "tools": ("Commands and tool access",
               "disable-tool inherit-env web model-commands background background-timeout command-log-dir"),
     "checks": ("Verification and edit guards",
-               "check use-check check-file check-source no-check-sources check-before-task check-after-edit "
+               "check use-check check-file check-source no-check-sources check-before-task check-after-edit finish-on-checks "
                "check-history-format verify suggest-checks syntax-guard python-binding-guard"),
     "sessions": ("Sessions and local change backups",
                  "save-session resume list-sessions session-usage delete-session prune-sessions session-dir "

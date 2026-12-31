@@ -255,6 +255,7 @@ sprig [TASK] [--workdir PATH] [--file RELATIVE_PATH ...] [--model MODEL] [--base
 | `--verify` | [仅运行固定检查](docs/manual-verification.md)，不需要模型凭据，不调用模型或保存对话；chat/TUI 内使用 `/verify` |
 | `--check-before-task` | 可选的任务前基线；要求非空 `checks`，每条命令仍需新批准 |
 | `--check-after-edit` | 可选的[编辑后固定检查](docs/edit-checks.md)；每批文件编辑后反馈结果，不增加模型请求预算，不替代最终验收 |
+| `--finish-on-checks` | 当固定检查覆盖全部任务时，在编辑后检查通过后[直接申请独立终验](docs/edit-checks.md#通过后直接申请终验)，可省去一次模型总结请求 |
 | `--check-source PATH` | [在检查失败时附带源码](docs/manual-verification.md#在检查失败时附带源码)。可重复指定文件或以 `/` 结尾的目录。默认关闭，`--no-check-sources` 关闭配置中的选择 |
 | `--save-session NAME` | 显式启用会话保存 |
 | `--resume NAME` | 继续已保存会话。有[保留的目标](docs/goals.md)且没给新任务时只显示状态，使用 `--chat --resume NAME` 后可明确输入 `/goal resume` |

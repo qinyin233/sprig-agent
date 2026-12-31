@@ -61,6 +61,8 @@ def configuration_schema():
         "check_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
                                "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
         "syntax_guard": {**boolean, "default": False, "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."},
+        "finish_on_checks": {**boolean, "default": False,
+                             "description": "Offer fresh final acceptance directly after passing edit checks. Requires check_after_edit and fixed checks."},
         "python_binding_guard": {**boolean, "default": False,
                                  "description": "Check removed Python bindings with unresolved runtime uses and extra receivers in statically known bound calls. Trusted user or profile setting."},
         "focus_after_inspections": {**integer(0, 100), "default": 0,

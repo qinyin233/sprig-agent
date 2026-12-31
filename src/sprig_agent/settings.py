@@ -23,7 +23,7 @@ AGENT_DEFAULTS = {
     "compact_context": False, "request_usage": False, "project_instructions": True,
     "max_tokens": None, "thinking": False, "checks": (), "check_files": (),
     "check_before_task": False, "check_after_edit": False, "check_source_paths": (), "syntax_guard": False,
-    "python_binding_guard": False,
+    "python_binding_guard": False, "finish_on_checks": False,
     "recover_output_limit": False, "max_output_recoveries": 1,
     "focus_after_inspections": 0,
     "recover_context_budget": False, "max_recovery_summaries": 1,
@@ -67,6 +67,7 @@ thinking = false # omit Sprig's thinking preset; server-default reasoning is unc
 # checks = [["uv", "run", "python", "-m", "unittest", "discover", "-s", "tests", "-q"]]
 # check_before_task = true # requires checks; each command still asks approval
 # check_after_edit = true # fixed checks after file edit batches; final checks still run
+# finish_on_checks = true # offer final acceptance immediately after passing edit checks
 # syntax_guard = true # reject new parser errors before proposing a write for approval
 # python_binding_guard = true # reject removed top-level Python bindings still used at runtime
 # check_source_paths = ["src/", "tests/test_api.py"] # send excerpts at failed check locations under these paths
@@ -292,7 +293,7 @@ def _validate_layer(layer, directory):
         entry = _table(layer.get(name, {}), fields, name)
         if name == "tools" and any(type(value) is not bool for value in entry.values()):
             raise ValueError("tool settings must be booleans")
-    for name in ("check_before_task", "check_after_edit"):
+    for name in ("check_before_task", "check_after_edit", "finish_on_checks"):
         if name in layer.get("agent", {}) and type(layer["agent"][name]) is not bool:
             raise ValueError("agent " + name + " must be a boolean")
     execution = layer.get("execution", {})
@@ -338,10 +339,14 @@ def _validate_layer(layer, directory):
                 if not separate["checks"]:
                     separate["check_before_task"] = False
                     separate["check_after_edit"] = False
+                if not separate["check_after_edit"]:
+                    separate["finish_on_checks"] = False
                 Config(directory, "configuration-validation", **separate)
         if not values["checks"]:
             values["check_before_task"] = False
             values["check_after_edit"] = False
+        if not values["check_after_edit"]:
+            values["finish_on_checks"] = False
         Config(directory, "configuration-validation", **values)
     except (OSError, ValueError, TypeError):
         raise ValueError("invalid agent/generation/runtime setting; check types, bounds and incompatible options (values withheld)") from None
@@ -377,7 +382,7 @@ def _validate(data, directory, *, project=False):
         for name in ("task_map_bytes", "task_source_bytes", "deduplicate_reads", "stable_prefix", "attachment_scan_bytes"):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
-        for name in ("recover_output_limit", "max_output_recoveries", "recover_context_budget", "max_recovery_summaries",
+        for name in ("finish_on_checks", "recover_output_limit", "max_output_recoveries", "recover_context_budget", "max_recovery_summaries",
                      "check_source_paths", "syntax_guard", "python_binding_guard", "focus_after_inspections", *LIMIT_FIELDS):
             if name in data.get("agent", {}):
                 raise ValueError("project configuration cannot set agent." + name)

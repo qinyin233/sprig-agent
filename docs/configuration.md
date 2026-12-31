@@ -103,6 +103,8 @@ uv run --locked sprig --tui --preset coding --max-steps 8 --focus-after-inspecti
 
 `[agent].check_after_edit=true` 可在模型一次工具响应中的文件编辑完成后运行同一组固定检查；默认关闭，要求非空 `checks`。CLI 用 `--check-after-edit` / `--no-check-after-edit` 覆盖。它让失败证据在模型宣布完成前进入正常循环，每条命令仍需新批准；最后一次模型请求后也不增加请求预算。阶段检查通过不能替代最终验收，详见[编辑后检查](edit-checks.md)。
 
+固定检查能覆盖整个任务时，可在个人配置或 profile 里设置 `[agent].finish_on_checks=true`，或传 `--finish-on-checks`。要求已设置 `check_after_edit=true` 和固定检查。编辑后检查通过时，可省去一次模型总结，直接申请[独立终验](edit-checks.md#通过后直接申请终验)。项目配置不能设置此项。
+
 任务中，模型可以用 `run_check(index)` 按配置顺序请求一项固定检查，编号从 1 开始。批准界面显示实际 argv 和工作目录，模型只提供编号。工具定义按请求预留空间决定是否提供。执行结果用于本轮调试，任务结束时仍独立提议验收。可通过 `[tools].run_check=false` 或 `--disable-tool run_check` 关闭模型入口。
 
 可信用户或 profile 可设 `[agent].check_source_paths = ["src/", "tests/test_api.py"]`，允许模型在下一次请求里直接看到[固定检查失败位置的源码](manual-verification.md#在检查失败时附带源码)。默认列表为空。文件路径只选单个文件，目录必须以 `/` 结尾。可重复的 `--check-source PATH` 会替换配置中的列表，`--no-check-sources` 清空本次选择。选择范围绑定到会话。受限项目层不能设置该项。

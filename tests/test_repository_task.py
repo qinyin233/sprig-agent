@@ -64,7 +64,7 @@ class RepositoryTaskTests(unittest.TestCase):
         argv = ["repository-task", "--run", "--fixture", "unused", "--request-timeout", "120",
                 "--command-timeout", "60", "--request-deadline", "180", "--max-steps", "12",
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
-                "--check-before-task", "--check-after-edit", "--compact-context", "--syntax-guard",
+                "--check-before-task", "--check-after-edit", "--finish-on-checks", "--compact-context", "--syntax-guard",
                 "--model-commands", "checks-only", "--max-output-recoveries", "2",
                 "--focus-after-inspections", "3", "--fast", "--task-source-bytes", "8192",
                 "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
@@ -84,7 +84,7 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual(options["task_source_bytes"], 8192)
             self.assertEqual(options["model_commands"], "checks-only")
             self.assertEqual(options["max_output_recoveries"], 2)
-            for flag in ("stream", "request_usage", "check_before_task", "check_after_edit", "fast",
+            for flag in ("stream", "request_usage", "check_before_task", "check_after_edit", "finish_on_checks", "fast",
                          "compact_context", "preserve_reasoning", "recover_output_limit", "syntax_guard"):
                 self.assertIs(options[flag], True)
             self.assertEqual(options["focus_after_inspections"], 3)
@@ -97,6 +97,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[1]["fast_after_seconds"], 120)
                 self.assertIs(run.call_args.args[1]["fast"], False)
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
+                      ["--finish-on-checks"], ["--client", "mini", "--check-after-edit", "--finish-on-checks"],
                       ["--task-source-bytes", "512"], ["--client", "opencode", "--task-source-bytes", "2048"],
                       ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
                       ["--fast-after-seconds", "-1"], ["--fast-after-seconds", "86401"],

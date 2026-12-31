@@ -115,6 +115,111 @@ class EditChecksTests(unittest.TestCase):
         self.assertIn("REPAIR_REQUIRED", str(history))
         self.assertEqual(validate_history(history), history)
 
+    def test_finish_on_checks_saves_the_wrap_up_call_only_after_fresh_acceptance(self):
+        target = self.root / "value.txt"
+        check = (sys.executable, "-I", "-B", "-c",
+                 "from pathlib import Path; assert Path('value.txt').read_bytes() == b'good'")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, streamed=streamed):
+                    target.write_bytes(b"bad")
+                    edit_call = ("fix", "edit_file", {"path": "value.txt", "old": "bad", "new": "good"})
+                    captured, approvals = [], []
+                    replies = [answer(protocol, streamed, calls=[edit_call])]
+                    with backend(protocol, replies, captured, stream=streamed) as url:
+                        config = replace(self.base, base_url=url, proxy="direct", wire_api=protocol, stream=streamed,
+                                         checks=(check,), check_files=("value.txt",), check_after_edit=True,
+                                         finish_on_checks=True, max_steps=8)
+                        with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
+                            agent = self.agent(config, Provider(config), tools)
+                            history, complete = agent.run("Fix the value")
+                    self.assertTrue(complete)
+                    self.assertEqual(len(captured), 1)
+                    self.assertEqual(len(approvals), 3)
+                    self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                     ["edit-check", "acceptance"])
+                    self.assertEqual(agent.verification_state, "current")
+                    self.assertEqual(agent.runtime_snapshot()["outcome"], "passed")
+                    self.assertEqual(target.read_bytes(), b"good")
+                    # Compare the same edit and acceptance with the default wrap-up.
+                    target.write_bytes(b"bad")
+                    captured.clear()
+                    approvals.clear()
+                    control = [answer(protocol, streamed, calls=[edit_call]), answer(protocol, streamed, text="Done")]
+                    with backend(protocol, control, captured, stream=streamed) as url:
+                        config = replace(config, base_url=url, finish_on_checks=False)
+                        with closing(Tools(config, lambda text: approvals.append(text) or True)) as tools:
+                            baseline = self.agent(config, Provider(config), tools)
+                            normal, completed = baseline.run("Fix the value")
+                    self.assertTrue(completed)
+                    self.assertEqual((len(captured), len(approvals)), (2, 3))
+                    self.assertEqual([row["sprig_check"] for row in normal if "sprig_check" in row],
+                                     ["edit-check", "acceptance"])
+                    self.assertEqual(target.read_bytes(), b"good")
+
+    def test_finish_on_checks_keeps_failed_acceptance_repairable_and_rejection_final(self):
+        config = replace(self.base, check_after_edit=True, finish_on_checks=True, max_steps=5)
+        for final in ({"approved": False}, {**PASS, "interrupted": True}, {**PASS, "returncode": 1}):
+            with self.subTest(final=final):
+                provider, tools = Mock(), Mock()
+                provider.complete.side_effect = [response(edit("first", "bad", "ok")),
+                                                 response(edit("second", "ok", "good"))]
+                tools.execute.side_effect = [EDITED, PASS, final, EDITED, PASS, PASS]
+                history, complete = self.agent(config, provider, tools).run("Repair")
+                repaired = final.get("returncode") == 1
+                self.assertEqual(complete, repaired)
+                self.assertEqual(provider.complete.call_count, 2 if repaired else 1)
+                self.assertEqual(tools.execute.call_count, 6 if repaired else 3)
+                self.assertEqual(validate_history(history), history)
+
+    def test_finish_on_checks_passes_late_guidance_to_model_and_avoids_partial_batch(self):
+        config = replace(self.base, check_after_edit=True, finish_on_checks=True)
+        for mode in ("guidance", "partial", "failed", "plan"):
+            with self.subTest(mode=mode):
+                provider, tools = Mock(), Mock()
+                pending = []
+                calls = [edit("first", "bad", "good")]
+                results = [EDITED]
+                if mode == "partial":
+                    calls.append(edit("second", "old", "new", "other.txt"))
+                    results.append({"error": "not found"})
+                results.extend([{**PASS, "returncode": int(mode == "failed")}, PASS])
+                provider.complete.side_effect = [response(*calls), DONE]
+                tools.execute.side_effect = results
+
+                def observe(event):
+                    if mode == "guidance" and event.check == "edit-check" and event.outcome == "passed":
+                        pending.append("Also explain the fix")
+
+                agent = self.agent(config, provider, tools, on_event=observe,
+                                   receive_input=lambda: [pending.pop()] if pending else [])
+                if mode == "plan":
+                    agent.plan_snapshot = lambda: {"plan": [{"status": "pending", "step": "write docs"}]}
+                history, complete = agent.run("Fix")
+                self.assertTrue(complete)
+                self.assertEqual(provider.complete.call_count, 2)
+                if mode == "guidance":
+                    self.assertTrue(any(m.get("content") == "Also explain the fix"
+                                        for m in provider.complete.call_args.args[0]))
+                self.assertEqual(validate_history(history), history)
+
+    def test_finish_on_checks_never_shortens_an_active_goal_or_tracked_requirement(self):
+        config = replace(self.base, check_after_edit=True, finish_on_checks=True)
+        for mode in ("goal", "requirement"):
+            with self.subTest(mode=mode):
+                provider, tools = Mock(), Mock()
+                provider.complete.side_effect = [response(edit("fix", "bad", "good")), DONE]
+                tools.execute.side_effect = [EDITED, PASS, PASS]
+                agent = self.agent(config, provider, tools)
+                if mode == "goal":
+                    history, done = agent.run("Fix and explain", goal="start")
+                else:
+                    history, _ = agent.change_requirement(None, "set docs update the manual")
+                    history, done = agent.run("Fix", history)
+                self.assertTrue(done)
+                self.assertEqual(provider.complete.call_count, 2)
+                self.assertEqual(validate_history(history), history)
+
     def test_final_edit_can_pass_fixed_acceptance_without_another_model_request(self):
         fixture = self.root / "value.txt"
         check = (sys.executable, "-I", "-B", "-c",
