@@ -241,6 +241,7 @@ def complete_stream(protocol, response, on_text, secrets, measurement):
 
 def _messages_stream(events, emit, measurement):
     message, active, fragments, stopped, counts = None, None, [], False, {}
+    parts = {}
     tool_inputs = {}
     for raw in events:
         event = model_json(raw)
@@ -268,13 +269,15 @@ def _messages_stream(events, emit, measurement):
                 block = event.get("content_block")
                 _require(isinstance(block, dict) and block.get("type") in ("text", "tool_use", "thinking", "redacted_thinking"))
                 message["content"].append(copy.deepcopy(block))
-                active, fragments = event["index"], []
+                active, fragments, parts = event["index"], [], {}
                 if block["type"] == "text":
                     emit(block.get("text"))
             elif kind in ("content_block_delta", "content_block_stop"):
                 _require(not stopped and active is not None and type(event.get("index")) is int and event["index"] == active)
                 block = message["content"][active]
                 if kind == "content_block_stop":
+                    for field, values in parts.items():
+                        block[field] = "".join(values)
                     if fragments:
                         _require(block.get("input") == {})
                         # A token-limited stream may close a block with partial JSON.
@@ -290,7 +293,9 @@ def _messages_stream(events, emit, measurement):
                 elif pair in (("text", "text_delta"), ("thinking", "thinking_delta"), ("thinking", "signature_delta")):
                     field = {"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[delta["type"]]
                     text = _text(delta.get(field))
-                    block[field] = _text(block.get(field, "")) + text
+                    if field not in parts:
+                        parts[field] = [_text(block.get(field, ""))]
+                    parts[field].append(text)
                     if field == "text":
                         emit(text)
                 else:

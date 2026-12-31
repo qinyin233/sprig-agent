@@ -118,6 +118,10 @@ recover_output_limit = true
 
 ## 协议、会话和基准
 
+三种协议共用流式事件解码器。遇到完整的 CR、LF 或 CRLF 空行即可处理事件，跨包的 CRLF 只算一次换行。仅有部分工具参数或缺少协议要求的结束标志时，Sprig 不执行工具。响应体限制仍为 2 MiB。
+
+用 `uv run --locked python -I -B scripts/benchmark-stream-latency.py --rounds 11` 可在本地复测长行、短文本增量、工具参数、Messages 文本块和 Responses 最终事件。每项使用固定的内存数据，校验完整结果后报告中位数与第 95 百分位数。结果只计解码时间，不含网络或模型生成。
+
 三种协议分别识别 Chat Completions 的 `finish_reason=length`、Messages 的 `stop_reason=max_tokens`，以及 Responses 的 `status=incomplete` 和 `incomplete_details.reason=max_output_tokens`。[Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Messages](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#max_tokens) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
 选项进入统一的请求编码，因此 `/context`、压缩和 provider 发送前检查都计算它们的实际 JSON 字节。明确选择的 token 上限和思考模式也进入会话绑定；恢复时需传入相同参数，防止无意改变生成配置。未选择选项的旧会话保持原绑定格式。应用的逐次批准、只读、取消和路径限制继续独立执行。

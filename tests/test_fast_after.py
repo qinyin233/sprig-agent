@@ -25,6 +25,9 @@ def elapsed(*milliseconds):
         record = original(measurement)
         if record["attempted"]:
             record["elapsed_ms"] = next(values)
+            # The first delta and the completed request must use the same test clock.
+            if record["first_text_ms"] is not None:
+                record["first_text_ms"] = record["elapsed_ms"] / 2
         return record
 
     return patch.object(RequestMeasurement, "finish", finish)

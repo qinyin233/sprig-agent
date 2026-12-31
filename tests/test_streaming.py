@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.provider import MAX_RESPONSE, Provider, ProviderError
-from sprig_agent.streaming import TextOutput, complete_stream
+from sprig_agent.streaming import TextOutput, complete_stream, events
 
 
 def chunk(delta=None, reason=None):
@@ -38,6 +38,50 @@ class Fragmented(io.BytesIO):
 
 
 class StreamTests(unittest.TestCase):
+    def test_terminal_cr_is_complete_without_an_extra_socket_read(self):
+        class Connected(Fragmented):
+            def read1(self, size):
+                data = super().read1(size)
+                if not data:
+                    raise AssertionError("read past a complete SSE terminator")
+                return data
+
+        raw = sse(chunk({"content": "done"}, "stop")).replace(b"\n", b"\r")
+        for size in (1, 5, 8192):
+            self.assertEqual(complete_stream(Connected(raw, size), None, "")["content"], "done")
+        with self.assertRaises(ProviderError):
+            complete_stream(Fragmented(raw[:-1]), None, "")
+
+    def test_delimiters_across_chunks_never_create_or_combine_events(self):
+        body = (b"\xef\xbb\xbfdata:a\r\ndata: b\r\ndata:\n:ignore\r\n\r\n"
+                b"event: response\rdata:c\r\rdata:d\n\n")
+        for size in range(1, len(body) + 1):
+            parts = events(Fragmented(body, size))
+            self.assertEqual([next(parts) for _ in range(3)], ["a\nb\n", "c", "d"])
+
+    def test_long_unicode_line_and_exact_stream_byte_ceiling(self):
+        text = "样本🙂\t" * 16000
+        raw = sse(chunk({"content": text}, "stop"))
+        padding = b":" + b"x" * (MAX_RESPONSE - len(raw) - 2) + b"\n"
+        self.assertEqual(complete_stream(Fragmented(padding + raw, 521), None, "")["content"], text)
+        with self.assertRaises(ProviderError) as caught:
+            complete_stream(Fragmented(b":" + padding + raw, 521), None, "")
+        self.assertEqual(caught.exception.code, "response_limit")
+
+    def test_many_tool_fragments_keep_each_interleaved_name_and_argument_exact(self):
+        count = 1100
+        start = [{"index": i, "id": str(i), "type": "function",
+                  "function": {"name": "read_", "arguments": '{"path":"'}} for i in (0, 1)]
+        part = chunk({"tool_calls": [{"index": i, "function": {"arguments": value}}
+                                     for i, value in ((1, "🙂"), (0, "字"))]})
+        finish = [{"index": i, "function": {"name": "file", "arguments": '"}'}} for i in (0, 1)]
+        raw = sse(chunk({"tool_calls": start}), *([part] * count), chunk({"tool_calls": finish}, "tool_calls"))
+        result = complete_stream(Fragmented(raw, 97), None, "")
+        for i, value in enumerate(("字", "🙂")):
+            function = result["tool_calls"][i]["function"]
+            self.assertEqual(function["name"], "read_file")
+            self.assertEqual(json.loads(function["arguments"]), {"path": value * count})
+
     def test_unicode_and_every_transport_boundary(self):
         body = sse(chunk({"role": "assistant", "content": "你好"}), chunk({"content": " 🌱"}), chunk(reason="stop"))
         for size in (1, 2, 17, 8192):

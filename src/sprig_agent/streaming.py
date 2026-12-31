@@ -8,9 +8,13 @@ from .provider import (MAX_RESPONSE, MAX_TOOL_CALLS, ProviderError, completion_f
                        is_context_limit, validate_message)
 
 
+_LINE_END = re.compile(rb"\r\n?|\n")
+
+
 def events(response, *, completion_marker="[DONE]"):
     """Read incrementally, including CR/LF, comments and multiline data fields."""
-    buffer, data, total, first = b"", [], 0, True
+    pending, data, total, first = bytearray(), [], 0, True
+    after_cr = False
     while True:
         chunk = response.read1(min(8192, MAX_RESPONSE - total + 1))
         if not chunk:
@@ -18,14 +22,16 @@ def events(response, *, completion_marker="[DONE]"):
         total += len(chunk)
         if total > MAX_RESPONSE:
             raise ProviderError("provider response exceeds 2 MiB", code="response_limit")
-        buffer += chunk
-        while True:
-            boundary = re.search(b"[\r\n]", buffer)
-            if boundary is None or (buffer[boundary.start():] == b"\r"):
-                break
-            end = boundary.start()
-            width = 2 if buffer[end:end + 2] == b"\r\n" else 1
-            line, buffer = buffer[:end], buffer[end + width:]
+        # CR terminates a line immediately, including at the end of a read.
+        # Swallow a split CRLF's LF without waiting for it to dispatch an event.
+        start = 1 if after_cr and chunk.startswith(b"\n") else 0
+        after_cr = chunk.endswith(b"\r")
+        for boundary in _LINE_END.finditer(chunk, start):
+            line = chunk[start:boundary.start()]
+            start = boundary.end()
+            if pending:
+                pending.extend(line)
+                line, pending = pending, bytearray()
             if first:
                 line = line.removeprefix(b"\xef\xbb\xbf")
                 first = False
@@ -37,6 +43,8 @@ def events(response, *, completion_marker="[DONE]"):
                 field, separator, value = line.partition(b":")
                 if field == b"data":
                     data.append(value.removeprefix(b" ") if separator else b"")
+        # Scan only newly read bytes even for a very long JSON line.
+        pending.extend(chunk[start:])
 
 
 class _SecretOutput:
@@ -108,6 +116,8 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
             message = {"role": "assistant", "content": "".join(content) or None}
             if calls:
                 message["tool_calls"] = [calls[index] for index in sorted(calls)]
+                for call in message["tool_calls"]:
+                    call["function"] = {key: "".join(parts) for key, parts in call["function"].items()}
             if refusal:
                 message["refusal"] = "".join(refusal)
             if preserve_reasoning and reasoning_seen:
@@ -183,7 +193,9 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
                         or set(continuation) != {"arguments"}):
                     raise ProviderError("invalid or duplicate streamed tool call index")
             indices.add(index)
-            call = calls.setdefault(index, {"function": {"name": "", "arguments": ""}})
+            if index not in calls:
+                calls[index] = {"function": {"name": [], "arguments": []}}
+            call = calls[index]
             for field in ("id", "type"):
                 value = fragment.get(field)
                 if value is not None:
@@ -198,7 +210,7 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
                 if value is not None:
                     if not isinstance(value, str):
                         raise ProviderError("invalid streamed function fragment")
-                    call["function"][field] += value
+                    call["function"][field].append(value)
         reason = choice.get("finish_reason")
         if on_usage:
             on_usage(chunk.get("usage"))

@@ -221,6 +221,42 @@ class NativeProtocolTests(unittest.TestCase):
                     self.assertEqual(record["usage"]["prompt_tokens"], 9)
                     self.assertEqual(record["usage"]["completion_tokens"], 3)
 
+    def test_native_end_marker_is_complete_at_cr_before_eof(self):
+        for protocol in ("messages", "responses"):
+            data = native(protocol, "hello")
+            raw = sse(stream_events(protocol, data)).replace(b"\r\n", b"\r")
+            for size in (1, 257, 8192):
+                result = complete_stream(protocol, Fragmented(raw, size), None, (), RequestMeasurement(True))
+                self.assertEqual(result, parse_response(protocol, data))
+            with self.assertRaises(ProviderError):
+                complete_stream(protocol, Fragmented(raw[:-1]), None, (), RequestMeasurement(True))
+
+    def test_messages_preserves_initial_text_thinking_and_signatures_with_many_deltas(self):
+        count = 800
+        data = native("messages", "头" + "文" * count)
+        data["content"][0].update(thinking="first" + "思" * count, signature="init" + "s" * count)
+        pieces = stream_events("messages", data)
+        rebuilt = []
+        for event in pieces:
+            kind = event["type"]
+            if kind == "content_block_start":
+                if event["index"] == 0:
+                    event["content_block"].update(thinking="first", signature="init")
+                else:
+                    event["content_block"].update(text="头")
+            if kind == "content_block_delta":
+                continue
+            if kind == "content_block_stop":
+                fields = (("thinking", "思"), ("signature", "s")) if event["index"] == 0 else (("text", "文"),)
+                for _ in range(count):
+                    rebuilt.extend({"type": "content_block_delta", "index": event["index"],
+                                    "delta": {"type": field + "_delta", field: unit}} for field, unit in fields)
+            rebuilt.append(event)
+        visible = []
+        result = complete_stream("messages", Fragmented(sse(rebuilt), 101), visible.append, (), RequestMeasurement(True))
+        self.assertEqual(result, parse_response("messages", data))
+        self.assertEqual("".join(visible), data["content"][1]["text"])
+
     def test_stream_redaction_with_split_credentials(self):
         for protocol in ("messages", "responses"):
             events = stream_events(protocol, native(protocol, self.secret + " safe"))
