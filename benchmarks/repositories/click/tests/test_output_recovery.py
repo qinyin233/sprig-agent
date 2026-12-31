@@ -86,6 +86,13 @@ class ClickOutputRecoveryTests(unittest.TestCase):
 
         self.assertEqual(len(captured), 6 if complete else 5)
         self.assertIn("previous model response exceeded", json.dumps(captured[3]["body"]))
+        followup = json.dumps(captured[4]["body"])
+        self.assertIn("one small complete change", followup)
+        self.assertIn("Visible line ranges by read_id", followup)
+        self.assertNotIn("Batch independent searches", followup)
+        self.assertNotIn("Propose related changes together", followup)
+        if complete:
+            self.assertNotIn("one small complete change", json.dumps(captured[5]["body"]))
         for request in captured:
             self.assertLessEqual(request["bytes"], options["max_context_bytes"])
             self.assertNotIn(marker, json.dumps(request["body"]))

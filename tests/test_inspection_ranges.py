@@ -17,6 +17,7 @@ from sprig_agent.message_origin import application_origin
 from sprig_agent.provider import Provider
 from sprig_agent.session import validate_history
 from sprig_agent.tools import Tools
+from tests.test_generation_options import output_limited
 from tests.test_glob_protocols import answer, values
 from tests.test_multi_patch import offered, tool_result
 from tests.test_native_protocols import backend
@@ -130,6 +131,46 @@ class InspectionRangesTests(unittest.TestCase):
                 self.assertEqual([i for i, r in enumerate(requests) if MARKER in json.dumps(r["body"])], [3])
                 self.assertNotIn(MARKER, json.dumps(history))
                 self.assertEqual(history, validate_history(history))
+
+    def test_inspection_after_cutoff_keeps_verified_ranges_for_one_checked_change(self):
+        def read(line):
+            return f"line{line}", "read_file", {"path": self.target.name, "offset": line, "limit": 1}
+
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.target.write_bytes(ORIGINAL)
+                requests, approvals = [], []
+
+                def propose(data):
+                    observed = next(row for row in values(data)
+                                    if row.get("path") == self.target.name and "before" in row.get("content", ""))
+                    return answer(protocol, stream, calls=[("fix", "edit_lines", {
+                        "path": self.target.name, "read_id": observed["read_id"],
+                        "edits": [{"start_line": 2, "end_line": 2, "lines": ["after"]}]})])
+
+                replies = [answer(protocol, stream, calls=[read(1)]),
+                           output_limited(protocol, stream, ("discard", "edit_file", {
+                               "path": self.target.name, "old": "first", "new": "discarded-proposal"})),
+                           answer(protocol, stream, calls=[read(2), read(5)]),
+                           propose, answer(protocol, stream, text="Checked")]
+                with backend(protocol, replies, requests, stream=stream) as url:
+                    cfg = replace(self.cfg, wire_api=protocol, stream=stream, base_url=url, check_before_task=False,
+                                  focus_after_inspections=2, max_tokens=2048, recover_output_limit=True)
+                    with closing(Tools(cfg, lambda text: approvals.append(text.split()[0]) or True)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Fix the second line")
+                self.assertTrue(done)
+                self.assertEqual(approvals, ["WRITE", "RUN", "RUN"])
+                self.assertEqual(self.target.read_bytes(), ORIGINAL.replace(b"before", b"after"))
+                self.assertEqual([i for i, r in enumerate(requests) if MARKER in json.dumps(r["body"])], [3])
+                body = requests[3]["body"]
+                last = body["input" if protocol == "responses" else "messages"][-1]["content"]
+                note = last[-1]["text"] if protocol == "messages" else last
+                identity = tool_result(history, "line2")["read_id"]
+                self.assertEqual(json.loads(note.split(MARKER)[1]), {identity: [[1, 2], [5, 5]]})
+                self.assertNotIn("Propose related changes together", json.dumps(body))
+                self.assertEqual([i for i, r in enumerate(requests) if "one small complete change" in json.dumps(r)], [3])
+                self.assertNotIn("discarded-proposal", json.dumps([history, requests]))
+                self.assertNotIn(MARKER, json.dumps(history))
 
     def test_foreground_probe_then_three_inspections_index_only_newly_read_lines(self):
         def read(line):

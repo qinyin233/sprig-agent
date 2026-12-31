@@ -55,6 +55,12 @@ recover_output_limit = true
 
 在 Windows 的[本地 HTTP 回归测试](../tests/test_generation_options.py)中，将请求上限设为包含中文长文本的首个只读请求的实际字节数。三个协议分别测试 JSON 和 SSE。[旧版](https://github.com/qinyin233/sprig-agent/commit/444cd756db5f329b702bee7a94e9c42563d33711)的 6 次重试都因提示多占 373 或 376 字节而未发出。修复后 6 次均可发出，请求比首个请求少 71 或 74 字节，任务原文和工具列表完整。[最后一轮编辑测试](../tests/test_final_repair.py)另外核对了新提案的审批和验收。这些用例使用固定响应，不能据此推算真实模型在 Click 上的成绩。
 
+### 截断后先读文件
+
+这一改动在 v0.2.0 发布后加入。以 [Click 对照](live-evaluation-release-20261229.md#为什么两边都是-635642)为例，第 3 次回复被截断，第 4 次回复只查询代码。第 5 次请求仍会提醒模型，如果用户要求修改且现有证据足够，就先提交一个完整的小改动。符合[行号复查条件](work-progress.md)时，Sprig 会在预算内保留已核验的行段和对应的 `read_id`。只读或禁用编辑时，提示改为简短说明发现或缺失的证据。
+
+这条提示只多保留一次。收到新的用户要求，或同一批调用中包含编辑、命令、更新计划等其他操作时，提示即失效。即使第 5 次再次截断，查询也不会增加自动重试机会。可用[本机 HTTP 测试](../tests/test_generation_options.py)、[按行编辑测试](../tests/test_inspection_ranges.py)和[固定回复重放](../benchmarks/repositories/click/tests/test_output_recovery.py)复核。真实模型成绩仍沿用当时的记录。
+
 ## 协议、会话和基准
 
 三种协议分别识别 Chat Completions 的 `finish_reason=length`、Messages 的 `stop_reason=max_tokens`，以及 Responses 的 `status=incomplete` 和 `incomplete_details.reason=max_output_tokens`。[Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [Messages](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#max_tokens) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create)

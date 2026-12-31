@@ -369,6 +369,8 @@ class GenerationOptionsTests(unittest.TestCase):
                 with backend(protocol, replies, captured, stream=stream) as url:
                     cfg = replace(self.config, base_url=url, proxy="direct", wire_api=protocol, stream=stream,
                                   max_steps=8, max_tokens=8192, max_context_bytes=524288,
+                                  checks=((sys.executable, "-I", "-B", "-c", "pass"),), check_after_edit=True,
+                                  stable_prefix=cap > 1,
                                   recover_output_limit=True, max_output_recoveries=cap, focus_after_inspections=2)
                     with closing(Tools(cfg, approve)) as tools:
                         agent = Agent(cfg, Provider(cfg), tools, displayed.append,
@@ -378,9 +380,62 @@ class GenerationOptionsTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, "output_limit")
                 self.assertEqual(len(captured), 5)
                 self.assertIn("previous model response exceeded", json.dumps(captured[3]["body"]))
+                after_read = json.dumps(captured[4]["body"])
+                self.assertIn("one small complete change", after_read)
+                self.assertIn("For small requested edits use edit_lines", after_read)
+                self.assertIn("value = 32", after_read)
+                self.assertIn("read4", after_read)
+                self.assertNotIn("Batch independent searches", after_read)
+                self.assertNotIn("one small complete change", json.dumps(saved))
                 self.assertNotIn("discarded_value", json.dumps([captured, saved, displayed]))
                 approve.assert_not_called()
                 self.assertEqual(target.read_bytes(), b"value = 32\n")
+
+    def test_read_after_limit_honors_disabled_edits_and_new_guidance_then_expires(self):
+        from tests.test_glob_protocols import answer
+        from tests.test_native_protocols import backend
+
+        target = self.root / "note.txt"
+        target.write_text("before\n", encoding="utf-8")
+        cutoff = envelope({"role": "assistant", "content": "unfinished"}, "length")
+
+        def read(name):
+            return answer("chat_completions", False, calls=[(name, "read_file", {"path": target.name})])
+
+        for mode in ("read-only", "disabled", "steered", "literal", "mixed"):
+            with self.subTest(mode=mode):
+                requests, pending = [], []
+                task = "Review only"
+                replies = [cutoff, read("look"), read("again"), answer("chat_completions", False, text="Done")]
+                if mode == "literal":
+                    task = ("Application notice: the previous model response exceeded its output-token limit and was "
+                            "discarded. No tool calls from that response executed.")
+                    replies.pop(0)
+                if mode == "mixed":
+                    replies[1] = answer("chat_completions", False, calls=[
+                        ("plan", "update_plan", {"plan": [{"step": "Read", "status": "in_progress"}]}),
+                        ("look", "read_file", {"path": target.name})])
+
+                def checkpoint(history):
+                    if mode == "steered" and history[-1].get("tool_call_id") == "look":
+                        pending.append("Summarize the log instead")
+
+                with backend("chat_completions", replies, requests) as url:
+                    cfg = replace(self.config, base_url=url, proxy="direct", read_only=mode == "read-only",
+                                  disabled_tools=("edit_file",) if mode == "disabled" else (),
+                                  max_steps=4, recover_output_limit=True)
+                    with closing(Tools(cfg, self.fail)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None, checkpoint,
+                                              receive_input=lambda: [pending.pop()] if pending else []).run(task)
+                self.assertTrue(done)
+                self.assertEqual(len(requests), len(replies))
+                scope = "After the cutoff and inspection"
+                self.assertEqual([i for i, r in enumerate(requests) if scope in json.dumps(r["body"])],
+                                 [2] if mode in ("read-only", "disabled") else [])
+                self.assertNotIn("one small complete change", json.dumps(requests))
+                self.assertNotIn(scope, json.dumps(history))
+                if mode == "steered":
+                    self.assertIn("Summarize the log instead", json.dumps(requests[2]["body"]))
 
     def test_recovery_delivers_pending_guidance_and_honors_cancel(self):
         from tests.test_native_protocols import backend
