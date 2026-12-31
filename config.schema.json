@@ -216,6 +216,10 @@
         "thinking": {
           "type": "boolean"
         },
+        "fast": {
+          "type": "boolean",
+          "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+        },
         "temperature": {
           "type": "number",
           "minimum": 0,
@@ -1275,6 +1279,10 @@
               "thinking": {
                 "type": "boolean"
               },
+              "fast": {
+                "type": "boolean",
+                "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+              },
               "temperature": {
                 "type": "number",
                 "minimum": 0,
@@ -1372,6 +1380,10 @@
                     },
                     "thinking": {
                       "type": "boolean"
+                    },
+                    "fast": {
+                      "type": "boolean",
+                      "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
                     },
                     "temperature": {
                       "type": "number",
@@ -1691,6 +1703,10 @@
               },
               "thinking": {
                 "type": "boolean"
+              },
+              "fast": {
+                "type": "boolean",
+                "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
               },
               "temperature": {
                 "type": "number",

@@ -45,6 +45,7 @@ id = "deepseek-flash"
 
 [providers.USTC.models.fast.generation]
 max_tokens = 2048
+# fast = true # only on compatible models. Requests thinking.type=disabled for Chat Completions
 
 [providers.USTC.models.qwen]
 id = "qwen3.8-chat" # availability depends on your account; use --list-models

@@ -40,13 +40,14 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(editor.text, "不要发送")
 
     async def test_small_readonly_header_preserves_safety_and_bounds_long_labels(self):
-        self.config = replace(self.config, read_only=True, model="模型" * 90,
+        self.config = replace(self.config, read_only=True, fast=True, model="模型" * 90,
                               base_url="https://" + "a" * 60 + ".example/v1")
         app = self.app(ui.ScriptedProvider([]))
         async with app.run_test(size=(48, 18)):
             lines = app._context_label().splitlines()
             self.assertEqual(len(lines), 2)
             self.assertTrue(all(cell_len(line) <= 46 for line in lines))
+            self.assertIn("快速", lines[0])
             self.assertIn("只读模式", lines[1])
             self.assertIn("已禁用", app.transcript)
             self.assertNotIn("命令没有沙箱", app.transcript)

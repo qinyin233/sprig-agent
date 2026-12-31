@@ -8,7 +8,7 @@ TOPICS = {
                "init-config doctor show-config config no-config project-config config-schema profile "
                "list-prompts list-skills list-mcp"),
     "models": ("Providers, generation and streaming",
-               "provider models list-models probe-model model wire-api base-url proxy stream thinking "
+               "provider models list-models probe-model model wire-api base-url proxy stream thinking fast "
                "preserve-reasoning temperature top-p seed reasoning-effort token-limit-field max-tokens"),
     "files": ("Files, PDF and project instructions",
               "file file-range file-tail pdf pdf-pages reference-file reference-budget-fallback "

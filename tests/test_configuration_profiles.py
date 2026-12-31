@@ -204,6 +204,31 @@ focus_input=["f3"]
         with self.assertRaisesRegex(ValueError, "conflicting"):
             self.resolve(load_settings(conflicting))
 
+    def test_fast_is_scoped_to_selected_model_and_overridable_from_profile_and_cli(self):
+        self.write('''provider = "local"
+[providers.local]
+base_url = "http://localhost/v1"
+model = "quick"
+[providers.local.models.quick]
+id = "fixture"
+[providers.local.models.quick.generation]
+fast = true
+[profiles.careful.generation]
+fast = false
+thinking = true
+''')
+        settings = load_settings(self.path)
+        model, _ = self.resolve(settings)
+        self.assertEqual(model.generation_options(), {"thinking": {"type": "disabled"}})
+        other, _ = self.resolve(settings, model="other")
+        self.assertEqual(other.generation_options(), {})
+        careful, _ = self.resolve(settings, profile="careful")
+        self.assertEqual(careful.generation_options(), {"chat_template_kwargs": {"enable_thinking": True}})
+        for flags, expected in ((["--no-fast"], {}), (["--fast"], {"thinking": {"type": "disabled"}})):
+            status, out, err = self.invoke(["--config", str(self.path), "--show-config", *flags])
+            self.assertEqual(status, 0, err)
+            self.assertEqual(json.loads(out)["generation"], expected)
+
     def test_profile_alias_generation_precedence_and_raw_id_selection(self):
         self.write('''provider="x"
 profile="review"

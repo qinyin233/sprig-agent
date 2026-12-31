@@ -22,6 +22,7 @@ uv run --locked sprig --tui --workdir .
 | 不记得命令名 | 输入 `/撤销` 再按 Tab 搜索，选中后只补全。输入 `/help 换模型` 直接查看说明，`/help all` 查看完整用法 |
 | 浏览长回复 | 上翻暂停跟随，Ctrl+F [查找已显示的文字](docs/tui-reading.md)，Alt+End 回到底部。Ctrl+B 展开或收起侧栏 |
 | 用一组常用设置开始编码 | `uv run --locked sprig --tui --preset coding` 开启[语法保护、上下文优化和截断恢复](docs/configuration.md#编码预设)。若已配置固定验收命令，还会在编辑后询问是否运行 |
+| 减少模型长时间思考 | 在支持显式关闭推理的模型上加 [`--fast`](docs/model-generation.md#快速模式)。TUI 标题显示“快速”，审批和验收照常进行 |
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
 | 让模型首轮看到相关定义 | 启动时加 [`--task-map-bytes 2048`](docs/task-map.md#首轮地图)，会向提供商发送部分路径、声明名和行号，默认关闭 |
 | 编辑前拦住新引入的语法错误 | 启动时加 [`--syntax-guard`](docs/edit-syntax.md#写入前语法保护)，仍需审核通过检查的差异 |
@@ -153,7 +154,7 @@ uv run --locked sprig --workdir /path/to/repo-task --tui
 
 不带参数时进入全屏 TUI，默认流式输出。启动器使用 `uv run --locked --managed-python` 运行项目环境；未设置密钥环境变量时，会提示隐藏输入。模型和地址已有预设，密钥只进入当前进程环境，退出后恢复原环境，不写入 `.env`、源码、配置文件或会话。脚本遵循本机 PowerShell 执行策略。
 
-`--max-tokens 2048` 可请求限制每次模型输出；`--thinking` 可显式请求同一 Flash 模型的思考模式，默认不启用。参数、恢复规则与验证范围见[模型输出与思考配置](docs/model-generation.md)。
+`--max-tokens 2048` 可请求限制每次模型输出。模型默认采用服务端的推理策略。`--thinking` 请求思考预设，`--fast` 请求关闭推理。两种预设都需要服务端支持。参数、恢复规则与验证范围见[模型输出与思考配置](docs/model-generation.md)。
 
 ## 开始使用
 

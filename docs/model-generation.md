@@ -12,7 +12,38 @@
 
 这些预设需要提供商和模型支持。`thinking=false` 或 `--no-thinking` 只取消预设，不发送关闭字段，也不清除显式配置的 `extra_body`；不能据此认定服务端思考已关闭。默认请求保留服务自己的策略，不按模型名称猜测参数，不因拒绝参数而自动重试或更换模型。
 
-要显式关闭思考，按服务文档配置实际字段。例如，[DeepSeek 官方文档](https://api-docs.deepseek.com/guides/thinking_mode/)给出 Chat Completions 的 `thinking.type=disabled`。仅在你的提供商确认遵循这一格式时，给相应提供商添加：
+## 快速模式
+
+如果长时间等不到首段文字，或者一轮工具提案频繁耗尽输出上限，可以在支持关闭推理的服务上试用 `--fast`。例如，已经配置 `USTC` 提供商的用户可运行
+
+```sh
+uv run --locked sprig --tui --preset coding --provider USTC --model deepseek-flash-2 --fast
+```
+
+TUI 标题中的“快速”表示 Sprig 已选用关闭推理的预设。网关是否执行该参数取决于服务。短任务可能主要耗时在网络和排队，复杂修改可能需要更多推理。对比时要看完整任务耗时和独立检查结果。快速模式保持原模型、输出上限、超时、审批和验收规则。
+
+| 协议 | `--fast` 发送的字段 |
+| --- | --- |
+| 兼容 [DeepSeek 关闭思考格式](https://api-docs.deepseek.com/guides/thinking_mode/)的 Chat Completions、Messages | `"thinking": {"type": "disabled"}` |
+| 支持 [none 推理强度](https://developers.openai.com/api/docs/guides/reasoning)的 Responses | `"reasoning": {"effort": "none"}` |
+
+用 `--show-config` 可在请求前查看 `generation`。有些 Chat Completions 模型只支持 `--reasoning-effort none`，请按服务说明选择一项。配置了 `thinking=true`、`reasoning_effort` 或在 `extra_body` 指定思考开关或推理强度时，冲突会在调用前报错。若只继承了 `thinking=true`，可同时传 `--no-thinking --fast`。服务端拒绝字段时不会自动删除参数重试。
+
+经常使用时，建议只给支持该格式的模型设置别名。在已有的 `config.toml` 中添加
+
+```toml
+[providers.USTC.models.quick]
+id = "deepseek-flash-2"
+
+[providers.USTC.models.quick.generation]
+fast = true
+```
+
+启动时传 `--provider USTC --model quick`，也可从 TUI 的 `/model` 选择已配置的别名。传 `--no-fast` 可临时取消该预设。保存的会话会核对生成设置，变更设置后请新开会话。旧配置和未选择快速模式的请求保持原样。
+
+### 手动配置提供商字段
+
+若使用自定义参数，可以直接指定服务支持的格式。例如，对支持上述 Chat Completions 字段的服务，也可单独配置
 
 ```toml
 [providers.YOUR_PROVIDER.generation]

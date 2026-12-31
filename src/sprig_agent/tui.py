@@ -552,7 +552,7 @@ class SprigApp(App[int]):
             if self.config.command_sandbox != "off":
                 policy += " · " + self.config.command_sandbox
         space = max(28, (width or self.size.width) - 2)
-        heading = "Sprig  ·  "
+        heading = "Sprig 快速  ·  " if self.config.fast else "Sprig  ·  "
         separator = "  ·  "
         room = space - cell_len(heading + separator)
         host = self.safe(self.config.base_url)

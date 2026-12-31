@@ -41,6 +41,8 @@ api_key_env = "AGNES_API_KEY"
 # retry_attempts = 2 # optional extra transient HTTP attempts; default 0, may incur usage
 # Instead of api_key_env, api_key = "your-key" is supported in this private file.
 # Environment references are recommended; never commit a key.
+# For compatible models only, add fast = true in the provider's generation table
+# to request thinking.type=disabled (Chat or Messages) or reasoning.effort=none (Responses).
 
 [agent]
 stream = true

@@ -548,7 +548,7 @@ class BenchmarkTests(unittest.TestCase):
                 return {"role": "assistant", "content": "Nothing changed"}
 
         output = io.StringIO()
-        with patch.object(sys, "argv", ["benchmark-tasks", "--run", "--case", "py-interval", "--max-steps", "1"]), \
+        with patch.object(sys, "argv", ["benchmark-tasks", "--run", "--case", "py-interval", "--max-steps", "1", "--fast"]), \
                 patch.dict(os.environ, {"SPRIG_API_KEY": "fake-secret"}), \
                 patch.object(sys.stdin, "isatty", return_value=True), \
                 patch.object(sys.stdout, "isatty", return_value=True), \
@@ -561,6 +561,7 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 1)
         report = json.loads(output.getvalue())
         self.assertEqual(report["outcome"], "not_completed")
+        self.assertEqual(report["generation_options"]["thinking"], {"type": "disabled"})
         self.assertEqual(len(report["driver_sha256"]), 64)
         self.assertEqual(report["approvals"]["rejected"], 1)
         self.assertNotIn("fake-secret", output.getvalue())

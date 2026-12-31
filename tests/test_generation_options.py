@@ -131,6 +131,57 @@ class GenerationOptionsTests(unittest.TestCase):
                 self.assertEqual(config.binding()["extra_body"], {"thinking": {"type": "disabled"}})
         self.assertEqual(replace(self.config, thinking=False).generation_options(), {})
 
+    def test_fast_is_explicit_on_all_three_wires_and_respects_exact_body_budget(self):
+        from tests.test_native_protocols import native, sse, stream_events
+
+        messages = [{"role": "user", "content": "读文件并回复" * 400}]
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streaming in (False, True):
+                with self.subTest(protocol=protocol, stream=streaming):
+                    if protocol == "chat_completions":
+                        body = stream_body({"content": "Done"}) if streaming else envelope({"role": "assistant", "content": "Done"})
+                    else:
+                        reply = native(protocol, "Done", reasoning=False)
+                        body = sse(stream_events(protocol, reply)) if streaming else json.dumps(reply).encode()
+                    requests = []
+                    with local_backend(body, requests) as url:
+                        default = replace(self.config, base_url=url, proxy="direct", stream=streaming,
+                                          wire_api=protocol, max_tokens=2048, extra_body={"custom": True})
+                        fast = replace(default, fast=True)
+                        expected = json.loads(request_body(default, messages, []))
+                        if protocol == "responses":
+                            expected["reasoning"] = {"effort": "none"}
+                        else:
+                            expected["thinking"] = {"type": "disabled"}
+                        limit = len(request_body(fast, messages, []))
+                        with self.assertRaisesRegex(ProviderError, "budget"):
+                            Provider(replace(fast, max_context_bytes=limit - 1)).complete(messages, [])
+                        result = Provider(replace(fast, max_context_bytes=limit)).complete(messages, [])
+                    self.assertEqual(result["content"], "Done")
+                    self.assertEqual(requests, [(expected, limit)])
+                    self.assertTrue(fast.binding()["fast"])
+                    self.assertEqual(replace(fast, fast=False).binding(), default.binding())
+
+    def test_fast_rejects_conflicting_settings_and_reaches_the_tui(self):
+        for value in (1, None, "true"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                replace(self.config, fast=value)
+        for other in ({"thinking": True}, {"reasoning_effort": "high"}, {"extra_body": {"thinking": {}}},
+                      {"extra_body": {"reasoning": {"effort": "medium"}}},
+                      {"extra_body": {"chat_template_kwargs": {"enable_thinking": True}}},
+                      {"extra_body": {"output_config": {"effort": "low"}}}):
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "fast"):
+                replace(self.config, fast=True, **other)
+        argv = ["--no-config", "--tui", "--workdir", str(self.root), "--model", "fixture",
+                "--base-url", "http://localhost/v1", "--fast"]
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True), \
+                patch("sprig_agent.tui.run_tui", return_value=0) as tui:
+            self.assertEqual(cli.main(argv), 0)
+            self.assertEqual(tui.call_args.args[0].generation_options(), {"thinking": {"type": "disabled"}})
+            with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main([*argv, "--thinking"]), 1)
+            tui.assert_called_once()
+
     def test_generation_options_are_counted_in_exact_request_budget_before_http(self):
         messages = [{"role": "system", "content": "system"}, {"role": "user", "content": ""}]
         messages[-1]["content"] = "x" * (4096 - len(request_body(self.config, messages, [])))
@@ -506,7 +557,8 @@ class GenerationOptionsTests(unittest.TestCase):
             store.save("controlled", history)
         finally:
             store.close()
-        for config in (self.config, replace(controlled, thinking=False), replace(controlled, max_tokens=4096)):
+        for config in (self.config, replace(controlled, thinking=False), replace(controlled, max_tokens=4096),
+                       replace(controlled, thinking=False, fast=True)):
             other = SessionStore(self.parent / "sessions", config)
             try:
                 with self.assertRaisesRegex(SessionError, "history will not be sent"):

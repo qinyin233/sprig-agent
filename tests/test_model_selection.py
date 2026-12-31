@@ -62,8 +62,10 @@ class ModelSelectionTests(unittest.TestCase):
                         {"role": "assistant", "content": "visible answer", "reasoning_content": "PRIVATE_REASON"}]
 
     def test_target_credentials_transport_generation_and_policy_are_isolated(self):
-        config, selection, _, _ = configured(self.root, options={"base_url": "http://127.0.0.1:2/v1", "wire_api": "chat_completions", "seed": 7, "temperature": 0.2})
+        config, selection, _, _ = configured(self.root, options={"base_url": "http://127.0.0.1:2/v1", "wire_api": "chat_completions", "seed": 7, "temperature": 0.2, "fast": True})
         selected = selection.resolve(config, "b/main")
+        self.assertTrue(config.fast)
+        self.assertFalse(selected.fast)
         self.assertEqual((selected.model, selected.wire_api, selected.base_url), ("b-main", "messages", "http://127.0.0.1:1/v1"))
         self.assertEqual(selected.api_key, "target-key-fixture-value")
         self.assertEqual((selected.seed, selected.temperature, selected.api_key_header), (None, 0.4, "x-api-key"))
@@ -73,6 +75,7 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertTrue(set(config.credential_secrets).issubset(selected.credential_secrets))
         self.assertIs(selected._runtime_credentials, config._runtime_credentials)
         startup = selection.resolve(selected, "@startup")
+        self.assertTrue(startup.fast)
         self.assertEqual((startup.base_url, startup.seed, startup.api_key), (config.base_url, 7, config.api_key))
         self.assertEqual(selection.resolve(config, "a/large").temperature, 0.2)
 

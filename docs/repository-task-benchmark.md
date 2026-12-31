@@ -85,6 +85,8 @@ Sprig 报告的 [`work` 字段](runtime-status.md#任务停在原分数时看什
 
 ## 运行
 
+在兼容的服务上，`--run --client sprig` 可加 [`--fast`](model-generation.md#快速模式) 显式请求关闭推理。报告中的 `generation_options` 记录请求字段。请固定任务、模型、输出上限、步数与验收，分别记录默认组和快速组的活跃时间、HTTP 时间、审批等待与独立复验结果。其他客户端会拒绝这个 Sprig 预设。
+
 Sprig 的 `--run` 可单独启用 [`--syntax-guard`](edit-syntax.md#写入前语法保护) 和 [`--task-map-bytes 2048`](task-map.md#首轮地图)。后者会向提供商发送部分文件路径、声明名和行号。两者默认关闭。对照时应保留报告的 `syntax_guard` 和 `task_map_bytes` 字段。mini 和离线校准不接受这两项控制。
 
 在仓库根目录执行。首次准备下载固定公开归档，目标必须不存在；内容受大小和摘要校验约束，不执行归档代码：

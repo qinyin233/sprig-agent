@@ -27,7 +27,9 @@ def configuration_schema():
         "argv": check_argv, "cwd": {**text, "description": "Workspace-relative directory using '/' separators."}},
         required=["argv", "cwd"])]}}
     generation = obj({
-        "max_tokens": integer(1, 65536), "thinking": boolean, "temperature": number(0, 2), "top_p": number(0, 1),
+        "max_tokens": integer(1, 65536), "thinking": boolean,
+        "fast": {**boolean, "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."},
+        "temperature": number(0, 2), "top_p": number(0, 1),
         "seed": integer(0, 2147483647), "reasoning_effort": {"enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]},
         "token_limit_field": {"enum": ["max_tokens", "max_completion_tokens"]},
         "extra_body": {"type": "object", "maxProperties": 32, "propertyNames": {"not": {"enum": sorted(RESERVED_BODY_FIELDS)}},

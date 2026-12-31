@@ -114,6 +114,7 @@ def main():
     parser.add_argument("--request-timeout", type=float, default=120)
     parser.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=False,
                         help="Sprig preset only; false omits the preset, not a server-side disable")
+    parser.add_argument("--fast", action="store_true", help="request reasoning off with Sprig on compatible models")
     parser.add_argument("--extra-body", default="{}", help="bounded provider generation JSON; no reserved request/auth fields")
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--top-p", type=float)
@@ -153,6 +154,8 @@ def main():
             parser.error("--max-output-recoveries requires --recover-output-limit and --check-after-edit")
         if args.model_commands is not None and (not args.run or args.client != "sprig"):
             parser.error("--model-commands requires --run --client sprig")
+        if args.fast and (not args.run or args.client != "sprig"):
+            parser.error("--fast requires --run --client sprig")
         if args.focus_after_inspections is not None:
             if not args.run or args.client != "sprig":
                 parser.error("--focus-after-inspections requires --run --client sprig")
@@ -184,6 +187,8 @@ def main():
                 "focus_after_inspections": args.focus_after_inspections or 0,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard, "python_binding_guard": args.python_binding_guard}
+            if args.fast:
+                options["fast"] = True
             if args.model_commands is not None:
                 options["model_commands"] = args.model_commands
             Config(REPO, checks=((sys.executable, "-I", "-B", str(REPO / "benchmarks/repositories/requests/oracle.py")),), **options)

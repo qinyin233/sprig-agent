@@ -25,6 +25,16 @@ oracle = load("click_task_oracle", REPO / "benchmarks/repositories/click/oracle.
 
 
 class RepositoryTaskTests(unittest.TestCase):
+    def test_comparison_clients_refuse_sprig_fast_before_install_or_fixture_access(self):
+        clients = REPO / "benchmarks/clients"
+        with patch.object(sys, "path", [str(clients), *sys.path]):
+            for name, dependency in (("pi", "installation"), ("opencode", "installation"), ("mini", "private_process")):
+                module = load(name + "_fast_validation", clients / (name + "_task.py"))
+                with self.subTest(name=name), patch.object(module, dependency) as setup:
+                    with self.assertRaises(ValueError):
+                        module.run_case({}, {"fast": True, "model": "fixture"}, case_adapter=None)
+                    setup.assert_not_called()
+
     def test_invalid_output_cap_is_rejected_before_credentials_or_fixture_access(self):
         for value in ("0", "-1", "65537"):
             with self.subTest(value=value), patch.object(sys, "argv", [
@@ -53,7 +63,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
                 "--check-before-task", "--check-after-edit", "--compact-context", "--syntax-guard",
                 "--model-commands", "checks-only", "--max-output-recoveries", "2",
-                "--focus-after-inspections", "3",
+                "--focus-after-inspections", "3", "--fast",
                 "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
         with (patch.object(sys, "argv", argv), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True),
@@ -70,13 +80,14 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual(options["task_map_bytes"], 2048)
             self.assertEqual(options["model_commands"], "checks-only")
             self.assertEqual(options["max_output_recoveries"], 2)
-            for flag in ("stream", "request_usage", "check_before_task", "check_after_edit",
+            for flag in ("stream", "request_usage", "check_before_task", "check_after_edit", "fast",
                          "compact_context", "preserve_reasoning", "recover_output_limit", "syntax_guard"):
                 self.assertIs(options[flag], True)
             self.assertEqual(options["focus_after_inspections"], 3)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
+                      ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
                       ["--focus-after-inspections", "-1"], ["--client", "pi", "--focus-after-inspections", "2"],
                       ["--max-output-recoveries", "2"], ["--max-output-recoveries", "4"],
                       ["--recover-output-limit", "--max-output-recoveries", "2"],

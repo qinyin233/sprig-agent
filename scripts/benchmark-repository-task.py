@@ -134,7 +134,9 @@ def main():
     parser.add_argument("--wire-api", choices=("chat_completions", "messages", "responses"), default="chat_completions")
     parser.add_argument("--max-steps", type=int, default=20)
     parser.add_argument("--max-tokens", type=int)
-    parser.add_argument("--thinking", action="store_true")
+    reasoning = parser.add_mutually_exclusive_group()
+    reasoning.add_argument("--thinking", action="store_true")
+    reasoning.add_argument("--fast", action="store_true", help="request the Sprig explicit reasoning-off preset on compatible models")
     parser.add_argument("--check-before-task", action="store_true", help="run fixed baseline checks with fresh approval before the normal model loop")
     parser.add_argument("--check-after-edit", action="store_true", help="propose a fresh fixed check after a successful edit batch")
     parser.add_argument("--max-context-bytes", type=int, default=131072)
@@ -174,7 +176,7 @@ def main():
         if streaming_client and args.run and (args.thinking or args.check_before_task):
             parser.error("Pi and OpenCode use streaming Chat Completions, thinking off and no baseline check")
         if (args.client != "sprig" or not args.run) and (
-                args.request_deadline is not None or args.check_after_edit
+                args.request_deadline is not None or args.check_after_edit or args.fast
                 or (args.stream and (not streaming_client or not args.run)) or args.request_usage
                 or args.preserve_reasoning or args.compact_context or args.deduplicate_reads or args.stable_prefix
                 or args.task_map_bytes or args.recover_output_limit or args.model_commands is not None
@@ -235,7 +237,7 @@ def main():
             if flask and args.client == "mini":
                 runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
-                options.update(wire_api=args.wire_api, check_after_edit=args.check_after_edit,
+                options.update(wire_api=args.wire_api, fast=args.fast, check_after_edit=args.check_after_edit,
                                stream=args.stream, request_usage=args.request_usage,
                                preserve_reasoning=args.preserve_reasoning, compact_context=args.compact_context,
                                deduplicate_reads=args.deduplicate_reads, stable_prefix=args.stable_prefix,

@@ -16,7 +16,7 @@ SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "
                     "recent_models", "find_output", "latest_output")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
-GENERATION_FIELDS = ("max_tokens", "thinking", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")
+GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
     "request_timeout", "request_deadline", "retry_attempts", "proxy", "api_key_header", "api_key_scheme", "preserve_reasoning",
     "check_history_format", "wire_api", "max_context_bytes", "secret_values", "credential_env_vars", "setting_sources"))
@@ -159,6 +159,7 @@ class Config:
     project_instructions: bool = True
     max_tokens: int | None = None
     thinking: bool = False
+    fast: bool = field(default=False, kw_only=True)
     config_path: Path | None = field(default=None, repr=False, compare=False)
     credential_env_vars: tuple = field(default=(), repr=False, compare=False)
     provider_name: str | None = field(default=None, compare=False)
@@ -400,6 +401,10 @@ class Config:
             raise ValueError("max-tokens must be between 1 and 65536")
         if not isinstance(self.thinking, bool):
             raise ValueError("thinking must be a boolean")
+        if not isinstance(self.fast, bool):
+            raise ValueError("fast must be a boolean")
+        if self.fast and (self.thinking or self.reasoning_effort is not None):
+            raise ValueError("fast conflicts with thinking or reasoning-effort. Use only one reasoning preset")
         if self.wire_api != "chat_completions" and (self.seed is not None or self.token_limit_field != "max_tokens"):
             raise ValueError("seed and token-limit-field are Chat Completions settings")
         if type(self.preserve_reasoning) is not bool:
@@ -479,6 +484,12 @@ class Config:
                 raise ValueError
         except (ValueError, TypeError, RecursionError):
             raise ValueError("extra-body must be a bounded JSON object without reserved request fields") from None
+        if self.fast:
+            if "thinking" in extra or "reasoning" in extra:
+                raise ValueError("fast conflicts with extra-body thinking or reasoning")
+            for name, key in (("chat_template_kwargs", "enable_thinking"), ("output_config", "effort")):
+                if name in extra and (not isinstance(extra[name], dict) or key in extra[name]):
+                    raise ValueError(f"fast conflicts with extra-body {name}.{key}")
         object.__setattr__(self, "extra_body", encoded)
         if self.request_timeout is not None and (type(self.request_timeout) not in (int, float)
                 or not math.isfinite(self.request_timeout) or not 0 < self.request_timeout <= 120):
@@ -613,7 +624,12 @@ class Config:
             options["max_output_tokens" if self.wire_api == "responses" else self.token_limit_field] = self.max_tokens
         elif self.wire_api == "messages":
             options["max_tokens"] = 4096  # Required by Messages; an output cap, not a billing cap.
-        if self.thinking:
+        if self.fast:
+            if self.wire_api == "responses":
+                options["reasoning"] = {"effort": "none"}
+            else:
+                options["thinking"] = {"type": "disabled"}
+        elif self.thinking:
             if self.wire_api == "messages":
                 if "thinking" in options:
                     raise ValueError("thinking and extra-body.thinking cannot both be configured")
@@ -718,6 +734,8 @@ class Config:
             binding["max_tokens"] = self.max_tokens
         if self.thinking:
             binding["thinking"] = True
+        if self.fast:
+            binding["fast"] = True
         if self.preserve_reasoning:
             binding["preserve_reasoning"] = True
         if self.check_history_format != "tool_calls":
