@@ -108,6 +108,37 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(editor.text, "unsent")
             self.assertFalse(provider.calls)
 
+    async def test_small_stream_updates_reuse_the_cropped_transcript_document(self):
+        app = self.app(ui.ScriptedProvider([]))
+        app.TRANSCRIPT_LIMIT = 1200
+        async with app.run_test(size=(80, 24)) as pilot:
+            app._reset_output()
+            view = app.query_one(Transcript)
+            editor = app.query_one("#task")
+            editor.load_text("保留草稿")
+            marker = app.TRANSCRIPT_MARKER
+            raw = ("🙂中文 one\nabc\n\n" * 100)[-app.TRANSCRIPT_LIMIT:]
+            app.append(raw)
+            await pilot.pause()
+            document = view.document
+            for chunk in ("a", "b🙂", "\n\n", "中文" * 12, "!\n", "tail\n") * 4:
+                app.append(chunk)
+                raw += chunk
+                self.assertIs(view.document, document)
+                self.assertEqual(view.text, marker + raw[-(app.TRANSCRIPT_LIMIT - len(marker)):])
+                self.assertEqual(view.text, app.transcript)
+            await pilot.pause()
+            self.assertTrue(view.following and view.is_vertical_scroll_end)
+            self.assertEqual(editor.text, "保留草稿")
+            wrapped = view.wrapped_document.lines
+            view.load_text(app.transcript)
+            self.assertEqual(view.wrapped_document.lines, wrapped)
+            app.append("x" * 1500)
+            self.assertEqual(view.text, marker + "x" * (app.TRANSCRIPT_LIMIT - len(marker)))
+            self.assertEqual(view.text, app.transcript)
+            app.append("末尾")
+            self.assertEqual(view.text, app.transcript)
+
     async def test_prefix_eviction_moves_anchor_and_selection_and_clears_lost_match(self):
         app = self.app(ui.ScriptedProvider([]))
         app.TRANSCRIPT_LIMIT = 1200

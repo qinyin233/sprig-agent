@@ -66,19 +66,31 @@ class Transcript(TextArea):
                 if holding:
                     top = self.index_at_top()
                     start, end = (self.document.get_index_from_location(loc) for loc in self.selection)
-                self.load_text(reset)
+                # The previous display loses the evicted characters plus
+                # the marker, which is reinserted before the retained text.
+                # Rewrap only the two edited edges of a multiline document.
+                cut = shift + marker_length
+                boundary = (self.document.get_location_from_index(cut)
+                            if 0 <= shift and len(text) + marker_length < len(reset) else None)
+                if boundary is not None and boundary[0] < self.document.end[0]:
+                    self.replace(reset[:marker_length], (0, 0), boundary)
+                    self.insert(text, location=self.document.end)
+                    self.selection = Selection.cursor((0, 0))
+                else:
+                    # A whole new buffer or one physical line wraps once.
+                    self.load_text(reset)
                 if holding:
-                    if min(start, end) >= shift + marker_length:
+                    if min(start, end) >= cut:
                         self.selection = Selection(self.document.get_location_from_index(start - shift),
                                                    self.document.get_location_from_index(end - shift))
                     self.move_to_index(max(0, top - shift))
-            # The transcript is read-only. Do not keep edit objects holding old text.
-            self.history.clear()
             if not holding:
                 self._keep_tail()
                 self.call_after_refresh(self._keep_tail)
         finally:
             self._updating = False
+            # The transcript is read-only. Do not keep edit objects holding old text.
+            self.history.clear()
 
     def reset_view(self):
         self.finding = False
