@@ -44,6 +44,8 @@ id = "deepseek-flash"
 # favorite = true # pin the alias in /model without changing the active provider or model
 
 [providers.USTC.models.fast.generation]
+# fast_after_seconds = 120 # Start normally. Request fast on later turns after 120 s of model HTTP time.
+# Use either fast_after_seconds or fast on compatible models. Both default to off.
 max_tokens = 2048
 # fast = true # only on compatible models. Requests thinking.type=disabled for Chat Completions
 

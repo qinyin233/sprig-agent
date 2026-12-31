@@ -718,6 +718,8 @@ def main(argv=None):
                         help="request a protocol-specific thinking preset; --no-thinking omits the preset and leaves the server default unchanged")
     parser.add_argument("--fast", action=argparse.BooleanOptionalAction, default=None,
                         help="request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support")
+    parser.add_argument("--fast-after-seconds", type=int, metavar="SECONDS",
+                        help="request --fast on later turns after this much model HTTP time in the task (0 disables, up to 86400). Requires model support")
     parser.add_argument("--preserve-reasoning", action=argparse.BooleanOptionalAction, default=None,
                         help="opt in to retaining reasoning_content for provider tool continuity; hidden from terminal, included in enabled private session saves")
     parser.add_argument("--check-history-format", choices=("tool_calls", "observations"),

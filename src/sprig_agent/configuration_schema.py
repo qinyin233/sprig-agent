@@ -29,6 +29,8 @@ def configuration_schema():
     generation = obj({
         "max_tokens": integer(1, 65536), "thinking": boolean,
         "fast": {**boolean, "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."},
+        "fast_after_seconds": {**integer(0, 86400), "default": 0,
+                               "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."},
         "temperature": number(0, 2), "top_p": number(0, 1),
         "seed": integer(0, 2147483647), "reasoning_effort": {"enum": list(REASONING_EFFORTS)},
         "token_limit_field": {"enum": ["max_tokens", "max_completion_tokens"]},

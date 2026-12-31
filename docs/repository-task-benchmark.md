@@ -89,6 +89,8 @@ Sprig 报告的 [`work` 字段](runtime-status.md#任务停在原分数时看什
 
 要评估保留推理的低强度模式，可单独传 `--reasoning-effort low`，与默认组和 `--fast` 组分开运行。`scripts/benchmark-repository-task.py` 和 `scripts/benchmark-tasks.py` 都接受该选项。模型可能拒绝或忽略参数，分析时同时检查返回的推理 token 细分。服务未报告用量时记为未知。
 
+若要衡量分阶段策略，单独运行 [`--fast-after-seconds 120`](model-generation.md#按累计耗时切换) 组。报告将初始的 `generation_options`、阈值 `fast_after_seconds` 和阈值后的目标字段 `generation_after_threshold` 分开记录。`work.fast_from_step` 是首次实际尝试此切换的轮次，空值表示该任务未发出切换后的请求。计时不包括审批等待。若接近上下文或会话预算，个别轮次可能保留初始设置。
+
 Sprig 的 `--run` 可单独启用 [`--syntax-guard`](edit-syntax.md#写入前语法保护) 和 [`--task-map-bytes 2048`](task-map.md#首轮地图)。后者会向提供商发送部分文件路径、声明名和行号。两者默认关闭。对照时应保留报告的 `syntax_guard` 和 `task_map_bytes` 字段。mini 和离线校准不接受这两项控制。
 
 要测量首轮附带源码的影响，可在仓库或 Requests 驱动的 `--run --client sprig` 中加 [`--task-source-bytes 4096`](task-map.md#按名称附上源码)。报告中的 `task_source_bytes` 是申请额度。`work.prepared_task_sources` 和 `work.prepared_task_source_bytes` 统计已准备的声明数量与请求增量。没有合适声明或空间不足时两项均为零。判断是否省时还要核对请求次数、有效耗时和独立验收结果。

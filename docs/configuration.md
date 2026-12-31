@@ -258,6 +258,7 @@ uv run --locked sprig --config-schema
 | `reasoning_effort` | none/minimal/low/medium/high/xhigh/max；服务支持范围可能更窄 |
 | `thinking` | true 时按协议选择思考预设；false / `--no-thinking` 仅省略预设，不保证关闭服务端思考，见[请求字段](model-generation.md) |
 | `fast` | 默认 false。兼容的 Chat Completions 和 Messages 发送 `thinking.type="disabled"`，Responses 发送 `reasoning.effort="none"`。可用 `--fast` / `--no-fast` 覆盖，见[快速模式](model-generation.md#快速模式) |
+| `fast_after_seconds` | 默认 0 关闭。设为 1–86400 的整数秒，主循环累计模型请求耗时达标后，从下一轮起请求快速模式。项目配置禁用。可用 `--fast-after-seconds` 覆盖，见[按累计耗时切换](model-generation.md#按累计耗时切换) |
 | `extra_body` | 额外 JSON/TOML 表，至多 16 KiB、深度 12、32 个顶层键；模型、消息、工具、流式、鉴权、token 等保留键禁止覆盖 |
 
 生成设置计入实际序列化请求预算，也绑定保存的会话；变更后不能直接发送旧会话。`thinking=true` 与额外 `chat_template_kwargs` 同时定义会报错。CLI 支持 `--temperature`、`--top-p`、`--seed`、`--reasoning-effort`、`--token-limit-field` 等覆盖。

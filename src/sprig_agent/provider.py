@@ -276,7 +276,8 @@ class Provider:
         except (ValueError, TypeError, RecursionError):
             raise ProviderError("invalid or oversized model metadata response") from None
 
-    def complete(self, messages, tools, on_text=None, *, check_cancelled=None, on_retry=None, on_measurement=None):
+    def complete(self, messages, tools, on_text=None, *, check_cancelled=None, on_retry=None, on_measurement=None,
+                 fast_request=False):
         config = self.config
         body, headers, deadline, pending = None, None, None, None
         sent = 0
@@ -300,7 +301,7 @@ class Provider:
                     self._wait_retry(delay, deadline, fresh)
                 fresh()
                 if body is None:
-                    body = self._request_body(messages, tools, fresh)
+                    body = self._request_body(messages, tools, fresh, fast_request=fast_request)
                     fresh()
                     headers = self._headers(stream=config.stream)
                     deadline = time.monotonic() + config.request_deadline
@@ -353,11 +354,12 @@ class Provider:
                 return
             time.sleep(min(0.1, end - now, deadline - now))
 
-    def _request_body(self, messages, tools, check_cancelled):
+    def _request_body(self, messages, tools, check_cancelled, *, fast_request=False):
         config = self.config
         from .context import request_body
         try:
-            body = request_body(config, messages, tools, max_bytes=config.max_context_bytes, check_cancelled=check_cancelled)
+            body = request_body(config, messages, tools, max_bytes=config.max_context_bytes,
+                                check_cancelled=check_cancelled, fast_request=fast_request)
         except JsonBudgetExceeded:
             raise ProviderError("context byte budget exceeded; request was not sent", code="request_budget") from None
         except (TypeError, ValueError, RecursionError):

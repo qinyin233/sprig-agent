@@ -2156,6 +2156,20 @@ class Agent:
     def _new_steering(self, before):
         return before is not None and not self.steering_ids().issubset(before)
 
+    def _use_fast_request(self, step, messages, report, schemas, check_request):
+        elapsed = self.work_progress.model_http_ms
+        if not self.config.fast_after_seconds or elapsed < 1000 * self.config.fast_after_seconds:
+            return False
+        # Check the final tool list, session limits and any smaller ceiling
+        # imposed by a previous context rejection. Never evict context for speed.
+        size = request_size(self.config, messages, schemas, check_cancelled=check_request, fast_request=True)
+        if not self._advice_fits(messages, report, schemas, size=size):
+            self.emit("[model] Request budget or compaction threshold reached. Keeping initial settings this turn.")
+            return False
+        if self.work_progress.fast_from_step is None:
+            self.emit(f"[model] Requesting fast mode at step {step} after {elapsed / 1000:.1f}s of model HTTP time.")
+        return True
+
     def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, steering_before=None,
                   pending_read=None, draft=None):
         def check_request():
@@ -2299,6 +2313,7 @@ class Agent:
             if offered and self._advice_fits(messages, report, offered):
                 schemas = offered
                 draft.offered = True
+        fast_request = self._use_fast_request(step, messages, report, schemas, check_request)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:
             self.references.observed = self._prepared_reference_observations
@@ -2332,7 +2347,7 @@ class Agent:
             self.work_progress.repeat_focus_step = step
         elif focus_reason == "inspection_focus":
             self.work_progress.inspection_focus_step = step
-        self._event("model", reason=focus_reason)
+        self._event("model", reason=focus_reason, fast_request=fast_request)
         check_request()
         if step == 1 and self._context_pdf is not None:
             if (not any(message.get(PDF_KEY) is self._context_pdf for message in messages)
@@ -2345,8 +2360,14 @@ class Agent:
                       f"attempt {info['attempt']}/{info['max_attempts']}; no tools executed by retry")
         options = {"check_cancelled": check_request, "on_retry": retry_notice,
                    'on_measurement': self._usage_observer(history)} if isinstance(self.provider, Provider) else {}
-        if not self.config.stream or self.emit_delta is None:
-            return self.provider.complete(messages, schemas, **options)
+        if fast_request:
+            options["fast_request"] = True
+        # Use the transport's clock. Exclude tool/approval waits, backoff,
+        # preparation and auxiliary requests made outside this call.
+        measurements = getattr(self.provider, "measurements", None) if self.config.fast_after_seconds else None
+        tracking = isinstance(measurements, Measurements)
+        if tracking:
+            before, attempts = measurements.elapsed_ms, measurements.attempts
         displayed = False
 
         def on_text(text):
@@ -2356,8 +2377,14 @@ class Agent:
             self.emit_delta(text)
 
         try:
-            return self.provider.complete(messages, schemas, on_text=on_text, **options)
+            if self.config.stream and self.emit_delta is not None:
+                options["on_text"] = on_text
+            return self.provider.complete(messages, schemas, **options)
         finally:
+            if tracking:
+                self.work_progress.model_http_ms = round(self.work_progress.model_http_ms + measurements.elapsed_ms - before, 3)
+                if fast_request and measurements.attempts > attempts and self.work_progress.fast_from_step is None:
+                    self.work_progress.fast_from_step = step
             if displayed:
                 self.emit_delta("\n")
 

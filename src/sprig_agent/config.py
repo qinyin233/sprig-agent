@@ -16,7 +16,8 @@ SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "
                     "recent_models", "find_output", "latest_output")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
-GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")
+GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "fast_after_seconds", "temperature", "top_p",
+                     "reasoning_effort", "seed", "token_limit_field", "extra_body")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
     "request_timeout", "request_deadline", "retry_attempts", "proxy", "api_key_header", "api_key_scheme", "preserve_reasoning",
@@ -161,6 +162,7 @@ class Config:
     max_tokens: int | None = None
     thinking: bool = False
     fast: bool = field(default=False, kw_only=True)
+    fast_after_seconds: int = field(default=0, kw_only=True)
     config_path: Path | None = field(default=None, repr=False, compare=False)
     credential_env_vars: tuple = field(default=(), repr=False, compare=False)
     provider_name: str | None = field(default=None, compare=False)
@@ -407,6 +409,10 @@ class Config:
             raise ValueError("thinking must be a boolean")
         if not isinstance(self.fast, bool):
             raise ValueError("fast must be a boolean")
+        if type(self.fast_after_seconds) is not int or not 0 <= self.fast_after_seconds <= 86400:
+            raise ValueError("fast-after-seconds must be an integer from 0 to 86400")
+        if self.fast and self.fast_after_seconds:
+            raise ValueError("fast conflicts with fast-after-seconds. Use only one reasoning policy")
         if self.fast and (self.thinking or self.reasoning_effort is not None):
             raise ValueError("fast conflicts with thinking or reasoning-effort. Use only one reasoning preset")
         if self.wire_api != "chat_completions" and (self.seed is not None or self.token_limit_field != "max_tokens"):
@@ -488,7 +494,7 @@ class Config:
                 raise ValueError
         except (ValueError, TypeError, RecursionError):
             raise ValueError("extra-body must be a bounded JSON object without reserved request fields") from None
-        if self.fast:
+        if self.fast or self.fast_after_seconds:
             if "thinking" in extra or "reasoning" in extra:
                 raise ValueError("fast conflicts with extra-body thinking or reasoning")
             for name, key in (("chat_template_kwargs", "enable_thinking"), ("output_config", "effort")):
@@ -621,14 +627,15 @@ class Config:
     def secrets(self):
         return (*self.credential_secrets, *(value for _, value in self.command_env if len(value) >= 8))
 
-    def generation_options(self):
+    def generation_options(self, *, fast_request=False):
         """Only explicitly selected options; defaults leave the wire unchanged."""
         options = {} if self.extra_body == "{}" else json.loads(self.extra_body)
         if self.max_tokens is not None:
             options["max_output_tokens" if self.wire_api == "responses" else self.token_limit_field] = self.max_tokens
         elif self.wire_api == "messages":
             options["max_tokens"] = 4096  # Required by Messages; an output cap, not a billing cap.
-        if self.fast:
+        fast = self.fast or fast_request
+        if fast:
             if self.wire_api == "responses":
                 options["reasoning"] = {"effort": "none"}
             else:
@@ -645,6 +652,8 @@ class Config:
             else:
                 options["chat_template_kwargs"] = {"enable_thinking": True}
         for name in ("temperature", "top_p", "reasoning_effort", "seed"):
+            if fast and name == "reasoning_effort":
+                continue
             if getattr(self, name) is not None:
                 if name == "reasoning_effort" and self.wire_api == "responses":
                     options.setdefault("reasoning", {})["effort"] = self.reasoning_effort
@@ -742,6 +751,8 @@ class Config:
             binding["thinking"] = True
         if self.fast:
             binding["fast"] = True
+        if self.fast_after_seconds:
+            binding["fast_after_seconds"] = self.fast_after_seconds
         if self.preserve_reasoning:
             binding["preserve_reasoning"] = True
         if self.check_history_format != "tool_calls":

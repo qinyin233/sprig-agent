@@ -214,15 +214,17 @@ class ProviderRetryTests(HTTPFixture, unittest.TestCase):
             provider.complete([], [], on_retry=notice)
         self.assertEqual(caught.exception.code, 'invalid_request')
         self.assertEqual(len(self.requests), 1)
-        provider = Provider(config)
-        provider.opener = Mock()
-        actual = provider._request_body
-        def prepare(*args):
-            provider.config = replace(config, base_url='https://different.example/v1')
-            return actual(*args)
-        with patch.object(provider, '_request_body', side_effect=prepare), self.assertRaises(ProviderError):
-            provider.complete([], [])
-        provider.opener.open.assert_not_called()
+        for fast in (False, True):
+            provider = Provider(replace(config, fast_after_seconds=int(fast)))
+            provider.opener = Mock()
+            actual = provider._request_body
+            def prepare(*args, **kwargs):
+                provider.config = replace(provider.config, base_url='https://different.example/v1')
+                return actual(*args, **kwargs)
+            with patch.object(provider, '_request_body', side_effect=prepare), self.assertRaises(ProviderError) as caught:
+                provider.complete([], [], fast_request=fast)
+            self.assertEqual(caught.exception.code, 'invalid_request')
+            provider.opener.open.assert_not_called()
 
     def test_network_and_tls_errors_and_request_budget_never_retry(self):
         import ssl

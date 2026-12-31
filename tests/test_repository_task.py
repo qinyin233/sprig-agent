@@ -90,13 +90,17 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual(options["focus_after_inspections"], 3)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
-            with patch.object(sys, "argv", [flag for flag in argv if flag != "--fast"] + ["--reasoning-effort", "low"]):
+            with patch.object(sys, "argv", [flag for flag in argv if flag != "--fast"]
+                              + ["--reasoning-effort", "low", "--fast-after-seconds", "120"]):
                 self.assertEqual(driver.main(), 1)
                 self.assertEqual(run.call_args.args[1]["reasoning_effort"], "low")
+                self.assertEqual(run.call_args.args[1]["fast_after_seconds"], 120)
                 self.assertIs(run.call_args.args[1]["fast"], False)
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
                       ["--task-source-bytes", "512"], ["--client", "opencode", "--task-source-bytes", "2048"],
                       ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
+                      ["--fast-after-seconds", "-1"], ["--fast-after-seconds", "86401"],
+                      ["--fast", "--fast-after-seconds", "1"], ["--client", "pi", "--fast-after-seconds", "1"],
                       ["--fast", "--reasoning-effort", "low"], ["--reasoning-effort", "invalid"],
                       ["--client", "pi", "--reasoning-effort", "low"],
                       ["--focus-after-inspections", "-1"], ["--client", "pi", "--focus-after-inspections", "2"],

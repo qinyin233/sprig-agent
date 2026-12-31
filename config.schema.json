@@ -220,6 +220,13 @@
           "type": "boolean",
           "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
         },
+        "fast_after_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400,
+          "default": 0,
+          "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."
+        },
         "temperature": {
           "type": "number",
           "minimum": 0,
@@ -1297,6 +1304,13 @@
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
               },
+              "fast_after_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400,
+                "default": 0,
+                "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."
+              },
               "temperature": {
                 "type": "number",
                 "minimum": 0,
@@ -1398,6 +1412,13 @@
                     "fast": {
                       "type": "boolean",
                       "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+                    },
+                    "fast_after_seconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 0,
+                      "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."
                     },
                     "temperature": {
                       "type": "number",
@@ -1721,6 +1742,13 @@
               "fast": {
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+              },
+              "fast_after_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 86400,
+                "default": 0,
+                "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."
               },
               "temperature": {
                 "type": "number",

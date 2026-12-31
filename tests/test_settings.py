@@ -137,6 +137,23 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("attachment-scan-bytes", error)
 
+    def test_fast_after_is_trusted_local_policy_with_cli_override(self):
+        self.write(TEMPLATE + "\n[providers.agnes.generation]\nfast_after_seconds=120\n"
+                   "\n[profiles.quiet.generation]\nfast_after_seconds=0\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings)
+            self.assertEqual(public_config(config, details)["fast_after_seconds"], 120)
+            self.assertEqual(self.resolve(settings, profile="quiet")[0].fast_after_seconds, 0)
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "quiet",
+                                          "--fast-after-seconds", "30", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["fast_after_seconds"], 30)
+            self.assertEqual(json.loads(body)["setting_sources"]["fast_after_seconds"], "CLI")
+            project = self.write('[generation]\nfast_after_seconds=1', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set generation.fast_after_seconds"):
+                self.resolve(settings.with_project(project))
+
     def test_task_source_opt_in_is_trusted_only_with_profile_and_cli_override(self):
         self.write(TEMPLATE.replace("task_source_bytes = 0", "task_source_bytes = 4096")
                    + "\n[profiles.quiet.context]\ntask_source_bytes=0\n")

@@ -22,7 +22,7 @@ uv run --locked sprig --tui --workdir .
 | 不记得命令名 | 输入 `/撤销` 再按 Tab 搜索，选中后只补全。输入 `/help 换模型` 直接查看说明，`/help all` 查看完整用法 |
 | 浏览长回复 | 上翻暂停跟随，Ctrl+F [查找已显示的文字](docs/tui-reading.md)，Alt+End 回到底部。Ctrl+B 展开或收起侧栏 |
 | 用一组常用设置开始编码 | `uv run --locked sprig --tui --preset coding` 开启[语法保护、上下文优化和截断恢复](docs/configuration.md#编码预设)。若已配置固定验收命令，还会在编辑后询问是否运行 |
-| 减少模型长时间思考 | 在支持显式关闭推理的模型上加 [`--fast`](docs/model-generation.md#快速模式)。TUI 标题显示“快速”，审批和验收照常进行 |
+| 减少模型长时间思考 | 兼容的模型可加 [`--fast`](docs/model-generation.md#快速模式)，或用 [`--fast-after-seconds 120`](docs/model-generation.md#按累计耗时切换) 先保留推理，再从下一轮起加速。审批和验收照常进行 |
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
 | 首轮提供相关代码位置 | [`--task-map-bytes 2048`](docs/task-map.md#首轮地图) 发送部分路径、声明名和行号，默认关闭 |
 | 省去一次查找已知函数的往返 | [`--task-source-bytes 4096`](docs/task-map.md#按名称附上源码) 允许向提供商发送任务中点名的完整声明及源码，默认关闭 |

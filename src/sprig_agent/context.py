@@ -99,11 +99,12 @@ def provider_messages(config, messages, *, check_cancelled=None):
     return selected
 
 
-def request_payload(config, messages, tools, *, check_cancelled=None):
+def request_payload(config, messages, tools, *, check_cancelled=None, fast_request=False):
     selected = provider_messages(config, messages, check_cancelled=check_cancelled)
     if config.wire_api != "chat_completions":
         from .native_protocols import payload
-        return redact(payload(config, selected, tools, check_cancelled=check_cancelled), config.secrets)
+        return redact(payload(config, selected, tools, check_cancelled=check_cancelled,
+                              fast_request=fast_request), config.secrets)
     if any("native_state" in message for message in selected):
         raise ValueError("native protocol history cannot be sent through Chat Completions")
     selected = [{**{key: value for key, value in message.items() if key not in (IMAGE_KEY, PDF_KEY)},
@@ -112,7 +113,7 @@ def request_payload(config, messages, tools, *, check_cancelled=None):
     payload = {"model": config.model, "messages": redact(selected, config.secrets)}
     if tools:
         payload.update(tools=tools, tool_choice="auto")
-    payload.update(config.generation_options())
+    payload.update(config.generation_options(fast_request=fast_request))
     if config.stream:
         payload["stream"] = True
         if config.request_usage:
@@ -120,9 +121,9 @@ def request_payload(config, messages, tools, *, check_cancelled=None):
     return payload
 
 
-def request_body(config, messages, tools, *, max_bytes=None, check_cancelled=None):
+def request_body(config, messages, tools, *, max_bytes=None, check_cancelled=None, fast_request=False):
     try:
-        payload = request_payload(config, messages, tools, check_cancelled=check_cancelled)
+        payload = request_payload(config, messages, tools, check_cancelled=check_cancelled, fast_request=fast_request)
         if max_bytes is not None:
             encoded_size(payload, max_bytes=max_bytes, check_cancelled=check_cancelled)
         return json.dumps(payload, **JSON_OPTIONS).encode("utf-8")
@@ -130,9 +131,10 @@ def request_body(config, messages, tools, *, max_bytes=None, check_cancelled=Non
         raise ValueError("request contains invalid Unicode; no request sent") from None
 
 
-def request_size(config, messages, tools, *, check_cancelled=None):
+def request_size(config, messages, tools, *, check_cancelled=None, fast_request=False):
     try:
-        return encoded_size(request_payload(config, messages, tools, check_cancelled=check_cancelled), check_cancelled=check_cancelled)
+        payload = request_payload(config, messages, tools, check_cancelled=check_cancelled, fast_request=fast_request)
+        return encoded_size(payload, check_cancelled=check_cancelled)
     except UnicodeEncodeError:
         raise ValueError("request contains invalid Unicode; no request sent") from None
 

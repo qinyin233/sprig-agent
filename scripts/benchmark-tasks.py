@@ -263,6 +263,9 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "request_timeout_seconds": config.request_timeout or config.timeout,
                   "request_deadline_seconds": config.request_deadline, "command_timeout_seconds": config.timeout,
                   "generation_options": config.generation_options(),
+                  "fast_after_seconds": config.fast_after_seconds,
+                  "generation_after_threshold": (config.generation_options(fast_request=True)
+                                                 if config.fast_after_seconds else None),
                   "model": config.model, "base_url": config.base_url, "wire_api": config.wire_api, "stream": config.stream,
                   "request_usage": config.request_usage, "max_steps": config.max_steps,
                   "check_before_task": config.check_before_task, "baseline_status": agent.baseline_status,
@@ -294,6 +297,21 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
         return redact(report, key)
 
 
+def add_fast_after(parser):
+    parser.add_argument("--fast-after-seconds", type=int, default=0,
+                        help="request fast mode on later Sprig turns after this much model HTTP time")
+
+
+def validate_fast_after(parser, args):
+    if not 0 <= args.fast_after_seconds <= 86400:
+        parser.error("--fast-after-seconds must be between 0 and 86400")
+    if args.fast_after_seconds:
+        if not args.run or getattr(args, "client", "sprig") != "sprig":
+            parser.error("--fast-after-seconds requires a Sprig --run")
+        if args.fast:
+            parser.error("--fast-after-seconds conflicts with --fast")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -309,6 +327,7 @@ def main():
     reasoning = parser.add_mutually_exclusive_group()
     reasoning.add_argument("--thinking", action="store_true")
     reasoning.add_argument("--fast", action="store_true", help="request reasoning off on compatible models")
+    add_fast_after(parser)
     parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS)
     parser.add_argument("--check-before-task", action="store_true", help="freshly approve fixed baseline checks before model actions; final acceptance remains mandatory")
     parser.add_argument("--request-interval", type=float, default=0)
@@ -327,6 +346,7 @@ def main():
         RequestPacer(args.request_interval)
         if args.model_commands is not None and not args.run:
             parser.error("--model-commands requires --run")
+        validate_fast_after(parser, args)
         if args.fast and not args.run:
             parser.error("--fast requires --run")
         if args.reasoning_effort is not None and (args.fast or not args.run):
@@ -356,6 +376,7 @@ def main():
                 report = run_case(case, {"model": args.model, "base_url": args.base_url, "api_key": key,
                                          "max_steps": args.max_steps, "stream": args.stream, "request_usage": args.request_usage,
                                          "max_tokens": args.max_tokens, "thinking": args.thinking, "fast": args.fast,
+                                         "fast_after_seconds": args.fast_after_seconds,
                                          "reasoning_effort": args.reasoning_effort,
                                          "timeout": args.request_timeout, "check_before_task": args.check_before_task,
                                          "model_commands": args.model_commands or "ask",

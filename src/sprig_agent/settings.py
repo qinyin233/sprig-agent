@@ -43,6 +43,8 @@ api_key_env = "AGNES_API_KEY"
 # Environment references are recommended; never commit a key.
 # For compatible models only, add fast = true in the provider's generation table
 # to request thinking.type=disabled (Chat or Messages) or reasoning.effort=none (Responses).
+# Alternatively set fast_after_seconds = 120 there to start with regular reasoning
+# and request fast mode on later turns after 120 seconds of model HTTP time.
 
 [agent]
 stream = true
@@ -368,6 +370,8 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot change trusted keyboard shortcuts")
         if any(data.get("agent", {}).get(name) for name in ("inherit_env", "checks")):
             raise ValueError("project configuration cannot inherit environment or add commands")
+        if "fast_after_seconds" in data.get("generation", {}):
+            raise ValueError("project configuration cannot set generation.fast_after_seconds")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
         for name in ("task_map_bytes", "task_source_bytes", "deduplicate_reads", "stable_prefix", "attachment_scan_bytes"):
@@ -735,6 +739,7 @@ def public_config(config, metadata):
             "api_key_present": bool(config.api_key), "workdir": str(config.workdir),
             "agent": {**{name: getattr(config, name) for name in AGENT_DEFAULTS}, "checks": config.check_manifest()},
             "generation": config.generation_options(),
+            "fast_after_seconds": config.fast_after_seconds,
             "context": {name: getattr(config, field) for name, field in CONTEXT_FIELDS.items()},
             "transport": {"request_timeout": config.request_timeout, "request_deadline": config.request_deadline, "proxy": config.proxy,
                           "retry_attempts": config.retry_attempts,

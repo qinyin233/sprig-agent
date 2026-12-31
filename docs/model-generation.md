@@ -41,6 +41,30 @@ fast = true
 
 启动时传 `--provider USTC --model quick`，也可从 TUI 的 `/model` 选择已配置的别名。传 `--no-fast` 可临时取消该预设。保存的会话会核对生成设置，变更设置后请新开会话。旧配置和未选择快速模式的请求保持原样。
 
+### 按累计耗时切换
+
+如果希望前几轮保留推理，后几轮少等一些，可以为兼容快速模式的模型设置一个时间阈值。例如
+
+```bash
+uv run --locked sprig --tui --preset coding --provider USTC --model deepseek-flash-2 --fast-after-seconds 120
+```
+
+也可以写到自己的 `config.toml`。如果模型别名已有生成设置，请合并到同一张表。
+
+```toml
+[providers.USTC.models.balanced]
+id = "deepseek-flash-2"
+
+[providers.USTC.models.balanced.generation]
+fast_after_seconds = 120
+```
+
+例如前三轮请求分别耗时 50、45、30 秒，累计达到 125 秒，第四轮开始请求快速模式。TUI 在对应的等待状态中显示“快速模式”。计时只累加本次任务主循环中已经发出的 HTTP 尝试，排除审批、工具运行、辅助摘要和重试退避。中途追加引导不清零，新任务重新计时。已发出的请求会继续，重试沿用相同请求体。若第一轮就很慢，请根据需求设置单次请求总时限 `--request-deadline` 和空闲超时 `--request-timeout`。
+
+默认值 `0` 关闭切换。可设 1–86400 的整数秒，或传 `--fast-after-seconds 0` 临时关闭。可以用 `thinking` 或 `reasoning_effort` 指定前期设置，切换时由快速模式替换这些字段。请勿同时开启 `fast` 或在 `extra_body` 另行指定推理开关或强度。项目配置不能指定此阈值。用 `--show-config` 查看初始的 `generation` 和独立的 `fast_after_seconds`。
+
+切换不会换模型或增加请求次数。若切换后的请求会超出预算或提前触发压缩，当前轮保留初始设置并给出提示。快速模式可能降低复杂任务的完成率，请用同一组检查验收结果。
+
 ### 手动配置提供商字段
 
 若使用自定义参数，可以直接指定服务支持的格式。例如，对支持上述 Chat Completions 字段的服务，也可单独配置

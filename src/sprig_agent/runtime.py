@@ -26,6 +26,7 @@ class RuntimeEvent:
     check_total: int = 0
     reason: str | None = None
     work: WorkSummary = WorkSummary()
+    fast_request: bool = False
 
     def snapshot(self):
         data = asdict(self)
@@ -142,6 +143,8 @@ def runtime_label(event, *, chinese=False):
     if event.phase == "model" and event.reason == "inspection_focus":
         label = ("本轮集中处理，可定向读取、提议编辑或说明发现" if chinese else
                  "focused step for targeted reads, edits or findings") + " | " + label
+    if event.phase == "model" and event.fast_request:
+        label = ("快速模式" if chinese else "fast mode") + " | " + label
     if event.tool:
         label += f" | #{event.action} {event.tool}"
     if event.check:

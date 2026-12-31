@@ -104,7 +104,7 @@ def run_case(case, options, *, model_factory=None, confirm=approve, emit=None, c
         raise ValueError("comparison environment requires a bounded local project uv.lock")
     if options.get("wire_api", "chat_completions") != "chat_completions":
         raise ValueError("the pinned mini comparison supports only Chat Completions")
-    if options.get("fast"):
+    if options.get("fast") or options.get("fast_after_seconds"):
         raise ValueError("the fast preset requires the Sprig benchmark client")
     if model_factory and request_interval:
         raise ValueError("pacing requires the actual backend, not scripted model fixtures")

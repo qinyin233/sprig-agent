@@ -149,7 +149,7 @@ def parse_response(protocol, data):
     return result
 
 
-def payload(config, messages, tools, *, check_cancelled=None):
+def payload(config, messages, tools, *, check_cancelled=None, fast_request=False):
     """Build the exact wire payload used both for counting and sending."""
     protocol = config.wire_api
     from .image_inputs import wire_content
@@ -205,7 +205,7 @@ def payload(config, messages, tools, *, check_cancelled=None):
         body.update(messages=history, system=system)
     else:
         body.update(input=history, store=False, include=["reasoning.encrypted_content"])
-    body.update(config.generation_options())
+    body.update(config.generation_options(fast_request=fast_request))
     if config.stream:
         body["stream"] = True
     return body
