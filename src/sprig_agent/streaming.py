@@ -103,7 +103,8 @@ class TextOutput:
             stage.finish()
 
 
-def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, on_finish=None, preserve_reasoning=False):
+def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, on_finish=None,
+                    preserve_reasoning=False, on_reasoning=None, on_tool=None):
     output = TextOutput(on_text, secret)
     content, refusal, calls, finished = [], [], {}, None
     reasoning, reasoning_seen, reasoning_text = [], False, False
@@ -154,6 +155,8 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
             raise ProviderError("invalid delta or data after stream completion")
         if delta.get("role") not in {None, "assistant"} or delta.get("function_call") is not None:
             raise ProviderError("only assistant text and function tools are supported")
+        if on_reasoning and isinstance(delta.get("reasoning_content"), str) and delta["reasoning_content"]:
+            on_reasoning()
         if preserve_reasoning and "reasoning_content" in delta:
             reasoning_seen = True
             text = delta["reasoning_content"]
@@ -211,6 +214,8 @@ def complete_stream(response, on_text, secret, *, on_usage=None, on_delta=None, 
                     if not isinstance(value, str):
                         raise ProviderError("invalid streamed function fragment")
                     call["function"][field].append(value)
+            if on_tool and (fragment.get("id") or function.get("name") or function.get("arguments")):
+                on_tool()
         reason = choice.get("finish_reason")
         if on_usage:
             on_usage(chunk.get("usage"))

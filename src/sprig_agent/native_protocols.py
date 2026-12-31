@@ -272,6 +272,10 @@ def _messages_stream(events, emit, measurement):
                 active, fragments, parts = event["index"], [], {}
                 if block["type"] == "text":
                     emit(block.get("text"))
+                elif block["type"] == "tool_use":
+                    measurement.tool_received()
+                else:
+                    measurement.reasoning_received()
             elif kind in ("content_block_delta", "content_block_stop"):
                 _require(not stopped and active is not None and type(event.get("index")) is int and event["index"] == active)
                 block = message["content"][active]
@@ -378,6 +382,10 @@ def _responses_stream(events, emit, measurement):
             item = event.get("item")
             _require(isinstance(item, dict) and item.get("type") in ("message", "function_call", "reasoning"))
             added[index] = item
+            if item["type"] == "function_call":
+                measurement.tool_received()
+            elif item["type"] == "reasoning":
+                measurement.reasoning_received()
         elif kind == "response.output_item.done":
             _require(index in added and index not in done)
             item = event.get("item")

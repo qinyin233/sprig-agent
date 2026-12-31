@@ -195,6 +195,66 @@ class MetricTests(unittest.TestCase):
         self.assertIsNone(record["first_text_ms"])
         self.assertIsNone(record["usage"])
 
+    def test_stream_reasoning_and_tool_times_are_numeric_local_and_independent_of_text(self):
+        from tests.test_native_protocols import native, stream_events, sse as native_sse
+        for api in ("chat_completions", "messages", "responses"):
+            with self.subTest(protocol=api):
+                if api == "chat_completions":
+                    raw = sse(chunk({"reasoning_content": "PRIVATE_REASON"}),
+                              chunk({"reasoning_content": "SECOND"}),
+                              chunk({"tool_calls": [{"index": 0, "id": "abc", "type": "function",
+                                                     "function": {"name": "read_file", "arguments": ""}}]}),
+                              chunk({"tool_calls": [{"index": 0, "function": {
+                                  "arguments": '{"path":"private.txt"}'}}]}, "tool_calls"))
+                else:
+                    raw = native_sse(stream_events(api, native(api, calls=[
+                        ("abc", "read_file", {"path": "private.txt"})])))
+                provider = Provider(replace(self.config, wire_api=api, stream=True))
+                provider.opener = Mock()
+                provider.opener.open.return_value = Fragmented(raw, 7)
+                receipts = []
+                with patch("sprig_agent.metrics.time.perf_counter", side_effect=[20, 20.5, 21.5, 24]):
+                    result = provider.complete([], [], on_measurement=lambda _, record: receipts.append(record))
+                self.assertEqual(result["tool_calls"][0]["function"]["name"], "read_file")
+                record, = provider.measurements.report()["recent"]
+                self.assertEqual(record["first_reasoning_ms"], 500)
+                self.assertEqual(record["first_tool_ms"], 1500)
+                self.assertIsNone(record["first_text_ms"])
+                self.assertEqual(record["elapsed_ms"], 4000)
+                self.assertIsNone(provider.active_stream_phase)
+                for name in ("first_tool_ms", "first_reasoning_ms"):
+                    self.assertNotIn(name, receipts[-1])
+                for text in ("PRIVATE_REASON", "private.txt", "OPAQUE", "read_file", "SECOND"):
+                    self.assertNotIn(text, json.dumps([record, receipts]))
+
+    def test_interrupted_stream_counts_observed_phases_without_claiming_execution(self):
+        partial = sse(chunk({"reasoning_content": "never surface"}),
+                      chunk({"tool_calls": [{"index": 0, "id": "uncommitted", "type": "function",
+                                             "function": {"name": "edit_file", "arguments": "{"}}]}),
+                      done=False)
+        provider = self.provider(partial, stream=True)
+        with self.assertRaises(ProviderError):
+            provider.complete([], [])
+        record, = provider.measurements.report()["recent"]
+        self.assertEqual(record["outcome"], "error")
+        self.assertIsNotNone(record["first_reasoning_ms"])
+        self.assertIsNotNone(record["first_tool_ms"])
+        self.assertIsNone(provider.active_stream_phase)
+        self.assertNotIn("uncommitted", repr(record))
+
+    def test_heartbeat_and_empty_reasoning_are_not_model_progress(self):
+        raw = (b": private heartbeat\n\n" + sse(chunk({"role": "assistant", "reasoning_content": ""}),
+                                                chunk({"reasoning_content": None}), chunk({"content": "ok"}, "stop")))
+        provider = self.provider(raw, stream=True)
+        phases = []
+        provider.complete([], [], on_text=lambda _: phases.append(provider.active_stream_phase))
+        self.assertEqual(phases, ["text"])
+        record, = provider.measurements.report()["recent"]
+        self.assertIsNone(record["first_reasoning_ms"])
+        self.assertIsNone(record["first_tool_ms"])
+        self.assertIsNotNone(record["first_text_ms"])
+        self.assertIsNone(provider.active_stream_phase)
+
     def test_partial_usage_and_missing_requests_stay_unknown_without_estimating(self):
         provider = self.provider(self.json_body())
         provider.opener.open.side_effect = [io.BytesIO(self.json_body()), io.BytesIO(self.json_body(None)),

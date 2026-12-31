@@ -172,8 +172,17 @@ class BackgroundLogTests(unittest.TestCase):
                 (self.root/'release').unlink()
 
     def test_timeout_and_output_limit_keep_nullable_exit_and_original_stop_reason(self):
-        identity=self.start("import time; print('timeout detail',flush=True); time.sleep(10)",timeout=.4)
-        result,text,page=self.read(identity)
+        # This assertion concerns retention of already captured bytes. A cold
+        # interpreter can take longer than a short timeout to print anything.
+        with patch("sprig_agent.jobs.time", wraps=time) as clock:
+            identity=self.start("import time; print('timeout detail',flush=True); time.sleep(20)")
+            row=self.tools.jobs.records[identity]
+            deadline=time.monotonic()+5
+            while self.tools.job('status',identity)['output_bytes'] < len('timeout detail'):
+                self.assertLess(time.monotonic(),deadline, 'child output did not arrive')
+                time.sleep(.01)
+            clock.monotonic.return_value=row.started+row.seconds+1
+            result,text,page=self.read(identity)
         self.assertEqual(result['state'],'timed_out')
         self.assertIsNone(page['returncode'])
         self.assertTrue(page['timed_out'])

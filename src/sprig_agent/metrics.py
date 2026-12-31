@@ -69,7 +69,8 @@ class RequestMeasurement:
     def __init__(self, streamed, on_begin=None):
         self.streamed = streamed
         self.on_begin = on_begin
-        self.started = self.first_text = None
+        self.started = self.first_text = self.first_tool = self.first_reasoning = None
+        self.stream_phase = None
         self.request_bytes = self.response_bytes = 0
         self.usage = None
         self.usage_invalid = False
@@ -86,8 +87,31 @@ class RequestMeasurement:
         self.started = time.perf_counter()
 
     def text_received(self):
+        self.stream_phase = "text"
         if self.first_text is None:
             self.first_text = time.perf_counter()
+
+    def tool_received(self):
+        self.stream_phase = "tool"
+        if self.first_tool is None:
+            self.first_tool = time.perf_counter()
+
+    def reasoning_received(self):
+        self.stream_phase = "reasoning"
+        if self.first_reasoning is None:
+            self.first_reasoning = time.perf_counter()
+
+    def _delay(self, observed):
+        if self.started is None or observed is None:
+            return None
+        return round(max(0, observed - self.started) * 1000, 3)
+
+    def stream_timings(self):
+        """For local process metrics only. A fragment does not imply tool execution."""
+        if self.started is None or not self.streamed:
+            return {}
+        return {"first_tool_ms": self._delay(self.first_tool),
+                "first_reasoning_ms": self._delay(self.first_reasoning)}
 
     def observe_usage(self, value, *, protocol="chat_completions"):
         if value is None:
@@ -117,11 +141,10 @@ class RequestMeasurement:
 
     def finish(self):
         elapsed = None if self.started is None else max(0, time.perf_counter() - self.started) * 1000
-        first = None if self.first_text is None or self.started is None else max(0, self.first_text - self.started) * 1000
         record = {"attempted": self.started is not None, "streamed": self.streamed, "outcome": self.outcome,
                 "http_status": self.status, "request_bytes": self.request_bytes, "response_bytes": self.response_bytes,
                 "elapsed_ms": round(elapsed, 3) if elapsed is not None else None,
-                "first_text_ms": round(first, 3) if first is not None else None,
+                "first_text_ms": self._delay(self.first_text),
                 "usage": None if self.usage_invalid else self.usage,
                 "finish_reason": self.finish_reason, "error_code": self.error_code}
         if self.phase is not None:

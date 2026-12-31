@@ -756,8 +756,10 @@ class SprigApp(App[int]):
                 self._model_wait = started, label, elapsed
                 provider = self.agent.provider
                 size = provider.active_response_bytes if isinstance(provider, Provider) else None
+                phase = provider.active_stream_phase if isinstance(provider, Provider) else None
+                signal = {"reasoning": " · 推理中", "tool": " · 接收工具调用", "text": " · 接收正文"}.get(phase, "")
                 received = f" · 已收 {size} B" if size else ""
-                self._render_state(f"{elapsed} 秒{received} | {label}")
+                self._render_state(f"{elapsed} 秒{signal}{received} | {label}")
         if self.busy and self.config.explore_enabled:
             self.refresh_investigations()
         rows = self.tools.jobs.observations()

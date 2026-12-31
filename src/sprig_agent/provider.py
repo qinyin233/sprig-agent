@@ -228,6 +228,12 @@ class Provider:
         measurement = self._active_measurement
         return None if measurement is None else measurement.response_bytes
 
+    @property
+    def active_stream_phase(self):
+        """Last observed stream signal, never its content or arguments."""
+        measurement = self._active_measurement
+        return None if measurement is None else measurement.stream_phase
+
     def _headers(self, *, stream=False):
         config = self.config
         headers = {"Content-Type": "application/json", "User-Agent": f"sprig-agent/{__version__}", **dict(config.headers)}
@@ -336,7 +342,7 @@ class Provider:
                 self._active_measurement = None
                 sent += int(measurement.started is not None)
                 record = measurement.finish()
-                self.measurements.add(record, details=measurement.token_details)
+                self.measurements.add({**record, **measurement.stream_timings()}, details=measurement.token_details)
                 if on_measurement is not None:
                     on_measurement('finished', record)
 
@@ -393,6 +399,7 @@ class Provider:
                         from .streaming import complete_stream
                         result = complete_stream(reader, on_text, config.secrets,
                                                  on_usage=measurement.observe_usage, on_delta=measurement.text_received,
+                                                 on_reasoning=measurement.reasoning_received, on_tool=measurement.tool_received,
                                                  on_finish=measurement.observe_finish, preserve_reasoning=config.preserve_reasoning)
                     budget.check()
                     return result

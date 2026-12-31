@@ -139,6 +139,44 @@ class ParallelExplorationTests(unittest.TestCase):
                         self.assertEqual(totals["request_bytes"], sum(item["bytes"] for item in captured))
                     self.assertEqual(len([ev for ev in events if ev.phase == "approval" and ev.outcome == "approved"]), 2)
 
+    def test_child_token_breakdowns_stay_local_without_blocking_group_settlement(self):
+        from tests.test_streaming import chunk, sse
+        for api in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=api, stream=stream):
+                    if api == "chat_completions":
+                        usage = {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12,
+                                 "prompt_tokens_details": {"cached_tokens": 4}}
+                        child = (sse(chunk({"content": "OK"}, "stop"), {"choices": [], "usage": usage})
+                                 if stream else {"choices": [{"finish_reason": "stop",
+                                      "message": {"role": "assistant", "content": "OK"}}], "usage": usage})
+                    else:
+                        child = answer(api, stream, "OK")
+                        if api == "messages":
+                            child["usage"].update(input_tokens=5, cache_read_input_tokens=4)
+                        else:
+                            child["usage"]["input_tokens_details"] = {"cached_tokens": 4}
+                    responses = [answer(api, stream, calls=proposals(requests=1)), child, child,
+                                 answer(api, stream, "Done")]
+                    captured = []
+                    with backend(api, responses, captured, stream=stream) as url:
+                        cfg = replace(self.config, base_url=url, wire_api=api, stream=stream,
+                                      max_session_requests=4, max_session_request_bytes=500000)
+                        with closing(Tools(cfg, lambda _: True)) as tools:
+                            agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                            _, done = agent.run("Inspect both")
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 4)
+                    self.assertFalse(agent.usage_ledger.blocked)
+                    saved = agent.usage_ledger.snapshot()
+                    self.assertIsNone(saved["pending"])
+                    self.assertNotIn("token_details", json.dumps(saved))
+                    self.assertNotIn("first_tool_ms", json.dumps(saved))
+                    current = agent.provider.measurements.report()
+                    self.assertEqual(current["token_details"]["cache_read_input_tokens"]["reported_sum"], 8)
+                    self.assertEqual(sum("token_details" in q for q in current["recent"]), 2)
+                    self.assertEqual(agent.usage_ledger.report()["attempts"], 4)
+
     def test_a_declined_scope_sends_nothing_and_siblings_cannot_repeat_the_offer(self):
         captured, approvals = [], []
         api = "messages"

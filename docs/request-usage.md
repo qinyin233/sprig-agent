@@ -29,6 +29,23 @@ stop_after_session_tokens = 100000
 
 [mini-SWE-agent 的请求循环](https://mini-swe-agent.com/latest/reference/agents/default/)在发起查询前核对步数、费用和运行时间。[OpenCode 的费用计算](https://github.com/anomalyco/opencode/blob/87cd485637992196b3d4f6aafb283a675b739f9b/packages/core/src/session/usage.ts#L11-L36)分别处理缓存、输入、推理和输出。Sprig 在 HTTP 发送前按会话记录核对可确定的次数和字节，保留供应商报告的用量。自定义网关没有可信价格时不估算货币费用。
 
+## 看模型在等什么
+
+TUI 等待回复时每秒更新状态栏。除已接收的字节数外，支持的流会显示最近收到的信号，例如“推理中”“接收工具调用”“接收正文”。连接保活也会增加接收字节，所以看到字节增长时仍可能没有模型内容。用户输入、取消和审批提示优先显示。
+
+`/usage` 和 `--metrics` 的进程统计在 `recent` 中按每次 HTTP 尝试分别记录毫秒数，从开始尝试时计时。
+
+| 字段 | 观测时点 |
+| --- | --- |
+| `first_reasoning_ms` | Chat Completions 首个非空 `reasoning_content`，Messages 首个思考块或遮盖的思考块，Responses 首个推理项 |
+| `first_tool_ms` | Chat Completions 首个带编号、名称或参数内容的工具片段，Messages 首个工具块，Responses 首个函数调用项 |
+| `first_text_ms` | 首段非空正文或拒绝文本 |
+| `elapsed_ms` | 本次 HTTP 尝试结束，包括传输与解析 |
+
+前两项只在本进程已经发起的流式请求里记录。缺少相应信号时为 `null`。例如仅发出工具调用的回复可以有 `first_tool_ms`，同时 `first_text_ms` 为空。首段时间只反映客户端收到信号的时间，不能推算服务端推理时长。若流随后中断，统计保留已观察到的时间，残缺的工具调用不会执行。统计和状态栏都不会保存或展示推理正文、参数片段。
+
+并行调查按每项实际请求结算，前两项计时和下述可选用量明细只用于当前进程。写入会话时使用传输层的原始结算记录，避免可选字段导致调查中断。恢复会话仍严格检查每条记录。[流式计时](../tests/test_metrics.py)和[并行调查](../tests/test_parallel_exploration.py)均有三协议测试。
+
 ## 当前服务返回的缓存与推理用量
 
 `/usage` 和 `--metrics` 的 `token_details` 按当前提供商实例汇总三项可选计数，最近 128 条请求里也可看到已知值。明细仅在进程内保存，用户主动导出的数值报告会包含它们。私有会话与 `--session-usage` 仍用原有基础统计格式，不保留明细。

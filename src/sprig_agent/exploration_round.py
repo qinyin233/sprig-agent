@@ -32,6 +32,7 @@ class Turn:
     total: int
     control: InvestigationControl
     attempted: bool = False
+    receipt: dict | None = None
 
 
 def _serial(parent, turn):
@@ -71,6 +72,10 @@ def _send(turn, provider, stop):
             if turn.attempted or value != {"streamed": turn.config.stream, "request_bytes": turn.size}:
                 raise ProviderError("exploration differs from reservation", code="invalid_request")
             turn.attempted = True
+        elif event == "finished":
+            # Keep the original ledger receipt. The provider's local metrics
+            # may contain optional token breakdowns or stream timings.
+            turn.receipt = value
 
     try:
         turn.control.stage("request", turn.number)
@@ -99,18 +104,20 @@ class _Request:
 
     def receipt(self, parent):
         measured = self.provider.measurements
-        if len(measured.recent) == 1 and measured.recent[0]["attempted"] == self.turn.attempted:
+        receipt = self.turn.receipt
+        if (len(measured.recent) == 1 and receipt is not None
+                and receipt["attempted"] == self.turn.attempted == measured.recent[0]["attempted"]):
             record = measured.recent[0]
-        elif not measured.recent and not self.turn.attempted:
+        elif not measured.recent and not self.turn.attempted and receipt is None:
             cancelled = RequestMeasurement(self.turn.config.stream)
             cancelled.outcome = "cancelled"
-            record = cancelled.finish()
+            receipt = record = cancelled.finish()
         else:
             parent.usage_ledger.blocked = True
             raise UsagePersistenceError("Missing exploration receipt. Restore the saved session before continuing.")
         details = {key: measured.detail_tokens[key] for key, count in measured.detail_known.items() if count}
         parent.provider.measurements.add(record, details=details)
-        return record
+        return receipt
 
 
 def _reserve(parent, items, pending, observe):

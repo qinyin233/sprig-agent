@@ -918,6 +918,54 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
         finally:
             gate.set()
 
+    async def test_stream_phases_never_reveal_unfinished_reasoning_or_call_arguments(self):
+        from sprig_agent.provider import Provider
+        from tests.test_streaming import chunk, sse
+
+        gates = [threading.Event(), threading.Event()]
+        reached = [threading.Event(), threading.Event()]
+        fragments = [sse(chunk({"reasoning_content": "private thought"}), done=False),
+                     sse(chunk({"tool_calls": [{"index": 0, "id": "partial", "type": "function",
+                                                "function": {"name": "edit_file",
+                                                             "arguments": "private arguments"}}]}), done=False)]
+
+        class PausedStream(io.BytesIO):
+            stage = 0
+
+            def read1(self, size):
+                if self.stage:
+                    reached[self.stage-1].set()
+                    gates[self.stage-1].wait(10)
+                if self.stage == 2:
+                    return b""
+                self.stage += 1
+                return fragments[self.stage-1]
+
+        provider = Provider(self.config)
+        provider.opener = Mock()
+        provider.opener.open.return_value = PausedStream()
+        app = self.app(provider)
+        async with app.run_test(size=(80, 24)) as pilot:
+            with patch("sprig_agent.tui.monotonic", return_value=100) as clock:
+                try:
+                    await self.send_text(pilot, "Inspect this")
+                    status = app.query_one("#state", Static)
+                    for index, label in enumerate(("推理中", "接收工具调用")):
+                        await self.until(pilot, reached[index].is_set)
+                        clock.return_value += 2
+                        app.refresh_jobs()
+                        self.assertIn(label, str(status.content))
+                        self.assertNotIn("private", str(status.content) + app.transcript)
+                        self.assertFalse(isinstance(app.screen, ApprovalScreen))
+                        gates[index].set()
+                    await self.until(pilot, lambda: not app.busy)
+                    self.assertNotIn("private", str(app.messages) + app.transcript)
+                    self.assertIsNone(provider.active_stream_phase)
+                    self.assertFalse(any(row.get("tool_calls") for row in app.messages))
+                finally:
+                    for gate in gates:
+                        gate.set()
+
     async def test_stream_is_visible_before_finish_and_history_continues(self):
         gate = threading.Event()
         provider = ScriptedProvider([response("first"), response("second")])
