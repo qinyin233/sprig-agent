@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+from time import monotonic
 from urllib.parse import urlsplit
 
 from rich.cells import cell_len
@@ -439,6 +440,7 @@ class SprigApp(App[int]):
         self.store = None
         self.messages = None
         self.busy = False
+        self._model_wait = None
         self.goal_busy = False
         self.task_status = 2 if resume else None
         self.task_message = "已恢复历史，未重新验收" if resume else "尚未运行任务"
@@ -747,6 +749,15 @@ class SprigApp(App[int]):
     def refresh_jobs(self):
         if not self._ui_ready or self._unmounted or not self.is_running:
             return
+        if self.busy and self._model_wait is not None:
+            started, label, last = self._model_wait
+            elapsed = int(monotonic() - started)
+            if elapsed > last:
+                self._model_wait = started, label, elapsed
+                provider = self.agent.provider
+                size = provider.active_response_bytes if isinstance(provider, Provider) else None
+                received = f" · 已收 {size} B" if size else ""
+                self._render_state(f"{elapsed} 秒{received} | {label}")
         if self.busy and self.config.explore_enabled:
             self.refresh_investigations()
         rows = self.tools.jobs.observations()
@@ -965,9 +976,16 @@ class SprigApp(App[int]):
     def show_runtime(self, event):
         label = runtime_label(event, chinese=True)
         self.set_state(label)
+        if event.phase == "model" and event.outcome == "running":
+            self._model_wait = monotonic(), label, 0
         self.event(f"[{event.sequence}] " + label)
 
     def set_state(self, text):
+        # Steering, approvals and cancellation take precedence over the timer.
+        self._model_wait = None
+        self._render_state(text)
+
+    def _render_state(self, text):
         state = self.query_one("#state", Static)
         value = self.safe(text)
         state.update(value)
@@ -991,6 +1009,8 @@ class SprigApp(App[int]):
 
     def set_busy(self, busy):
         self.busy = busy
+        if not busy:
+            self._model_wait = None
         for identity in ("files", "continue", "new", "diff", "git", "map", "context-budget", "usage", "compact", "changes", "review-changes", "rewind", "undo", "redo", "discard-history", "save", "restore", "sessions", "fork", "revise", "delete", "session-name", "requirement-board"):
             self.query_one("#" + identity).disabled = busy or (self.config.read_only and identity in {"diff", "git", "undo", "redo"})
         self.query_one("#cancel", Button).disabled = not busy

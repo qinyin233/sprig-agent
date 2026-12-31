@@ -220,6 +220,13 @@ class Provider:
             handlers.append(urllib.request.ProxyHandler({"http": config.proxy, "https": config.proxy}))
         self.opener = urllib.request.build_opener(*handlers)
         self.measurements = Measurements(track_details=True)
+        self._active_measurement = None
+
+    @property
+    def active_response_bytes(self):
+        """Number of body bytes read in the current attempt, if one is active."""
+        measurement = self._active_measurement
+        return None if measurement is None else measurement.response_bytes
 
     def _headers(self, *, stream=False):
         config = self.config
@@ -297,6 +304,7 @@ class Provider:
                     fresh()
                     headers = self._headers(stream=config.stream)
                     deadline = time.monotonic() + config.request_deadline
+                self._active_measurement = measurement
                 result = self._complete(body, headers, on_text, measurement, fresh, deadline)
                 measurement.outcome = "success"
                 return result
@@ -324,6 +332,7 @@ class Provider:
                                         request_bytes=error.request_bytes, phase=error.phase) from None
                 raise
             finally:
+                self._active_measurement = None
                 sent += int(measurement.started is not None)
                 record = measurement.finish()
                 self.measurements.add(record, details=measurement.token_details)

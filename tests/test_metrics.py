@@ -155,6 +155,20 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(provider.opener.open.call_count, 2)
         tools.execute.assert_not_called()
 
+    def test_active_response_bytes_reset_on_failure_and_interruption(self):
+        for error in (ProviderError("invalid response"), KeyboardInterrupt()):
+            provider = self.provider(b"", stream=True)
+            self.assertIsNone(provider.active_response_bytes)
+
+            def fail(*args, **kwargs):
+                self.assertEqual(provider.active_response_bytes, 0)
+                raise error
+
+            provider.opener.open.side_effect = fail
+            with self.assertRaises(type(error)):
+                provider.complete([], [])
+            self.assertIsNone(provider.active_response_bytes)
+
     def test_streaming_first_validated_text_final_usage_and_request_opt_in(self):
         body = sse(chunk({"role": "assistant"}), chunk({"content": "early"}), chunk(reason="stop"),
                    {"choices": [], "usage": {**USAGE, "extra": "fake-secret"}})

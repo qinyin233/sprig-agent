@@ -870,6 +870,54 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.agent.compact_context)
             self.assertEqual(provider.calls, [])
 
+    async def test_waiting_for_text_shows_elapsed_and_bytes_without_exposing_stream_data(self):
+        from sprig_agent.provider import Provider
+        from tests.test_streaming import chunk, sse
+
+        gate, waiting = threading.Event(), threading.Event()
+        heartbeat = b": private-heartbeat\n\n"
+
+        class PausedStream(io.BytesIO):
+            def read1(self, size):
+                if self.tell() == 0:
+                    return super().read1(min(size, len(heartbeat)))
+                waiting.set()
+                gate.wait(15)
+                return super().read1(size)
+
+        provider = Provider(self.config)
+        provider.opener = Mock()
+        body = heartbeat + sse(chunk({"content": "answer"}), chunk(reason="stop"))
+        provider.opener.open.return_value = PausedStream(body)
+        app = self.app(provider)
+        try:
+            with patch("sprig_agent.tui.monotonic", return_value=100) as clock:
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await self.send_text(pilot, "task")
+                    await self.until(pilot, waiting.is_set)
+                    status = app.query_one("#state", Static)
+                    self.assertIn("等待模型响应", str(status.content))
+                    app.query_one("#task", TextArea).load_text("未发送")
+                    clock.return_value = 112.9
+                    app.refresh_jobs()
+                    self.assertIn("12 秒", str(status.content))
+                    self.assertIn(f"{len(heartbeat)} B", str(status.content))
+                    self.assertIn("模型步骤 1/", str(status.content))
+                    self.assertNotIn("private-heartbeat", str(status.content) + app.transcript)
+                    self.assertEqual(app.query_one("#task", TextArea).text, "未发送")
+                    app.set_state("已接收新要求")
+                    clock.return_value = 120
+                    app.refresh_jobs()
+                    self.assertEqual(str(status.content), "已接收新要求")
+                    gate.set()
+                    await self.until(pilot, lambda: not app.busy)
+                    self.assertIn("answer", app.transcript)
+                    self.assertIsNone(provider.active_response_bytes)
+                    self.assertNotIn("private-heartbeat", str(app.messages))
+                    self.assertNotIn("12 秒", app.transcript)
+        finally:
+            gate.set()
+
     async def test_stream_is_visible_before_finish_and_history_continues(self):
         gate = threading.Event()
         provider = ScriptedProvider([response("first"), response("second")])
