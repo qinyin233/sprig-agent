@@ -283,7 +283,7 @@ class Provider:
             raise ProviderError("invalid or oversized model metadata response") from None
 
     def complete(self, messages, tools, on_text=None, *, check_cancelled=None, on_retry=None, on_measurement=None,
-                 fast_request=False):
+                 fast_request=False, on_reasoning_wait=None):
         config = self.config
         body, headers, deadline, pending = None, None, None, None
         sent = 0
@@ -296,7 +296,8 @@ class Provider:
         retries = 0 if any(PDF_KEY in row for row in messages) else config.retry_attempts
         for attempt in range(retries + 1):
             measurement = RequestMeasurement(config.stream,
-                (lambda value: on_measurement('started', value)) if on_measurement is not None else None)
+                (lambda value: on_measurement('started', value)) if on_measurement is not None else None,
+                on_reasoning_wait=on_reasoning_wait)
             try:
                 fresh()
                 if pending is not None:
@@ -392,6 +393,8 @@ class Provider:
                     measurement.status = status
                 reader = MeasuredResponse(response, measurement)
                 if config.stream:
+                    if measurement.on_reasoning_wait is not None:
+                        budget.before_read = measurement.check_reasoning_wait
                     if config.wire_api != "chat_completions":
                         from .native_protocols import complete_stream as native_stream
                         result = native_stream(config.wire_api, reader, on_text, config.secrets, measurement)

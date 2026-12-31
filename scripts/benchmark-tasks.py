@@ -32,6 +32,18 @@ from sprig_agent.policy import command_environment
 from sprig_agent.tools import Tools
 
 
+class _PacedNativeProvider(Provider):
+    """Keep the same stream, cancellation and usage hooks as a normal run."""
+
+    def __init__(self, config, pacer):
+        super().__init__(config)
+        self.pacer = pacer
+
+    def complete(self, *args, **kwargs):
+        self.pacer.wait()
+        return super().complete(*args, **kwargs)
+
+
 def independent_check(report, config, argv, intact, confirm, summarize, *, eligible):
     """Score the candidate separately after the client has settled its task."""
     if not report["verifier_intact"]:
@@ -162,7 +174,8 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
             text = version.stdout.decode("ascii", errors="ignore").strip()
             if version.returncode == 0 and len(text) < 32 and text.startswith("v") and all(part.isdecimal() for part in text[1:].split(".")):
                 node_version = text
-        provider = PacedProvider(provider_factory(config), pacer)
+        provider = (_PacedNativeProvider(config, pacer) if provider_factory is Provider
+                    else PacedProvider(provider_factory(config), pacer))
         history = suite.synthetic_history(case)
         approvals = {"requests": 0, "accepted": 0, "rejected": 0, "wait_ms": 0.0}
         tool_records, edit_preflight = [], []
@@ -264,6 +277,9 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "request_deadline_seconds": config.request_deadline, "command_timeout_seconds": config.timeout,
                   "generation_options": config.generation_options(),
                   "fast_after_seconds": config.fast_after_seconds,
+                  "fast_if_reasoning": config.fast_if_reasoning,
+                  "generation_after_wait": (config.generation_options(fast_request=True)
+                                            if config.fast_if_reasoning else None),
                   "fast_after_cutoff": config.fast_after_cutoff,
                   "generation_after_cutoff": (config.generation_options(fast_request=True)
                                                if config.fast_after_cutoff else None),
@@ -331,11 +347,17 @@ def repair_options(parser, args):
 
 
 def add_fast_after(parser):
+    parser.add_argument("--fast-if-reasoning", type=int, default=0,
+                        help="stop one reasoning-only stream after this many seconds and request fast mode")
     parser.add_argument("--fast-after-seconds", type=int, default=0,
                         help="request fast mode on later Sprig turns after this much model HTTP time")
 
 
 def validate_fast_after(parser, args):
+    if not 0 <= args.fast_if_reasoning <= 3600:
+        parser.error("--fast-if-reasoning must be between 0 and 3600")
+    if args.fast_if_reasoning and (not args.stream or not args.run or args.fast or getattr(args, "client", "sprig") != "sprig"):
+        parser.error("--fast-if-reasoning requires a streaming Sprig --run without --fast")
     if not 0 <= args.fast_after_seconds <= 86400:
         parser.error("--fast-after-seconds must be between 0 and 86400")
     if args.fast_after_seconds:
@@ -410,6 +432,7 @@ def main():
                                          "max_steps": args.max_steps, "stream": args.stream, "request_usage": args.request_usage,
                                          "max_tokens": args.max_tokens, "thinking": args.thinking, "fast": args.fast,
                                          "fast_after_seconds": args.fast_after_seconds,
+                                         "fast_if_reasoning": args.fast_if_reasoning,
                                          "reasoning_effort": args.reasoning_effort,
                                          "timeout": args.request_timeout, "check_before_task": args.check_before_task,
                                          "model_commands": args.model_commands or "ask",

@@ -33,6 +33,7 @@ class IdleTimeout(TimeoutError):
 class IOBudget:
     def __init__(self, idle, total, check_cancelled=None):
         self.idle, self.check_cancelled = idle, check_cancelled or (lambda: None)
+        self.before_read = None
         self.last_activity = time.monotonic()
         self.deadline = self.last_activity + total
         self.phase = None
@@ -134,6 +135,10 @@ class _Reader(io.RawIOBase):
             raise ValueError("read of closed HTTP response")
         while True:
             self.sock.settimeout(min(POLL_SECONDS, self.budget.timeout()))
+            # Poll only before waiting for more bytes. Cancellation and the
+            # normal idle / total deadlines above always have priority.
+            if self.budget.before_read is not None:
+                self.budget.before_read()
             try:
                 count = self.sock.recv_into(buffer)
             except TimeoutError:

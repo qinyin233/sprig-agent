@@ -9,7 +9,7 @@ TOPICS = {
                "list-prompts list-skills list-mcp"),
     "models": ("Providers, generation and streaming",
                "provider models list-models probe-model model wire-api base-url proxy stream thinking fast fast-after-seconds "
-               "fast-after-cutoff preserve-reasoning temperature top-p seed reasoning-effort token-limit-field max-tokens"),
+               "fast-if-reasoning fast-after-cutoff preserve-reasoning temperature top-p seed reasoning-effort token-limit-field max-tokens"),
     "files": ("Files, PDF and project instructions",
               "file file-range file-tail pdf pdf-pages reference-file reference-budget-fallback "
               "attachment-scan-bytes project-instructions instruction-file skill-dir"),

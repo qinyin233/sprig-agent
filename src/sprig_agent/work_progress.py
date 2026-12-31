@@ -45,6 +45,7 @@ class WorkSummary:
     prepared_task_sources: int = 0
     prepared_task_source_bytes: int = 0
     fast_from_step: int | None = None
+    reasoning_stop_step: int | None = None
 
 
 def _edit(name, arguments):
@@ -133,6 +134,7 @@ class WorkProgress:
         self.model_http_ms = 0.0
         self.fast_from_step = None
         self.recovered_cutoff = False
+        self.reasoning_stop_step = None
         self.inspection_calls = 0
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
@@ -342,7 +344,7 @@ class WorkProgress:
                            prepared_task_map_bytes=self.prepared_task_map_bytes,
                            prepared_task_sources=self.prepared_task_sources,
                            prepared_task_source_bytes=self.prepared_task_source_bytes,
-                           fast_from_step=self.fast_from_step)
+                           fast_from_step=self.fast_from_step, reasoning_stop_step=self.reasoning_stop_step)
 
     def snapshot(self):
         return {"source_inspection_calls": self.inspection_calls,

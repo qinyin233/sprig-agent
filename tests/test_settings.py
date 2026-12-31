@@ -175,6 +175,25 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "project configuration cannot set generation.fast_after_seconds"):
                 self.resolve(settings.with_project(project))
 
+    def test_slow_reasoning_policy_is_trusted_local_and_bound_to_streaming(self):
+        self.write(TEMPLATE + "\n[providers.agnes.generation]\nfast_if_reasoning=90\n"
+                   "\n[profiles.brief.generation]\nfast_if_reasoning=30\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, metadata = self.resolve(settings)
+            self.assertEqual(public_config(config, metadata)["fast_if_reasoning"], 90)
+            self.assertEqual(self.resolve(settings, profile="brief")[0].fast_if_reasoning, 30)
+            with self.assertRaisesRegex(ValueError, "requires streaming"):
+                self.resolve(settings, stream=False)
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "brief",
+                                          "--fast-if-reasoning", "0", "--no-stream", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["fast_if_reasoning"], 0)
+            self.assertEqual(json.loads(body)["setting_sources"]["fast_if_reasoning"], "CLI")
+            project = self.write('[generation]\nfast_if_reasoning=3', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set generation.fast_if_reasoning"):
+                self.resolve(settings.with_project(project))
+
     def test_after_cutoff_is_trusted_and_has_negative_cli_override(self):
         self.write(TEMPLATE + "\n[providers.agnes.generation]\nfast_after_cutoff=true\n"
                    "\n[profiles.repair.agent]\nrecover_output_limit=true\n")

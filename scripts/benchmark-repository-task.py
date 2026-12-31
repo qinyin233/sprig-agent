@@ -251,7 +251,8 @@ def main():
                 runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
                 options.update(wire_api=args.wire_api, fast=args.fast, reasoning_effort=args.reasoning_effort,
-                               fast_after_seconds=args.fast_after_seconds, **repair_options,
+                               fast_after_seconds=args.fast_after_seconds, fast_if_reasoning=args.fast_if_reasoning,
+                               **repair_options,
                                check_after_edit=args.check_after_edit,
                                finish_on_checks=args.finish_on_checks,
                                stream=args.stream, request_usage=args.request_usage,

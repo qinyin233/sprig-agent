@@ -20,6 +20,35 @@ suite = benchmark.suite
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_paced_native_provider_uses_real_stream_watch_and_ledger(self):
+        from tests.test_reasoning_wait import send_partial, thinking
+        from tests.test_transport import envelope, peer, reply
+
+        api = "chat_completions"
+
+        def respond(handler, stopped):
+            if len(requests) == 1:
+                send_partial(handler, thinking(api))
+                stopped.wait(8)
+            else:
+                reply(handler, envelope(api, "final", streamed=True))
+
+        for interval in (0, 0.01):
+            with self.subTest(interval=interval), peer(respond) as (url, requests, *_):
+                options = dict(model="fixture", stream=True, max_steps=2, proxy="direct", base_url=url,
+                               fast_if_reasoning=1, request_timeout=4, request_deadline=6, max_session_requests=2)
+                result = benchmark.run_case(suite.cases()["py-interval"], options, confirm=lambda _: False,
+                                            request_interval=interval)
+                self.assertEqual(len(requests), 2)
+                self.assertNotIn("thinking", json.loads(requests[0][1]))
+                self.assertEqual(json.loads(requests[1][1])["thinking"], {"type": "disabled"})
+                self.assertEqual(result["request_pacing"]["backend_starts"], 2)
+                self.assertEqual(result["work"]["reasoning_stop_step"], 1)
+                self.assertEqual(result["work"]["fast_from_step"], 2)
+                self.assertEqual(result["requests"]["session_limits"]["max_session_requests"]["remaining"], 0)
+                self.assertEqual([r["outcome"] for r in result["requests"]["recent"]], ["cancelled", "success"])
+                self.assertNotIn("private thought", repr(result))
+
     def test_expired_handle_is_distinguishable_without_disclosing_the_edit_arguments(self):
         from tests.test_tui import call
         observed, approvals = [], []

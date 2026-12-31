@@ -148,6 +148,10 @@ When an action was interrupted, inspect current state before proposing it again.
 Finish with a concise summary of changes, verification, and any remaining limitations."""
 
 
+class _ReasoningWaitExpired(KeyboardInterrupt):
+    """Cancel one live reasoning-only stream and charge the attempt before switching."""
+
+
 class ResponseSuperseded(KeyboardInterrupt):
     """Unwind one provider attempt and settle it as cancelled without stopping the task."""
 
@@ -2156,19 +2160,57 @@ class Agent:
     def _new_steering(self, before):
         return before is not None and not self.steering_ids().issubset(before)
 
+    def _reasoning_watch(self, step, messages, report, schemas, check_request):
+        seconds = self.config.fast_if_reasoning
+        if (not seconds or step >= self.config.max_steps or self.work_progress.reasoning_stop_step is not None
+                or self.work_progress.fast_from_step is not None or self.config.stop_after_session_tokens is not None
+                or self._context_pdf is not None or self._context_files or self._tool_images
+                or self.had_rejected_action or self.provider.config is not self.config
+                or self.config.generation_options() == self.config.generation_options(fast_request=True)):
+            return None
+
+        checked = False
+
+        def watch(elapsed):
+            nonlocal checked
+            if checked or elapsed < seconds:
+                return
+            checked = True
+            check_request()
+            # The current attempt is already reserved. Do not drop it when a
+            # replacement could not be sent with the remaining allowance.
+            remaining = self.session_limits().get("max_session_requests", {}).get("remaining", 1)
+            if not remaining or self._retry_blocked():
+                return
+            size = request_size(self.config, messages, schemas, check_cancelled=check_request, fast_request=True)
+            if self._advice_fits(messages, report.copy(), schemas, size=size):
+                check_request()
+                raise _ReasoningWaitExpired
+
+        return watch
+
     def _use_fast_request(self, step, messages, report, schemas, check_request):
         elapsed = self.work_progress.model_http_ms
         after_cutoff = self.config.fast_after_cutoff and self.work_progress.recovered_cutoff
-        if not after_cutoff and (not self.config.fast_after_seconds or elapsed < 1000 * self.config.fast_after_seconds):
+        timed_out = self.work_progress.reasoning_stop_step is not None
+        after_seconds = self.config.fast_after_seconds and elapsed >= 1000 * self.config.fast_after_seconds
+        if not (timed_out or after_cutoff or after_seconds):
             return False
         # Check the final tool list, session limits and any smaller ceiling
         # imposed by a previous context rejection. Never evict context for speed.
         size = request_size(self.config, messages, schemas, check_cancelled=check_request, fast_request=True)
         if not self._advice_fits(messages, report, schemas, size=size):
+            if timed_out and self.work_progress.fast_from_step is None:
+                raise ProviderError("Fast replacement no longer fits the request budget. No replacement sent.",
+                                    code="request_budget")
             self.emit("[model] Request budget or compaction threshold reached. Keeping initial settings this turn.")
             return False
         if self.work_progress.fast_from_step is None:
-            trigger = "output cutoff" if after_cutoff else f"{elapsed / 1000:.1f}s of model HTTP time"
+            trigger = f"{elapsed / 1000:.1f}s of model HTTP time"
+            if timed_out:
+                trigger = "a reasoning-only wait"
+            elif after_cutoff:
+                trigger = "output cutoff"
             self.emit(f"[model] Requesting fast mode at step {step} after {trigger}.")
         return True
 
@@ -2404,9 +2446,13 @@ class Agent:
                    'on_measurement': self._usage_observer(history)} if isinstance(self.provider, Provider) else {}
         if fast_request:
             options["fast_request"] = True
+        elif self.config.fast_if_reasoning and isinstance(self.provider, Provider):
+            watch = self._reasoning_watch(step, messages, report, schemas, check_request)
+            if watch is not None:
+                options["on_reasoning_wait"] = watch
         # Use the transport's clock. Exclude tool/approval waits, backoff,
         # preparation and auxiliary requests made outside this call.
-        track_policy = self.config.fast_after_seconds or self.config.fast_after_cutoff
+        track_policy = self.config.fast_after_seconds or self.config.fast_after_cutoff or self.config.fast_if_reasoning
         measurements = getattr(self.provider, "measurements", None) if track_policy else None
         tracking = isinstance(measurements, Measurements)
         if tracking:
@@ -3034,7 +3080,7 @@ class Agent:
                 previous_read, pending_read = pending_read, None
                 response = self._complete(messages, step=step, resume_reads=refresh, request_ceiling=ceiling,
                                           steering_before=steering_before, pending_read=previous_read, draft=draft)
-            except (ResponseSuperseded, ProviderError) as error:
+            except (ResponseSuperseded, _ReasoningWaitExpired, ProviderError) as error:
                 if isinstance(error, ResponseSuperseded) or self._new_steering(steering_before):
                     self._check_cancelled()
                     self.emit("[steering] 旧模型步骤已停止采用，其中的工具调用未执行")
@@ -3042,6 +3088,13 @@ class Agent:
                         continue
                     self._stop_reason = "superseded"
                     return messages, False
+                if isinstance(error, _ReasoningWaitExpired):
+                    self._check_cancelled()
+                    self.work_progress.reasoning_stop_step = step
+                    self.emit(f"[model] Stopped a reasoning-only stream after {self.config.fast_if_reasoning}s. "
+                              "No actions executed. The replacement uses a remaining step.")
+                    retry_ceiling = ceiling
+                    continue
                 rejected_bytes = error.request_bytes if error.code == "provider_context_limit" else None
                 summary_step = step + 1 if rejected_bytes else step
                 if ((error.code == "request_budget" or rejected_bytes) and self.config.recover_context_budget

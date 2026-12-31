@@ -237,6 +237,13 @@
           "type": "boolean",
           "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
         },
+        "fast_if_reasoning": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "description": "Once per task, interrupt a reasoning-only stream after this many seconds and request fast mode within the remaining steps. Both requests may be billed. Zero disables."
+        },
         "fast_after_cutoff": {
           "type": "boolean",
           "default": false,
@@ -1326,6 +1333,13 @@
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
               },
+              "fast_if_reasoning": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600,
+                "default": 0,
+                "description": "Once per task, interrupt a reasoning-only stream after this many seconds and request fast mode within the remaining steps. Both requests may be billed. Zero disables."
+              },
               "fast_after_cutoff": {
                 "type": "boolean",
                 "default": false,
@@ -1439,6 +1453,13 @@
                     "fast": {
                       "type": "boolean",
                       "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+                    },
+                    "fast_if_reasoning": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3600,
+                      "default": 0,
+                      "description": "Once per task, interrupt a reasoning-only stream after this many seconds and request fast mode within the remaining steps. Both requests may be billed. Zero disables."
                     },
                     "fast_after_cutoff": {
                       "type": "boolean",
@@ -1791,6 +1812,13 @@
               "fast": {
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+              },
+              "fast_if_reasoning": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600,
+                "default": 0,
+                "description": "Once per task, interrupt a reasoning-only stream after this many seconds and request fast mode within the remaining steps. Both requests may be billed. Zero disables."
               },
               "fast_after_cutoff": {
                 "type": "boolean",

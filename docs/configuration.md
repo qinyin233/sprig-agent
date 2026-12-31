@@ -262,6 +262,7 @@ uv run --locked sprig --config-schema
 | `reasoning_effort` | none/minimal/low/medium/high/xhigh/max；服务支持范围可能更窄 |
 | `thinking` | true 时按协议选择思考预设；false / `--no-thinking` 仅省略预设，不保证关闭服务端思考，见[请求字段](model-generation.md) |
 | `fast` | 默认 false。兼容的 Chat Completions 和 Messages 发送 `thinking.type="disabled"`，Responses 发送 `reasoning.effort="none"`。可用 `--fast` / `--no-fast` 覆盖，见[快速模式](model-generation.md#快速模式) |
+| `fast_if_reasoning` | 默认 0 关闭。开启流式后可设 1–3600 的整数秒，允许在仅有推理信号时中止一次等待并用剩余步骤请求快速模式。两次请求都可能计费。命令行用 `--fast-if-reasoning`，项目配置禁用。见[详细条件](model-generation.md#推理阶段等待过长时切换) |
 | `fast_after_cutoff` | 默认关闭。需同时允许 `recover_output_limit`，在首次截断恢复时请求快速模式。可用 `--fast-after-cutoff` 或 `--no-fast-after-cutoff` 覆盖，项目配置禁用。见[切换条件与恢复范围](model-generation.md#截断后切换到快速模式) |
 | `fast_after_seconds` | 默认 0 关闭。设为 1–86400 的整数秒，主循环累计模型请求耗时达标后，从下一轮起请求快速模式。项目配置禁用。可用 `--fast-after-seconds` 覆盖，见[按累计耗时切换](model-generation.md#按累计耗时切换) |
 | `extra_body` | 额外 JSON/TOML 表，至多 16 KiB、深度 12、32 个顶层键；模型、消息、工具、流式、鉴权、token 等保留键禁止覆盖 |

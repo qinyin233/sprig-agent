@@ -204,6 +204,8 @@ def main():
             options.update(repair_options)
             if args.fast:
                 options["fast"] = True
+            if args.fast_if_reasoning:
+                options["fast_if_reasoning"] = args.fast_if_reasoning
             if args.fast_after_seconds:
                 options["fast_after_seconds"] = args.fast_after_seconds
             if args.finish_on_checks:

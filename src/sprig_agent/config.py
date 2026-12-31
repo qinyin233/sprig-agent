@@ -16,7 +16,7 @@ SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "
                     "recent_models", "find_output", "latest_output")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
-GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "fast_after_seconds", "fast_after_cutoff", "temperature", "top_p",
+GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "fast_after_seconds", "fast_after_cutoff", "fast_if_reasoning", "temperature", "top_p",
                      "reasoning_effort", "seed", "token_limit_field", "extra_body")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
@@ -165,6 +165,7 @@ class Config:
     fast: bool = field(default=False, kw_only=True)
     fast_after_seconds: int = field(default=0, kw_only=True)
     fast_after_cutoff: bool = field(default=False, kw_only=True)
+    fast_if_reasoning: int = field(default=0, kw_only=True)
     config_path: Path | None = field(default=None, repr=False, compare=False)
     credential_env_vars: tuple = field(default=(), repr=False, compare=False)
     provider_name: str | None = field(default=None, compare=False)
@@ -416,6 +417,10 @@ class Config:
             raise ValueError("fast-after-seconds must be an integer from 0 to 86400")
         if type(self.fast_after_cutoff) is not bool or self.fast_after_cutoff and not self.recover_output_limit:
             raise ValueError("fast-after-cutoff must be a boolean and requires recover-output-limit")
+        if type(self.fast_if_reasoning) is not int or not 0 <= self.fast_if_reasoning <= 3600:
+            raise ValueError("fast-if-reasoning must be an integer from 0 to 3600 seconds")
+        if self.fast_if_reasoning and (not self.stream or self.fast):
+            raise ValueError("fast-if-reasoning requires streaming and conflicts with fast")
         if self.fast and self.fast_after_cutoff:
             raise ValueError("fast conflicts with fast-after-cutoff. Use only one reasoning policy")
         if self.fast and self.fast_after_seconds:
@@ -504,7 +509,7 @@ class Config:
                 raise ValueError
         except (ValueError, TypeError, RecursionError):
             raise ValueError("extra-body must be a bounded JSON object without reserved request fields") from None
-        if self.fast or self.fast_after_seconds or self.fast_after_cutoff:
+        if self.fast or self.fast_after_seconds or self.fast_after_cutoff or self.fast_if_reasoning:
             if "thinking" in extra or "reasoning" in extra:
                 raise ValueError("fast conflicts with extra-body thinking or reasoning")
             for name, key in (("chat_template_kwargs", "enable_thinking"), ("output_config", "effort")):
@@ -768,6 +773,8 @@ class Config:
             binding["fast_after_seconds"] = self.fast_after_seconds
         if self.fast_after_cutoff:
             binding["fast_after_cutoff"] = True
+        if self.fast_if_reasoning:
+            binding["fast_if_reasoning"] = self.fast_if_reasoning
         if self.preserve_reasoning:
             binding["preserve_reasoning"] = True
         if self.check_history_format != "tool_calls":

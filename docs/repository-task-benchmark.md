@@ -87,6 +87,8 @@ Sprig 报告的 [`work` 字段](runtime-status.md#任务停在原分数时看什
 
 在兼容的服务上，`--run --client sprig` 可加 [`--fast`](model-generation.md#快速模式) 显式请求关闭推理。报告中的 `generation_options` 记录请求字段。请固定任务、模型、输出上限、步数与验收，分别记录默认组和快速组的活跃时间、HTTP 时间、审批等待与独立复验结果。其他客户端会拒绝这个 Sprig 预设。
 
+测试[仅有推理信号时中止等待](model-generation.md#推理阶段等待过长时切换)可用 `--run --client sprig --stream --fast-if-reasoning 90`。报告中 `fast_if_reasoning` 是阈值，`generation_after_wait` 是切换后期望的生成字段。结合 `work.reasoning_stop_step`、`work.fast_from_step` 和实际请求记录核对。取消的尝试也要计入时间和请求次数，缺少返回用量的请求保留未知值。
+
 在 `--run --client sprig` 下可以用 `--recover-output-limit --fast-after-cutoff` 单独测量[截断后切换](model-generation.md#截断后切换到快速模式)。`fast_after_cutoff` 和 `generation_after_cutoff` 记录策略与目标字段，`work.fast_from_step` 记录首次尝试切换的步骤。`--check-source PATH` 与 `--check-after-edit --repair-source PATH` 可分别授权传输报错位置和改动附近的源码，支持重复传参。报告用 `check_source_path_count` 和 `repair_source_path_count` 记录授权条目数量。对照时请注明这些设置，避免把源码范围变化造成的差异归给快速模式。
 
 要评估保留推理的低强度模式，可单独传 `--reasoning-effort low`，与默认组和 `--fast` 组分开运行。`scripts/benchmark-repository-task.py` 和 `scripts/benchmark-tasks.py` 都接受该选项。模型可能拒绝或忽略参数，分析时同时检查返回的推理 token 细分。服务未报告用量时记为未知。

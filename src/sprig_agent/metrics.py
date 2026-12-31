@@ -66,9 +66,10 @@ def token_details(protocol, raw, totals):
 
 
 class RequestMeasurement:
-    def __init__(self, streamed, on_begin=None):
+    def __init__(self, streamed, on_begin=None, on_reasoning_wait=None):
         self.streamed = streamed
         self.on_begin = on_begin
+        self.on_reasoning_wait = on_reasoning_wait
         self.started = self.first_text = self.first_tool = self.first_reasoning = None
         self.stream_phase = None
         self.request_bytes = self.response_bytes = 0
@@ -100,6 +101,11 @@ class RequestMeasurement:
         self.stream_phase = "reasoning"
         if self.first_reasoning is None:
             self.first_reasoning = time.perf_counter()
+
+    def check_reasoning_wait(self):
+        if (self.on_reasoning_wait is not None and self.first_reasoning is not None
+                and self.first_tool is None and self.first_text is None and self.finish_reason is None):
+            self.on_reasoning_wait(time.perf_counter() - self.first_reasoning)
 
     def _delay(self, observed):
         if self.started is None or observed is None:

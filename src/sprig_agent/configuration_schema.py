@@ -29,6 +29,8 @@ def configuration_schema():
     generation = obj({
         "max_tokens": integer(1, 65536), "thinking": boolean,
         "fast": {**boolean, "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."},
+        "fast_if_reasoning": {**integer(0, 3600), "default": 0,
+                              "description": "Once per task, interrupt a reasoning-only stream after this many seconds and request fast mode within the remaining steps. Both requests may be billed. Zero disables."},
         "fast_after_cutoff": {**boolean, "default": False,
                               "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."},
         "fast_after_seconds": {**integer(0, 86400), "default": 0,

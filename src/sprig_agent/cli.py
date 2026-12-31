@@ -720,6 +720,8 @@ def main(argv=None):
                         help="request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support")
     parser.add_argument("--fast-after-seconds", type=int, metavar="SECONDS",
                         help="request --fast on later turns after this much model HTTP time in the task (0 disables, up to 86400). Requires model support")
+    parser.add_argument("--fast-if-reasoning", type=int, metavar="SECONDS",
+                        help="once per task, stop a reasoning-only stream after this wait and use a remaining step to request --fast (0 disables, up to 3600). Both attempts may be billed")
     parser.add_argument("--fast-after-cutoff", action=argparse.BooleanOptionalAction, default=None,
                         help="request --fast when recovering from an output limit and on later turns in this task. Requires --recover-output-limit and model support")
     parser.add_argument("--preserve-reasoning", action=argparse.BooleanOptionalAction, default=None,

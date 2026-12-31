@@ -47,6 +47,8 @@ api_key_env = "AGNES_API_KEY"
 # Alternatively set fast_after_seconds = 120 there to start with regular reasoning
 # and request fast mode on later turns after 120 seconds of model HTTP time.
 # Or use fast_after_cutoff = true with agent.recover_output_limit to switch only after an output limit.
+# Optional for streaming: fast_if_reasoning = 90 can discard one slow reasoning-only attempt.
+# The replacement uses a remaining step. Both requests may be billed.
 
 [agent]
 stream = true
@@ -338,6 +340,8 @@ def _validate_layer(layer, directory):
                 if name != "agent":
                     separate["stream"] = values["stream"]
                 # A generation fragment can receive agent settings from another layer.
+                if name == "generation" and separate.get("fast_if_reasoning") and "stream" not in layer.get("agent", {}):
+                    separate["stream"] = True
                 if name == "generation" and separate.get("fast_after_cutoff"):
                     separate["recover_output_limit"] = True
                 # Checks may come from a trusted profile, lower layer or CLI.
@@ -348,6 +352,8 @@ def _validate_layer(layer, directory):
                 if not separate["check_after_edit"]:
                     separate["finish_on_checks"] = False
                 Config(directory, "configuration-validation", **separate)
+        if values.get("fast_if_reasoning") and "stream" not in layer.get("agent", {}):
+            values["stream"] = True
         if values.get("fast_after_cutoff") and "recover_output_limit" not in layer.get("agent", {}):
             values["recover_output_limit"] = True  # Only for validation until layers are resolved.
         if not values["checks"]:
@@ -383,7 +389,7 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot change trusted keyboard shortcuts")
         if any(data.get("agent", {}).get(name) for name in ("inherit_env", "checks")):
             raise ValueError("project configuration cannot inherit environment or add commands")
-        for field in ("fast_after_seconds", "fast_after_cutoff"):
+        for field in ("fast_after_seconds", "fast_after_cutoff", "fast_if_reasoning"):
             if field in data.get("generation", {}):
                 raise ValueError("project configuration cannot set generation." + field)
         if "check_files" in data.get("agent", {}):
@@ -424,7 +430,7 @@ def _validate(data, directory, *, project=False):
             raise ValueError("headers_env values must be environment variable names")
         generation = _generation(entry.get("generation", {}))
         try:
-            Config(directory, "configuration-validation", base_url=url, recover_output_limit=True, **generation,
+            Config(directory, "configuration-validation", base_url=url, stream=True, recover_output_limit=True, **generation,
                    **{key: entry[key] for key in TRANSPORT_FIELDS if key in entry},
                    headers=tuple(headers.items()) + tuple((key, "validation") for key in header_env))
         except (OSError, ValueError, TypeError):
@@ -443,7 +449,7 @@ def _validate(data, directory, *, project=False):
                 raise ValueError("each model alias requires a unique nonempty id")
             ids.add(model["id"])
             try:
-                Config(directory, model["id"], recover_output_limit=True, **_generation(model.get("generation", {})),
+                Config(directory, model["id"], stream=True, recover_output_limit=True, **_generation(model.get("generation", {})),
                        **({"max_context_bytes": model["max_context_bytes"]} if "max_context_bytes" in model else {}))
             except (OSError, ValueError, TypeError):
                 raise ValueError("invalid model generation or context setting (values withheld)") from None
@@ -754,6 +760,7 @@ def public_config(config, metadata):
             "agent": {**{name: getattr(config, name) for name in AGENT_DEFAULTS}, "checks": config.check_manifest()},
             "generation": config.generation_options(),
             "fast_after_seconds": config.fast_after_seconds, "fast_after_cutoff": config.fast_after_cutoff,
+            "fast_if_reasoning": config.fast_if_reasoning,
             "context": {name: getattr(config, field) for name, field in CONTEXT_FIELDS.items()},
             "transport": {"request_timeout": config.request_timeout, "request_deadline": config.request_deadline, "proxy": config.proxy,
                           "retry_attempts": config.retry_attempts,

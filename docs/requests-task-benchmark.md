@@ -66,7 +66,7 @@ uv run --project benchmarks/repositories/requests --locked python -I -B scripts/
 
 Sprig 的真实运行可加 `--recover-output-limit`，在原轮数内对一次输出超限重新请求。报告记录开关和实际请求结果，便于与其他条件一致的运行对照。
 
-使用 `--run --client sprig` 时，可加 `--recover-output-limit --fast-after-cutoff`，让模型从第一次截断恢复起请求快速模式。可用 `--check-source PATH` 和 `--check-after-edit --repair-source PATH` 分别允许发送报错位置与改动附近的源码，按需重复传参。分组与记录见[仓库任务对照](repository-task-benchmark.md)。
+使用 `--run --client sprig` 时，可加 `--recover-output-limit --fast-after-cutoff`，让模型从第一次截断恢复起请求快速模式。可用 `--check-source PATH` 和 `--check-after-edit --repair-source PATH` 分别允许发送报错位置与改动附近的源码，按需重复传参。若要单独控制推理阶段等待时间，使用 `--stream --fast-if-reasoning 90`。启用后可能中止一次请求并使用一个剩余步骤，两次请求都可能计费。分组与记录见[仓库任务对照](repository-task-benchmark.md)。
 
 ## 运行环境与进程边界
 

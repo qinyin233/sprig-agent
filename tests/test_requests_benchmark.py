@@ -241,7 +241,8 @@ class RequestsBenchmarkTests(unittest.TestCase):
 
     def test_repair_options_are_forwarded_only_to_sprig(self):
         base = ["requests-task", "--fixture", str(self.fixture), "--run", "--model", "fixture"]
-        for flags in (["--fast-after-cutoff"], ["--repair-source", "src/"],
+        for flags in (["--fast-if-reasoning", "5"], ["--stream", "--fast-if-reasoning", "3601"],
+                      ["--fast-after-cutoff"], ["--repair-source", "src/"],
                       ["--check-source", "../x"], ["--check-source", "src/", "--client", "mini"]):
             with (self.subTest(flags=flags), patch.object(sys, "argv", base + flags),
                   patch.object(entry.task_module, "RequestsTask") as adapter,
@@ -251,7 +252,7 @@ class RequestsBenchmarkTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             adapter.assert_not_called()
             key.assert_not_called()
-        flags = ["--fast-after-cutoff", "--recover-output-limit", "--check-after-edit",
+        flags = ["--stream", "--fast-if-reasoning", "20", "--fast-after-cutoff", "--recover-output-limit", "--check-after-edit",
                  "--repair-source", "src/", "--check-source", "src/a.py", "--check-source", "tests/"]
         with (patch.object(sys, "argv", base + flags), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True),
@@ -261,6 +262,7 @@ class RequestsBenchmarkTests(unittest.TestCase):
             self.assertEqual(entry.main(), 1)
             options = run.call_args.args[1]
             self.assertTrue(options["fast_after_cutoff"])
+            self.assertEqual(options["fast_if_reasoning"], 20)
             self.assertEqual(options["repair_source_paths"], ("src/",))
             self.assertEqual(options["check_source_paths"], ("src/a.py", "tests/"))
 
