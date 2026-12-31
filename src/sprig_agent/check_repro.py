@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 
 from .config import redact, terminal_text
-from .check_failures import comparison_report, failure_delta
+from .check_failures import comparison_report, failure_delta, failure_profile
 from .json_budget import JSON_OPTIONS, JsonBudgetExceeded, encoded_size
 
 
@@ -317,6 +317,11 @@ def card(config, messages, position):
         result[label]["output_excerpt"] = excerpt
         result[label]["excerpt_truncated"] = (len(text) > 2048 or data.get("output_truncated") is True
                                                 or data.get("output_limited") is True)
+    for label, row in (("source", source), ("latest_same_check", latest)):
+        if row and (profile := failure_profile(redact(row["result"], config.secrets))):
+            entry = {**result[label], "failure_profile": profile}
+            if redact(profile, config.secrets) == profile and encoded_size({**result, label: entry}) <= budget:
+                result[label] = entry
     for entry in (result.get("latest_same_check"), result.get("source")):
         if len(json.dumps(result, **JSON_OPTIONS).encode("utf-8")) <= budget:
             return result
@@ -356,6 +361,9 @@ def markdown(report):
             lines += ["", _code_block(row["output_excerpt"])]
         if row.get("excerpt_truncated"):
             lines.append("Output excerpt is incomplete.")
+        if "failure_profile" in row:
+            lines += ["", "Failure groups in the complete report", "",
+                      _code_block(json.dumps(row["failure_profile"], ensure_ascii=False), "json")]
     if "failure_delta" in report:
         lines += ["", "## Reported test failures", "",
                   "Compared with the original failure. Missing IDs alone do not prove that tests passed.",

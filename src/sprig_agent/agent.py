@@ -64,7 +64,7 @@ from .requirements import (REQUIREMENT_KEY, change as requirement_change, model_
 from .requirement_checks import CHECK_KEY, RequirementCheck, latest_attempt, report as check_report, valid_indices
 from .check_repro import (OBSERVATION_KEY, check_observation, failure as check_failure, hide_check_paths,
                           model_check_message, retry_check)
-from .check_failures import comparison_report, failure_delta
+from .check_failures import comparison_report, failure_delta, failure_profile
 from .check_sources import batch_suggestions, diagnostic_locations, fit_excerpts
 from .requirement_edits import EDIT_SCOPE, scoped_tasks
 from .change_receipts import EDIT_IDS, EDIT_TOOLS
@@ -2314,6 +2314,15 @@ class Agent:
                 schemas = offered
                 draft.offered = True
         if not self.had_rejected_action and not recovering_output and not resume_reads:
+            # Optional labels come last. Never displace a verified version,
+            # a diagnostic line, a check delta or the original check output.
+            if self.config.checks:
+                for index, _, result in failed_checks(self.config, messages):
+                    self._check_cancelled()
+                    profile = failure_profile(result)
+                    if profile and redact(profile, self.config.secrets) == profile:
+                        self._fit_tool_observations(messages, report, schemas,
+                                                    {index: {**result, "failure_profile": profile}})
             offered = {schema["function"]["name"] for schema in schemas}
             hint = self.work_progress.failures.advice(step, offered, last=remaining == 0)
             if hint and not self._retry_blocked() and redact(hint, self.config.secrets) == hint:

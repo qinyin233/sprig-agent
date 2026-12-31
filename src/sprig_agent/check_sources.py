@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import unquote
 
-from .check_failures import complete_output, failure_details
+from .check_failures import comparison_report, complete_output, failure_details
 from .check_repro import absolute_check_paths, mask_check_paths
 from .config import redact, terminal_text
 from .rust_checks import RustFailure, has_test_run
@@ -47,13 +47,26 @@ def _prioritized(items, delta):
     return sorted(enumerate(items, 1), key=lambda pair: pair[0] not in priority)
 
 
+def _listed_cases(kind, names, delta):
+    if kind == "json_backends":
+        # Cases remain numbered within their own backend, even when a single
+        # definition handles several groups. Give every backend a turn.
+        groups = [enumerate(row.names, 1) for row in names.values()]
+        for entries in zip_longest(*groups):
+            for backend, item in enumerate(entries, 1):
+                if item:
+                    yield (backend, item[0]), item[1]
+    else:
+        yield from _prioritized(names.names if kind == "json_counts" else names, delta)
+
+
 def _test_locations(report, delta, text):
     if not report:
         return []
     kind, names = report
     frames = _method_frames(text) if kind == "unittest" else {}
     grouped = {}
-    for index, name in _prioritized(names, delta):
+    for index, name in _listed_cases(kind, names, delta):
         number = None
         if kind == "unittest":
             match = re.fullmatch(r"(\w+) \(([\w.]+)\)", name)
@@ -350,7 +363,13 @@ def diagnostic_locations(config, result, hidden=None):
     if hidden is None:
         hidden = absolute_check_paths(chain.from_iterable(config.checks))
     text = mask_check_paths(redact(text, config.secrets), hidden, plain_text=True)
-    report, cases = failure_details({**result, "output": text})
+    safe = {**result, "output": text}
+    if text.startswith("{"):
+        # Complete, validated counts may contain only some case names. Use
+        # those for navigation without making the failure list comparable.
+        report, cases = comparison_report(safe), ()
+    else:
+        report, cases = failure_details(safe)
     delta = result.get("failure_delta")
     if cases:
         return _case_locations(cases, delta), {}
@@ -497,7 +516,10 @@ def batch_suggestions(tools, checks, *, excerpts=None, prepared=None):
                 excerpts[index, len(reads)] = row.excerpt
         if row.positions:
             link = {"status": row.status} if row.status else {"suggestion_1based": len(reads)}
-            links.append({"positions_1based": list(row.positions), **link})
+            if isinstance(row.positions[0], tuple):
+                links.append({"backend_case_pairs_1based": [list(p) for p in row.positions], **link})
+            else:
+                links.append({"positions_1based": list(row.positions), **link})
     return {index: list(_options(*group)) for index, group in grouped.items()}
 
 
@@ -532,8 +554,11 @@ def display(tools, command, result):
     for row in rows:
         heading = row.path
         if row.positions:
-            numbers = "、".join(map(str, row.positions[:8]))
-            label = f"报告第 {numbers} 项"
+            if isinstance(row.positions[0], tuple):
+                label = "、".join(f"第 {b} 组第 {i} 项" for b, i in row.positions[:8])
+            else:
+                numbers = "、".join(map(str, row.positions[:8]))
+                label = f"报告第 {numbers} 项"
             if len(row.positions) > 8:
                 label += f" 等共 {len(row.positions)} 项"
             heading = f"{label} · {heading}"

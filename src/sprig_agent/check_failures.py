@@ -98,7 +98,7 @@ def complete_output(result):
             or "error" in result or not isinstance(text, str) or not 0 < len(text) <= 65536
             or any(result.get(flag, False) is not False for flag in (
                 "timed_out", "output_limited", "output_truncated", "output_context_truncated",
-                "interrupted", "skipped", "cancelled", "outcome", "context_elided"))):
+                "interrupted", "skipped", "cancelled", "outcome", "partial", "context_elided"))):
         return None
     return text.strip() or None
 
@@ -203,6 +203,56 @@ def comparison_report(result):
             totals = _totals(data)
             return ("json_counts", totals) if totals else None
     return failure_list(result)
+
+
+def _families(names):
+    """Group by a parametrized test node or a literal colon-delimited label."""
+    groups = {}
+    for index, name in enumerate(names, 1):
+        node, bracket, suffix = name.partition("[")
+        if bracket and suffix.endswith("]") and "::" in node:
+            key = "test", node
+        else:
+            prefix, separator, rest = name.partition(":")
+            if not separator or not prefix.isidentifier() or not rest or rest.startswith((":", "/")):
+                continue
+            key = "prefix", prefix
+        groups.setdefault(key, []).append(index)
+    for (kind, _), indices in groups.items():
+        if len(indices) > 1:
+            yield {"match": kind, "positions_1based": indices}
+
+
+def failure_profile(result):
+    """Expose only ordinals in the current report, even for an initial failure."""
+    if result.get("returncode") != 1 or not (complete_output(result) or "").startswith("{"):
+        return None
+    report = comparison_report(result)
+    if not report:
+        return None
+    kind, rows = report
+    profile = {}
+    if kind == "json_backends":
+        profile["failed_per_backend"] = [len(row.names) for row in rows.values()]
+        families = [{"backend_1based": position, **group}
+                    for position, row in enumerate(rows.values(), 1) for group in _families(row.names)]
+    elif kind == "json_counts":
+        families = list(_families(rows.names))
+        if rows.unlisted:
+            profile["unlisted"] = rows.unlisted
+    elif kind == "json":
+        families = list(_families(rows))
+    else:
+        return None
+    if families:
+        profile["families"] = families[:8]
+        if len(families) > 8:
+            profile["omitted_families"] = len(families) - 8
+    if not profile:
+        return None
+    profile["note"] = ("Positions refer to listed failures within each group. Names alone cannot establish "
+                       "a common cause. Tests may be external. Compare the requested behavior with the implementation.")
+    return profile
 
 
 def _counts(old, now):
