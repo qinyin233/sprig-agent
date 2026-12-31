@@ -17,6 +17,7 @@ SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
 GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "temperature", "top_p", "reasoning_effort", "seed", "token_limit_field", "extra_body")
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
     "request_timeout", "request_deadline", "retry_attempts", "proxy", "api_key_header", "api_key_scheme", "preserve_reasoning",
     "check_history_format", "wire_api", "max_context_bytes", "secret_values", "credential_env_vars", "setting_sources"))
@@ -452,7 +453,7 @@ class Config:
             value = getattr(self, name)
             if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high):
                 raise ValueError(name + " is outside the supported finite range")
-        if self.reasoning_effort is not None and (not isinstance(self.reasoning_effort, str) or self.reasoning_effort not in {"none", "minimal", "low", "medium", "high", "xhigh", "max"}):
+        if self.reasoning_effort is not None and (not isinstance(self.reasoning_effort, str) or self.reasoning_effort not in REASONING_EFFORTS):
             raise ValueError("invalid reasoning-effort")
         if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed <= 2147483647):
             raise ValueError("seed must be an integer between 0 and 2147483647")

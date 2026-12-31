@@ -15,7 +15,7 @@ spec = importlib.util.spec_from_file_location("requests_repository_task", REPO /
 task_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(task_module)
 bench = task_module.bench
-from sprig_agent.config import Config, environment_api_key, redact, terminal_text
+from sprig_agent.config import REASONING_EFFORTS, Config, environment_api_key, redact, terminal_text
 from sprig_agent.tools import ToolError, Tools
 
 
@@ -119,7 +119,7 @@ def main():
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--top-p", type=float)
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--reasoning-effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"))
+    parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS)
     parser.add_argument("--token-limit-field", choices=("max_tokens", "max_completion_tokens"), default="max_tokens")
     parser.add_argument("--request-interval", type=float, default=0)
     parser.add_argument("--check-before-task", action="store_true")

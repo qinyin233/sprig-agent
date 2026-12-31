@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "benchmarks" / "clients"))
 import suite
 from sprig_agent.agent import Agent
 from sprig_agent.cli import approve
-from sprig_agent.config import Config, environment_api_key, redact, terminal_text
+from sprig_agent.config import REASONING_EFFORTS, Config, environment_api_key, redact, terminal_text
 from sprig_agent.edit_batch import EditPreview
 from request_pacing import PacedProvider, RequestPacer
 from tool_diagnostics import ToolDiagnostics
@@ -308,6 +308,7 @@ def main():
     reasoning = parser.add_mutually_exclusive_group()
     reasoning.add_argument("--thinking", action="store_true")
     reasoning.add_argument("--fast", action="store_true", help="request reasoning off on compatible models")
+    parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS)
     parser.add_argument("--check-before-task", action="store_true", help="freshly approve fixed baseline checks before model actions; final acceptance remains mandatory")
     parser.add_argument("--request-interval", type=float, default=0)
     parser.add_argument("--request-timeout", type=float, default=30)
@@ -327,6 +328,8 @@ def main():
             parser.error("--model-commands requires --run")
         if args.fast and not args.run:
             parser.error("--fast requires --run")
+        if args.reasoning_effort is not None and (args.fast or not args.run):
+            parser.error("--reasoning-effort requires --run and conflicts with --fast")
         if not math.isfinite(args.request_timeout) or not 0 < args.request_timeout <= 120:
             parser.error("--request-timeout must be finite and greater than 0, at most 120 seconds")
         if args.report and (args.report.exists() or args.report.is_symlink()):
@@ -352,6 +355,7 @@ def main():
                 report = run_case(case, {"model": args.model, "base_url": args.base_url, "api_key": key,
                                          "max_steps": args.max_steps, "stream": args.stream, "request_usage": args.request_usage,
                                          "max_tokens": args.max_tokens, "thinking": args.thinking, "fast": args.fast,
+                                         "reasoning_effort": args.reasoning_effort,
                                          "timeout": args.request_timeout, "check_before_task": args.check_before_task,
                                          "model_commands": args.model_commands or "ask",
                                          "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,

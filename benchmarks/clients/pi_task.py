@@ -151,6 +151,7 @@ def run_worker(node, broker, private, task):
 
 def run_case(case, options, *, case_adapter, request_interval=0, confirm=approve, post_check=None, emit=None):
     if (case.get("history_reads") or options.get("check_before_task") or options.get("thinking") or options.get("fast")
+            or options.get("reasoning_effort") is not None
             or options.get("wire_api", "chat_completions") != "chat_completions"):
         raise ValueError("unsupported Pi benchmark options")
     node, sdk = installation()

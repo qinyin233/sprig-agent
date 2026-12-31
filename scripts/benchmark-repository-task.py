@@ -17,7 +17,7 @@ task_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(task_module)
 bench = task_module.fixture.bench
 
-from sprig_agent.config import Config, environment_api_key, redact, terminal_text
+from sprig_agent.config import REASONING_EFFORTS, Config, environment_api_key, redact, terminal_text
 from sprig_agent.tools import Tools
 
 
@@ -137,6 +137,7 @@ def main():
     reasoning = parser.add_mutually_exclusive_group()
     reasoning.add_argument("--thinking", action="store_true")
     reasoning.add_argument("--fast", action="store_true", help="request the Sprig explicit reasoning-off preset on compatible models")
+    parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS, help="explicit effort for compatible Sprig models")
     parser.add_argument("--check-before-task", action="store_true", help="run fixed baseline checks with fresh approval before the normal model loop")
     parser.add_argument("--check-after-edit", action="store_true", help="propose a fresh fixed check after a successful edit batch")
     parser.add_argument("--max-context-bytes", type=int, default=131072)
@@ -173,10 +174,12 @@ def main():
         if args.request_deadline is not None and not 0 < args.request_deadline <= 3600:
             parser.error("--request-deadline must be finite and greater than 0, at most 3600 seconds")
         streaming_client = args.client in ("pi", "opencode")
+        if args.fast and args.reasoning_effort is not None:
+            parser.error("--fast conflicts with --reasoning-effort")
         if streaming_client and args.run and (args.thinking or args.check_before_task):
             parser.error("Pi and OpenCode use streaming Chat Completions, thinking off and no baseline check")
         if (args.client != "sprig" or not args.run) and (
-                args.request_deadline is not None or args.check_after_edit or args.fast
+                args.request_deadline is not None or args.check_after_edit or args.fast or args.reasoning_effort is not None
                 or (args.stream and (not streaming_client or not args.run)) or args.request_usage
                 or args.preserve_reasoning or args.compact_context or args.deduplicate_reads or args.stable_prefix
                 or args.task_map_bytes or args.recover_output_limit or args.model_commands is not None
@@ -237,7 +240,8 @@ def main():
             if flask and args.client == "mini":
                 runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
-                options.update(wire_api=args.wire_api, fast=args.fast, check_after_edit=args.check_after_edit,
+                options.update(wire_api=args.wire_api, fast=args.fast, reasoning_effort=args.reasoning_effort,
+                               check_after_edit=args.check_after_edit,
                                stream=args.stream, request_usage=args.request_usage,
                                preserve_reasoning=args.preserve_reasoning, compact_context=args.compact_context,
                                deduplicate_reads=args.deduplicate_reads, stable_prefix=args.stable_prefix,

@@ -16,7 +16,7 @@ from .attachments import LineSelection, TailSelection, attachment_argument, line
 from .pdf_inputs import PdfSelection, page_bounds, parse_pdf_command
 from .changes import ChangeError, ChangeHistory
 from .change_receipts import RECORD_ID
-from .config import TOOL_NAMES, redact, terminal_text
+from .config import REASONING_EFFORTS, TOOL_NAMES, redact, terminal_text
 from .diagnostics import diagnose
 from .model_probe import probe_model
 from .provider import Provider, ProviderError
@@ -704,7 +704,7 @@ def main(argv=None):
     parser.add_argument("--temperature", type=float, help="sampling temperature when supported")
     parser.add_argument("--top-p", type=float, help="nucleus sampling probability when supported")
     parser.add_argument("--seed", type=int, help="request a provider sampling seed")
-    parser.add_argument("--reasoning-effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+    parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS,
                         help="request a reasoning effort level when supported")
     parser.add_argument("--token-limit-field", choices=("max_tokens", "max_completion_tokens"),
                         help="Chat Completions output limit parameter")

@@ -1,6 +1,6 @@
 """Editor assistance for the TOML configuration; runtime validation is authoritative."""
 
-from .config import RESERVED_BODY_FIELDS, TOOL_NAMES, SHORTCUT_ACTIONS
+from .config import REASONING_EFFORTS, RESERVED_BODY_FIELDS, TOOL_NAMES, SHORTCUT_ACTIONS
 from .local_commands import COMMANDS
 from .prompt_templates import NAME_PATTERN
 from .settings import PRESETS
@@ -30,7 +30,7 @@ def configuration_schema():
         "max_tokens": integer(1, 65536), "thinking": boolean,
         "fast": {**boolean, "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."},
         "temperature": number(0, 2), "top_p": number(0, 1),
-        "seed": integer(0, 2147483647), "reasoning_effort": {"enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]},
+        "seed": integer(0, 2147483647), "reasoning_effort": {"enum": list(REASONING_EFFORTS)},
         "token_limit_field": {"enum": ["max_tokens", "max_completion_tokens"]},
         "extra_body": {"type": "object", "maxProperties": 32, "propertyNames": {"not": {"enum": sorted(RESERVED_BODY_FIELDS)}},
                        "description": "Provider-specific JSON fields; <=16 KiB, depth <=12. Reserved request/security fields are rejected."},

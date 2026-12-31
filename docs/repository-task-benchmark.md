@@ -87,6 +87,8 @@ Sprig 报告的 [`work` 字段](runtime-status.md#任务停在原分数时看什
 
 在兼容的服务上，`--run --client sprig` 可加 [`--fast`](model-generation.md#快速模式) 显式请求关闭推理。报告中的 `generation_options` 记录请求字段。请固定任务、模型、输出上限、步数与验收，分别记录默认组和快速组的活跃时间、HTTP 时间、审批等待与独立复验结果。其他客户端会拒绝这个 Sprig 预设。
 
+要评估保留推理的低强度模式，可单独传 `--reasoning-effort low`，与默认组和 `--fast` 组分开运行。`scripts/benchmark-repository-task.py` 和 `scripts/benchmark-tasks.py` 都接受该选项。模型可能拒绝或忽略参数，分析时同时检查返回的推理 token 细分。服务未报告用量时记为未知。
+
 Sprig 的 `--run` 可单独启用 [`--syntax-guard`](edit-syntax.md#写入前语法保护) 和 [`--task-map-bytes 2048`](task-map.md#首轮地图)。后者会向提供商发送部分文件路径、声明名和行号。两者默认关闭。对照时应保留报告的 `syntax_guard` 和 `task_map_bytes` 字段。mini 和离线校准不接受这两项控制。
 
 在仓库根目录执行。首次准备下载固定公开归档，目标必须不存在；内容受大小和摘要校验约束，不执行归档代码：

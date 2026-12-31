@@ -33,6 +33,9 @@ class RepositoryTaskTests(unittest.TestCase):
                 with self.subTest(name=name), patch.object(module, dependency) as setup:
                     with self.assertRaises(ValueError):
                         module.run_case({}, {"fast": True, "model": "fixture"}, case_adapter=None)
+                    if name in {"pi", "opencode"}:
+                        with self.assertRaises(ValueError):
+                            module.run_case({}, {"reasoning_effort": "low", "model": "fixture"}, case_adapter=None)
                     setup.assert_not_called()
 
     def test_invalid_output_cap_is_rejected_before_credentials_or_fixture_access(self):
@@ -86,8 +89,14 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual(options["focus_after_inspections"], 3)
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
+            with patch.object(sys, "argv", [flag for flag in argv if flag != "--fast"] + ["--reasoning-effort", "low"]):
+                self.assertEqual(driver.main(), 1)
+                self.assertEqual(run.call_args.args[1]["reasoning_effort"], "low")
+                self.assertIs(run.call_args.args[1]["fast"], False)
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
                       ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
+                      ["--fast", "--reasoning-effort", "low"], ["--reasoning-effort", "invalid"],
+                      ["--client", "pi", "--reasoning-effort", "low"],
                       ["--focus-after-inspections", "-1"], ["--client", "pi", "--focus-after-inspections", "2"],
                       ["--max-output-recoveries", "2"], ["--max-output-recoveries", "4"],
                       ["--recover-output-limit", "--max-output-recoveries", "2"],
