@@ -2313,6 +2313,17 @@ class Agent:
             if offered and self._advice_fits(messages, report, offered):
                 schemas = offered
                 draft.offered = True
+        if not self.had_rejected_action and not recovering_output and not resume_reads:
+            offered = {schema["function"]["name"] for schema in schemas}
+            hint = self.work_progress.failures.advice(step, offered, last=remaining == 0)
+            if hint and not self._retry_blocked() and redact(hint, self.config.secrets) == hint:
+                # Keep the stable prefix and any revalidated read IDs intact.
+                messages.append(application_message(hint))
+                if self._advice_fits(messages, report, schemas):
+                    self.work_progress.failure_hints += 1
+                    self.emit("[recovery] Two responses hit the same tool error. Included a correction hint.")
+                else:
+                    messages.pop()
         fast_request = self._use_fast_request(step, messages, report, schemas, check_request)
         self._offered_schemas = schemas
         if self.references.observed != self._prepared_reference_observations:

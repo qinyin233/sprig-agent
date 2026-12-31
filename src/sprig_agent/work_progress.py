@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from .command_launch import CommandNotStarted
 from .config import TOOL_NAMES
+from .response_failures import FailureRounds
 from .revisions import command_settled
 
 INSPECTIONS = frozenset({"list_files", "glob", "read_file", "search", "grep", "project_map"})
@@ -28,6 +29,7 @@ class WorkSummary:
     inspection_rounds: int = 0
     inspection_calls: int = 0
     repeated_inspection_rounds: int = 0
+    failure_hints: int = 0
     repeat_focus_step: int | None = None
     inspection_focus_step: int | None = None
     command_proposals: int = 0
@@ -133,6 +135,8 @@ class WorkProgress:
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
         self.repeated_inspection_rounds = 0
+        self.failures = FailureRounds()
+        self.failure_hints = 0
         self._batch_keys = []
         self._batch_step = 0
         self._period = 0
@@ -225,6 +229,7 @@ class WorkProgress:
                 and not self.edit_proposals and not self.command_proposals)
 
     def reset_inspections(self, *, after_command=False):
+        self.failures = FailureRounds()
         self._reset_reminder()
         self.only_inspected = False
         self._after_command = after_command
@@ -233,6 +238,7 @@ class WorkProgress:
 
     def model_response(self, step, schemas, requests, *, draft=None):
         self.model_responses += 1
+        self.failures = self.failures.begin(step, len(requests))
         offered = {item["function"]["name"] for item in schemas}
         if offered.intersection({"edit_file", "edit_lines", "patch_files"}):
             self.text_edit_offered_rounds += 1
@@ -263,6 +269,7 @@ class WorkProgress:
 
     def observe(self, step, name, result, *, arguments=None, declined=False, pending_write=False,
                 unavailable_repair=False):
+        self.failures = self.failures.observe(step, name, result, blocked=declined or pending_write or unavailable_repair)
         if name == "run" and isinstance(result, CommandNotStarted):
             # Count the approval. A proven launch failure cannot invalidate
             # the baseline by itself or restore an invalidated one.
@@ -322,6 +329,7 @@ class WorkProgress:
                            patch_retries=tuple(self.patch_retries.items()),
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
                            repeated_inspection_rounds=self.repeated_inspection_rounds,
+                           failure_hints=self.failure_hints,
                            repeat_focus_step=self.repeat_focus_step,
                            inspection_focus_step=self.inspection_focus_step,
                            command_proposals=self.command_proposals, approved_commands=self.command_approvals,

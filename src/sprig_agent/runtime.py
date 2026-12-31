@@ -98,6 +98,8 @@ def work_label(snapshot, *, chinese=False):
                      if work['edit_proposals'] else "no edit proposal")
         if work['first_change_step'] is not None:
             parts.append(f"first confirmed change at step {work['first_change_step']}")
+    if count := work.get("failure_hints"):
+        parts.append(f"重复错误提示 {count} 次" if chinese else f"failure hints {count}")
     if retries := work.get("patch_retries"):
         counts = "/".join(str(retries.get(key, 0)) for key in ("offered", "requested", "expanded"))
         parts.append(f"补丁重提 提供/请求/展开 {counts}" if chinese else f"patch retry offered/requested/expanded {counts}")
