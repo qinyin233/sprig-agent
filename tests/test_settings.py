@@ -175,6 +175,24 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "project configuration cannot set generation.fast_after_seconds"):
                 self.resolve(settings.with_project(project))
 
+    def test_after_cutoff_is_trusted_and_has_negative_cli_override(self):
+        self.write(TEMPLATE + "\n[providers.agnes.generation]\nfast_after_cutoff=true\n"
+                   "\n[profiles.repair.agent]\nrecover_output_limit=true\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings, profile="repair")
+            self.assertTrue(public_config(config, details)["fast_after_cutoff"])
+            self.assertNotIn("fast_after_cutoff", public_config(config, details)["generation"])
+            for switch, expected in (("--no-fast-after-cutoff", False), ("--fast-after-cutoff", True)):
+                status, body, _ = self.invoke(["--config", str(self.path), "--profile", "repair",
+                                              switch, "--show-config"])
+                self.assertEqual(status, 0)
+                self.assertEqual(json.loads(body)["fast_after_cutoff"], expected)
+                self.assertEqual(json.loads(body)["setting_sources"]["fast_after_cutoff"], "CLI")
+            project = self.write('[generation]\nfast_after_cutoff=true', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set generation.fast_after_cutoff"):
+                self.resolve(settings.with_project(project))
+
     def test_task_source_opt_in_is_trusted_only_with_profile_and_cli_override(self):
         self.write(TEMPLATE.replace("task_source_bytes = 0", "task_source_bytes = 4096")
                    + "\n[profiles.quiet.context]\ntask_source_bytes=0\n")

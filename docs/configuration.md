@@ -109,6 +109,8 @@ uv run --locked sprig --tui --preset coding --max-steps 8 --focus-after-inspecti
 
 可信用户或 profile 可设 `[agent].check_source_paths = ["src/", "tests/test_api.py"]`，允许模型在下一次请求里直接看到[固定检查失败位置的源码](manual-verification.md#在检查失败时附带源码)。默认列表为空。文件路径只选单个文件，目录必须以 `/` 结尾。可重复的 `--check-source PATH` 会替换配置中的列表，`--no-check-sources` 清空本次选择。选择范围绑定到会话。受限项目层不能设置该项。
 
+当检查只列出失败名称时，可信用户或 profile 可以独立设置 `[agent].repair_source_paths = ["src/"]`。开启编辑后检查后，这允许在失败后的下一次模型请求和紧接其后的[截断恢复](model-generation.md#截断后切换到快速模式)中发送[刚改动位置附近的当前源码](edit-checks.md#检查没有给出报错行时)。默认关闭。选择规则与 `check_source_paths` 相同，两个列表分别生效。重复使用 `--repair-source PATH` 可替换列表。`--no-repair-sources` 清空本次选择。
+
 `[agent].syntax_guard=true` 在文件编辑审批前拒绝新引入的解析错误。默认关闭，可信 profile 或 `--syntax-guard` / `--no-syntax-guard` 可覆盖，项目配置不能修改。详见[写入前语法保护](edit-syntax.md#写入前语法保护)。
 
 `[agent].recover_output_limit=true` 开启输出截断恢复，默认允许一次。可信用户配置、profile 或 `--max-output-recoveries 2` 可以提高上限，范围为 1–3。每次额外恢复都要求紧接一次新的编辑后检查失败，并消耗原有的模型步数。只调高上限不会启用恢复。可用 `--recover-output-limit` 或 `--no-recover-output-limit` 开关此功能。见[模型输出配置](model-generation.md)。
@@ -260,6 +262,7 @@ uv run --locked sprig --config-schema
 | `reasoning_effort` | none/minimal/low/medium/high/xhigh/max；服务支持范围可能更窄 |
 | `thinking` | true 时按协议选择思考预设；false / `--no-thinking` 仅省略预设，不保证关闭服务端思考，见[请求字段](model-generation.md) |
 | `fast` | 默认 false。兼容的 Chat Completions 和 Messages 发送 `thinking.type="disabled"`，Responses 发送 `reasoning.effort="none"`。可用 `--fast` / `--no-fast` 覆盖，见[快速模式](model-generation.md#快速模式) |
+| `fast_after_cutoff` | 默认关闭。需同时允许 `recover_output_limit`，在首次截断恢复时请求快速模式。可用 `--fast-after-cutoff` 或 `--no-fast-after-cutoff` 覆盖，项目配置禁用。见[切换条件与恢复范围](model-generation.md#截断后切换到快速模式) |
 | `fast_after_seconds` | 默认 0 关闭。设为 1–86400 的整数秒，主循环累计模型请求耗时达标后，从下一轮起请求快速模式。项目配置禁用。可用 `--fast-after-seconds` 覆盖，见[按累计耗时切换](model-generation.md#按累计耗时切换) |
 | `extra_body` | 额外 JSON/TOML 表，至多 16 KiB、深度 12、32 个顶层键；模型、消息、工具、流式、鉴权、token 等保留键禁止覆盖 |
 

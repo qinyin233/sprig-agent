@@ -116,6 +116,7 @@ def main():
                         help="Sprig preset only; false omits the preset, not a server-side disable")
     parser.add_argument("--fast", action="store_true", help="request reasoning off with Sprig on compatible models")
     bench.add_fast_after(parser)
+    bench.add_repair_options(parser)
     parser.add_argument("--extra-body", default="{}", help="bounded provider generation JSON; no reserved request/auth fields")
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--top-p", type=float)
@@ -160,6 +161,7 @@ def main():
         if args.model_commands is not None and (not args.run or args.client != "sprig"):
             parser.error("--model-commands requires --run --client sprig")
         bench.validate_fast_after(parser, args)
+        repair_options = bench.repair_options(parser, args)
         if args.fast and (not args.run or args.client != "sprig"):
             parser.error("--fast requires --run --client sprig")
         if args.focus_after_inspections is not None:
@@ -199,6 +201,7 @@ def main():
                 "focus_after_inspections": args.focus_after_inspections or 0,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,
                 "syntax_guard": args.syntax_guard, "python_binding_guard": args.python_binding_guard}
+            options.update(repair_options)
             if args.fast:
                 options["fast"] = True
             if args.fast_after_seconds:

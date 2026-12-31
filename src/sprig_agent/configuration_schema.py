@@ -29,6 +29,8 @@ def configuration_schema():
     generation = obj({
         "max_tokens": integer(1, 65536), "thinking": boolean,
         "fast": {**boolean, "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."},
+        "fast_after_cutoff": {**boolean, "default": False,
+                              "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."},
         "fast_after_seconds": {**integer(0, 86400), "default": 0,
                                "description": "Use fast mode on later requests after this many seconds of model HTTP time in a task. 0 disables. Requires model support."},
         "temperature": number(0, 2), "top_p": number(0, 1),
@@ -60,6 +62,8 @@ def configuration_schema():
                         "description": "Workspace-relative UTF-8 files whose changes invalidate fixed acceptance checks. Trusted user or profile setting."},
         "check_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
                                "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
+        "repair_source_paths": {"type": "array", "maxItems": 16, "items": {**text, "maxLength": 512}, "default": [],
+                                "description": "Allow current source near approved edits in the request after failed edit checks. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."},
         "syntax_guard": {**boolean, "default": False, "description": "Reject new parser errors before proposing a write. Trusted user or profile setting."},
         "finish_on_checks": {**boolean, "default": False,
                              "description": "Offer fresh final acceptance directly after passing edit checks. Requires check_after_edit and fixed checks."},

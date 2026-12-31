@@ -91,15 +91,22 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertIs(run.call_args.kwargs["post_check"], driver.click_post_check)
             self.assertTrue(callable(run.call_args.kwargs["emit_delta"]))
             with patch.object(sys, "argv", [flag for flag in argv if flag != "--fast"]
-                              + ["--reasoning-effort", "low", "--fast-after-seconds", "120"]):
+                              + ["--reasoning-effort", "low", "--fast-after-seconds", "120", "--fast-after-cutoff",
+                                 "--repair-source", "src/", "--check-source", "tests/test_cli.py"]):
                 self.assertEqual(driver.main(), 1)
                 self.assertEqual(run.call_args.args[1]["reasoning_effort"], "low")
                 self.assertEqual(run.call_args.args[1]["fast_after_seconds"], 120)
+                self.assertTrue(run.call_args.args[1]["fast_after_cutoff"])
+                self.assertEqual(run.call_args.args[1]["repair_source_paths"], ("src/",))
+                self.assertEqual(run.call_args.args[1]["check_source_paths"], ("tests/test_cli.py",))
                 self.assertIs(run.call_args.args[1]["fast"], False)
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
                       ["--finish-on-checks"], ["--client", "mini", "--check-after-edit", "--finish-on-checks"],
                       ["--task-source-bytes", "512"], ["--client", "opencode", "--task-source-bytes", "2048"],
                       ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
+                      ["--fast-after-cutoff"], ["--fast-after-cutoff", "--recover-output-limit", "--fast"],
+                      ["--repair-source", "src/"], ["--check-source", "../private"],
+                      ["--client", "opencode", "--check-source", "src/"],
                       ["--fast-after-seconds", "-1"], ["--fast-after-seconds", "86401"],
                       ["--fast", "--fast-after-seconds", "1"], ["--client", "pi", "--fast-after-seconds", "1"],
                       ["--fast", "--reasoning-effort", "low"], ["--reasoning-effort", "invalid"],

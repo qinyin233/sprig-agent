@@ -98,6 +98,8 @@ def work_label(snapshot, *, chinese=False):
                      if work['edit_proposals'] else "no edit proposal")
         if work['first_change_step'] is not None:
             parts.append(f"first confirmed change at step {work['first_change_step']}")
+    if count := work.get("repair_source_windows"):
+        parts.append(f"修改后源码 {count} 段" if chinese else f"post-edit excerpts {count}")
     if count := work.get("failure_hints"):
         parts.append(f"重复错误提示 {count} 次" if chinese else f"failure hints {count}")
     if retries := work.get("patch_retries"):

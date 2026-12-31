@@ -264,6 +264,11 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "request_deadline_seconds": config.request_deadline, "command_timeout_seconds": config.timeout,
                   "generation_options": config.generation_options(),
                   "fast_after_seconds": config.fast_after_seconds,
+                  "fast_after_cutoff": config.fast_after_cutoff,
+                  "generation_after_cutoff": (config.generation_options(fast_request=True)
+                                               if config.fast_after_cutoff else None),
+                  "repair_source_path_count": len(config.repair_source_paths),
+                  "check_source_path_count": len(config.check_source_paths),
                   "generation_after_threshold": (config.generation_options(fast_request=True)
                                                  if config.fast_after_seconds else None),
                   "model": config.model, "base_url": config.base_url, "wire_api": config.wire_api, "stream": config.stream,
@@ -296,6 +301,33 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
             independent_check(report, config, argv, intact, fresh_approval, post_check,
                               eligible=outcome in {"acceptance_passed", "not_completed", "provider_error"})
         return redact(report, key)
+
+
+def add_repair_options(parser):
+    parser.add_argument("--fast-after-cutoff", action="store_true",
+                        help="request fast mode after an output limit during a Sprig run")
+    parser.add_argument("--repair-source", action="append", metavar="PATH",
+                        help="allow source near approved edits after a failed check in a Sprig run")
+    parser.add_argument("--check-source", action="append", metavar="PATH",
+                        help="allow source at failed check locations in a Sprig run")
+
+
+def repair_options(parser, args):
+    if not (args.fast_after_cutoff or args.repair_source or args.check_source):
+        return {}
+    if not args.run or args.client != "sprig":
+        parser.error("automatic source excerpts and cutoff policy require a Sprig --run")
+    if args.fast_after_cutoff and (not args.recover_output_limit or args.fast):
+        parser.error("--fast-after-cutoff requires --recover-output-limit and conflicts with --fast")
+    if args.repair_source and not args.check_after_edit:
+        parser.error("--repair-source requires --check-after-edit")
+    try:
+        selection = Config(REPO, "validation", repair_source_paths=args.repair_source or (),
+                           check_source_paths=args.check_source or ())
+    except ValueError:
+        parser.error("source selection needs literal workspace paths such as src/ or tests/test_app.py")
+    return {"repair_source_paths": selection.repair_source_paths, "check_source_paths": selection.check_source_paths,
+            "fast_after_cutoff": args.fast_after_cutoff}
 
 
 def add_fast_after(parser):

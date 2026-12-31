@@ -720,6 +720,8 @@ def main(argv=None):
                         help="request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support")
     parser.add_argument("--fast-after-seconds", type=int, metavar="SECONDS",
                         help="request --fast on later turns after this much model HTTP time in the task (0 disables, up to 86400). Requires model support")
+    parser.add_argument("--fast-after-cutoff", action=argparse.BooleanOptionalAction, default=None,
+                        help="request --fast when recovering from an output limit and on later turns in this task. Requires --recover-output-limit and model support")
     parser.add_argument("--preserve-reasoning", action=argparse.BooleanOptionalAction, default=None,
                         help="opt in to retaining reasoning_content for provider tool continuity; hidden from terminal, included in enabled private session saves")
     parser.add_argument("--check-history-format", choices=("tool_calls", "observations"),
@@ -769,6 +771,11 @@ def main(argv=None):
                          help="allow excerpts at failed fixed-check locations in model requests, repeatable file or directory ending in /")
     sources.add_argument("--no-check-sources", dest="check_source_paths", action="store_const", const=(),
                          help="omit automatic source excerpts from fixed checks")
+    repairs = parser.add_mutually_exclusive_group()
+    repairs.add_argument("--repair-source", dest="repair_source_paths", action="append", metavar="PATH",
+                         help="allow excerpts near approved edits after failed edit checks, repeatable file or directory ending in /")
+    repairs.add_argument("--no-repair-sources", dest="repair_source_paths", action="store_const", const=(),
+                         help="omit automatic post-edit excerpts after failed edit checks")
     parser.add_argument("--check-before-task", action=argparse.BooleanOptionalAction, default=None,
                         help="propose fixed --check commands before every task/continue/resume; fresh approval required; final checks still run")
     parser.add_argument("--check-after-edit", action=argparse.BooleanOptionalAction, default=None,

@@ -14,7 +14,7 @@ from sprig_agent.config import Config
 from sprig_agent.provider import Provider, ProviderError
 from sprig_agent.tools import Tools
 from tests.test_generation_options import output_limited
-from tests.test_glob_protocols import answer
+from tests.test_glob_protocols import answer, values
 from tests.test_native_protocols import backend
 from tests.test_tui import call
 
@@ -64,6 +64,9 @@ class CheckedOutputTests(unittest.TestCase):
                                  ["edit-check", "acceptance"])
                 self.assertNotIn("unapproved-", json.dumps([prompts, history, captured]))
                 self.assertIn("one small correction", json.dumps(captured[-1]))
+                shown, = [row for row in values(captured[-1]["body"]) if "approved_diff" in row]
+                self.assertEqual(shown["approved_diff"]["after_lines"], [[1, 1]])
+                self.assertNotIn("approved_diff", json.dumps(history))
                 self.assertNotIn("one small correction", json.dumps(history))
                 self.assertEqual(sum("Discarded the response" in s for s in events), 2)
 
@@ -89,6 +92,41 @@ class CheckedOutputTests(unittest.TestCase):
 
         with closing(Tools(cfg, ask)) as tools:
             return Agent(cfg, provider, tools, lambda _: None).run("Fix the file.")
+
+    def test_recovery_preserves_current_edit_after_one_failed_inspection_batch(self):
+        cfg = replace(self.cfg, repair_source_paths=("note.txt",))
+        self.path.write_bytes(b"old\nnearby\n")
+        first = call(*edit("first", "old", "draft"))
+        failure = call("read", "read_file", {"path": "absent.txt"})
+        failure["tool_calls"] += call("missing", "glob", {"path": "absent", "pattern": "*.txt"})["tool_calls"]
+        history, _ = self.run_script(cfg, [first, limited(), failure, {"role": "assistant", "content": "Stop"}])
+        self.assertEqual(self.provider.complete.call_count, 4)
+        self.assertNotIn("approved_diff", repr(history))
+        self.assertNotIn("nearby", repr(history))
+        for request in self.provider.complete.call_args_list[-2:]:
+            records = [row for row in values(request.args[0]) if "approved_diff" in row]
+            row, = records
+            self.assertEqual(row["approved_diff"]["after_lines"], [[1, 1]])
+            self.assertIn("nearby", repr(row["approved_diff"]["source_excerpts"]))
+        self.assertIn("absent.txt", repr(self.provider.complete.call_args_list[-1].args[0]))
+
+    def test_intervening_success_or_changed_file_forbids_carrying_forward_old_context(self):
+        cfg = replace(self.cfg, repair_source_paths=("note.txt",))
+        for mode in ("drift", "read", "mixed"):
+            self.path.write_bytes(b"old\nnearby\n")
+            def probe():
+                if mode == "drift":
+                    self.path.write_bytes(b"newer\n")
+                read = call("read", "read_file", {"path": "note.txt" if mode != "drift" else "absent.txt"})
+                if mode == "mixed":
+                    read["tool_calls"] += call("fail", "read_file", {"path": "absent.txt"})["tool_calls"]
+                return read
+            with self.subTest(mode=mode):
+                self.run_script(cfg, [call(*edit("first", "old", "draft")), limited(), probe,
+                                      {"role": "assistant", "content": "Stop"}])
+                calls = self.provider.complete.call_args_list
+                self.assertIn("approved_diff", repr(calls[-2].args[0]))
+                self.assertNotIn("approved_diff", repr(calls[-1].args[0]))
 
     def test_legacy_limit_and_no_progress_stop_without_spending_more(self):
         first = call(*edit("first", "old", "draft"))

@@ -30,6 +30,7 @@ class WorkSummary:
     inspection_calls: int = 0
     repeated_inspection_rounds: int = 0
     failure_hints: int = 0
+    repair_source_windows: int = 0
     repeat_focus_step: int | None = None
     inspection_focus_step: int | None = None
     command_proposals: int = 0
@@ -131,12 +132,14 @@ class WorkProgress:
         self.prepared_task_sources = self.prepared_task_source_bytes = 0
         self.model_http_ms = 0.0
         self.fast_from_step = None
+        self.recovered_cutoff = False
         self.inspection_calls = 0
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
         self.repeated_inspection_rounds = 0
         self.failures = FailureRounds()
         self.failure_hints = 0
+        self.repair_source_windows = 0
         self._batch_keys = []
         self._batch_step = 0
         self._period = 0
@@ -329,7 +332,7 @@ class WorkProgress:
                            patch_retries=tuple(self.patch_retries.items()),
                            inspection_rounds=self.total_inspection_rounds, inspection_calls=self.inspection_calls,
                            repeated_inspection_rounds=self.repeated_inspection_rounds,
-                           failure_hints=self.failure_hints,
+                           failure_hints=self.failure_hints, repair_source_windows=self.repair_source_windows,
                            repeat_focus_step=self.repeat_focus_step,
                            inspection_focus_step=self.inspection_focus_step,
                            command_proposals=self.command_proposals, approved_commands=self.command_approvals,

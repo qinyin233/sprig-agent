@@ -104,6 +104,39 @@ def reviewed_target(config, messages, failures, shown, check_cancelled):
     return tuple(targets)
 
 
+def cutoff_checkpoint(config, batch, history, projected, step, *, inspected, check_cancelled):
+    """Caller has recognized the application cutoff notice. Never drop a call from the actual request."""
+    if step != batch.step + (3 if inspected else 2):
+        return (), ()
+    end = len(history)
+    if inspected:
+        # Only pass over an identical batch of failed text inspections. Any
+        # useful, ambiguous, superseded or truncated observation ends recovery.
+        end, original = _batch(history, end)
+        index, shown = _batch(projected, len(projected))
+        if not original or len(original) != len(shown):
+            return (), ()
+        for (call, receipt), (visible, row) in zip(original, shown):
+            check_cancelled()
+            if call != visible or receipt.get("content") != row.get("content"):
+                return (), ()
+            result = historical_object(receipt.get("content"), MAX_RECEIPT_CHARS)
+            args = historical_object(call["function"].get("arguments"), MAX_ARGUMENT_CHARS)
+            if (args is None or args.get("image") or not result or not isinstance(result.get("error"), str)
+                    or any(k in result for k in ("approved", "content", "read_id", "outcome", "skipped", "cancelled",
+                                                 "truncated", "context_elided", "interrupted", "partial"))):
+                return (), ()
+        projected = projected[:index]
+    failures = list(failed_checks(config, projected))
+    if ({projected[i]["tool_call_id"] for i, _, _ in failures} != batch.failures
+            or any(not command_settled(r) or r.get("partial") or r.get("output_truncated")
+                   or r.get("output_context_truncated") for _, _, r in failures)):
+        return (), ()
+    # The original checkpoint must end in the failed-check notice. Exclude
+    # only the cutoff notice from this bounded view of the saved history.
+    return history[max(0, end - 1 - MAX_RESUME_MESSAGES):end - 1], projected
+
+
 def visible_checkpoint_edits(config, history, projected, failures, check_cancelled, *, with_reads=False):
     """Join local edit links to unabridged tool calls immediately before a failed checkpoint."""
     tail = history[-MAX_RESUME_MESSAGES:]

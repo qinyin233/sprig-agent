@@ -138,6 +138,7 @@ def main():
     reasoning.add_argument("--thinking", action="store_true")
     reasoning.add_argument("--fast", action="store_true", help="request the Sprig explicit reasoning-off preset on compatible models")
     bench.add_fast_after(parser)
+    bench.add_repair_options(parser)
     parser.add_argument("--reasoning-effort", choices=REASONING_EFFORTS, help="explicit effort for compatible Sprig models")
     parser.add_argument("--check-before-task", action="store_true", help="run fixed baseline checks with fresh approval before the normal model loop")
     parser.add_argument("--check-after-edit", action="store_true", help="propose a fresh fixed check after a successful edit batch")
@@ -178,6 +179,7 @@ def main():
             parser.error("--request-deadline must be finite and greater than 0, at most 3600 seconds")
         streaming_client = args.client in ("pi", "opencode")
         bench.validate_fast_after(parser, args)
+        repair_options = bench.repair_options(parser, args)
         if args.fast and args.reasoning_effort is not None:
             parser.error("--fast conflicts with --reasoning-effort")
         if streaming_client and args.run and (args.thinking or args.check_before_task):
@@ -249,7 +251,7 @@ def main():
                 runtime["environment_lock"] = REPO / "benchmarks/repositories/flask/uv.lock"
             if args.client == "sprig":
                 options.update(wire_api=args.wire_api, fast=args.fast, reasoning_effort=args.reasoning_effort,
-                               fast_after_seconds=args.fast_after_seconds,
+                               fast_after_seconds=args.fast_after_seconds, **repair_options,
                                check_after_edit=args.check_after_edit,
                                finish_on_checks=args.finish_on_checks,
                                stream=args.stream, request_usage=args.request_usage,

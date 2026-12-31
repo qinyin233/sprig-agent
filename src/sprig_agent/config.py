@@ -16,7 +16,7 @@ SHORTCUT_ACTIONS = ("cancel", "quit", "focus_input", "toggle_sidebar", "help", "
                     "recent_models", "find_output", "latest_output")
 PATCH_PREREQUISITES = ("read_file", "edit_file", "edit_lines")
 MODEL_COMMAND_ERROR = "Model commands are checks-only. Use file tools or an offered run_check index."
-GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "fast_after_seconds", "temperature", "top_p",
+GENERATION_FIELDS = ("max_tokens", "thinking", "fast", "fast_after_seconds", "fast_after_cutoff", "temperature", "top_p",
                      "reasoning_effort", "seed", "token_limit_field", "extra_body")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 MODEL_CONFIG_FIELDS = frozenset((*GENERATION_FIELDS, "model", "base_url", "api_key", "provider_name", "headers",
@@ -49,15 +49,15 @@ def validate_exclusions(patterns):
     return tuple(patterns)
 
 
-def _check_source_paths(paths, secrets):
+def _source_paths(name, paths, secrets):
     """Literal files and explicit directory prefixes. Never expand a glob or the workspace root."""
     if not isinstance(paths, (tuple, list)) or len(paths) > 16:
-        raise ValueError("check_source_paths must contain at most 16 workspace paths")
+        raise ValueError(f"{name} must contain at most 16 workspace paths")
     for path in paths:
         if (not isinstance(path, str) or not path or not path.isprintable() or len(path.encode()) > 512
                 or any(c in path for c in "\\:*?[]") or redact(path, secrets) != path
                 or any(not part or part.startswith(".") for part in path.removesuffix("/").split("/"))):
-            raise ValueError("check_source_paths needs literal workspace paths such as src/ or tests/test_api.py")
+            raise ValueError(f"{name} needs literal workspace paths such as src/ or tests/test_api.py")
     return tuple(dict.fromkeys(paths))
 
 
@@ -152,6 +152,7 @@ class Config:
     check_cwds: tuple = field(default=(), kw_only=True)
     check_files: tuple = ()
     check_source_paths: tuple = field(default=(), kw_only=True)
+    repair_source_paths: tuple = field(default=(), kw_only=True)
     read_only: bool = False
     inherit_env: bool = False
     max_context_bytes: int = 131072
@@ -163,6 +164,7 @@ class Config:
     thinking: bool = False
     fast: bool = field(default=False, kw_only=True)
     fast_after_seconds: int = field(default=0, kw_only=True)
+    fast_after_cutoff: bool = field(default=False, kw_only=True)
     config_path: Path | None = field(default=None, repr=False, compare=False)
     credential_env_vars: tuple = field(default=(), repr=False, compare=False)
     provider_name: str | None = field(default=None, compare=False)
@@ -412,6 +414,10 @@ class Config:
             raise ValueError("fast must be a boolean")
         if type(self.fast_after_seconds) is not int or not 0 <= self.fast_after_seconds <= 86400:
             raise ValueError("fast-after-seconds must be an integer from 0 to 86400")
+        if type(self.fast_after_cutoff) is not bool or self.fast_after_cutoff and not self.recover_output_limit:
+            raise ValueError("fast-after-cutoff must be a boolean and requires recover-output-limit")
+        if self.fast and self.fast_after_cutoff:
+            raise ValueError("fast conflicts with fast-after-cutoff. Use only one reasoning policy")
         if self.fast and self.fast_after_seconds:
             raise ValueError("fast conflicts with fast-after-seconds. Use only one reasoning policy")
         if self.fast and (self.thinking or self.reasoning_effort is not None):
@@ -447,7 +453,8 @@ class Config:
             object.__setattr__(self, "check_files", ())
         else:
             raise ValueError("check_files must be a list of workspace paths")
-        object.__setattr__(self, "check_source_paths", _check_source_paths(self.check_source_paths, self.secrets))
+        for name in ("check_source_paths", "repair_source_paths"):
+            object.__setattr__(self, name, _source_paths(name, getattr(self, name), self.secrets))
         if type(self.check_before_task) is not bool or (self.check_before_task and not self.checks):
             raise ValueError("check-before-task must be a boolean and requires fixed acceptance checks")
         if type(self.check_after_edit) is not bool or (self.check_after_edit and not self.checks):
@@ -497,7 +504,7 @@ class Config:
                 raise ValueError
         except (ValueError, TypeError, RecursionError):
             raise ValueError("extra-body must be a bounded JSON object without reserved request fields") from None
-        if self.fast or self.fast_after_seconds:
+        if self.fast or self.fast_after_seconds or self.fast_after_cutoff:
             if "thinking" in extra or "reasoning" in extra:
                 raise ValueError("fast conflicts with extra-body thinking or reasoning")
             for name, key in (("chat_template_kwargs", "enable_thinking"), ("output_config", "effort")):
@@ -716,8 +723,9 @@ class Config:
             binding["checks"] = self.check_manifest()
         if self.check_files:
             binding["check_files"] = list(self.check_files)
-        if self.check_source_paths:
-            binding["check_source_paths"] = list(self.check_source_paths)
+        for name in ("check_source_paths", "repair_source_paths"):
+            if paths := getattr(self, name):
+                binding[name] = list(paths)
         if self.task_map_bytes:
             binding["task_map_bytes"] = self.task_map_bytes
         if self.task_source_bytes:
@@ -758,6 +766,8 @@ class Config:
             binding["fast"] = True
         if self.fast_after_seconds:
             binding["fast_after_seconds"] = self.fast_after_seconds
+        if self.fast_after_cutoff:
+            binding["fast_after_cutoff"] = True
         if self.preserve_reasoning:
             binding["preserve_reasoning"] = True
         if self.check_history_format != "tool_calls":

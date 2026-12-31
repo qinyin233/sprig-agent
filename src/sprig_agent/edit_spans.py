@@ -109,7 +109,16 @@ def earlier_formats(tools, batch, history, projected, updates, tracked):
         return text
 
 
-def after_failed_check(tools, batch, history, projected, *, with_reads=False):
+def versions_current(tools, batch, state, sources):
+    """Recheck the entire receipt batch and every original handle as a unit."""
+    verified = tools.verified_read_sources(sources)
+    known = dict(tools.read_versions.snapshot())
+    return (len(verified) == len(sources) and tools.history.state is state and batch.current(tools)
+            and all(known.get(identity) == (verified.get((path, digest)), digest)
+                    for path, digest, identity in sources))
+
+
+def after_failed_check(tools, batch, history, projected, *, with_reads=False, snapshots=None):
     """Require a complete visible batch, its exact journal suffix, and all current versions."""
     config, state = tools.config, tools.history.state
     if (config.read_only or not config.tool_enabled("read_file") or not config.tool_enabled("edit_lines")
@@ -133,6 +142,7 @@ def after_failed_check(tools, batch, history, projected, *, with_reads=False):
         if [row["id"] for row in records] != [identity for identity, _ in links]:
             return {}
         sources, secrets = [], config.secrets
+        selected = {}
         for record, (_, entry) in zip(records, links):
             check()
             if ("origin" in record or "reverts" in record or record["path"] != entry["path"]
@@ -151,13 +161,15 @@ def after_failed_check(tools, batch, history, projected, *, with_reads=False):
             if not locations or redact(locations, secrets) != locations:
                 return {}
             entry["approved_diff"] = locations
-            sources.append((entry["path"], entry["sha256"], entry["read_id"]))
-        verified = tools.verified_read_sources(sources)
-        known = dict(tools.read_versions.snapshot())
-        if (len(verified) != len(sources) or tools.history.state is not state or not batch.current(tools)
-                or any(known.get(identity) != (verified.get((path, digest)), digest)
-                       for path, digest, identity in sources)):
+            path = entry["path"]
+            sources.append((path, entry["sha256"], entry["read_id"]))
+            if snapshots is not None and any(path.startswith(p) if p.endswith("/") else path == p
+                                             for p in config.repair_source_paths):
+                selected[path] = after
+        if not versions_current(tools, batch, state, sources):
             return {}
+        if snapshots is not None:
+            snapshots.update(selected)
         return updates
     except (KeyError, TypeError, ValueError):
         return {}  # Incomplete local evidence never invalidates an existing check.

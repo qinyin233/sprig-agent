@@ -239,6 +239,31 @@ class RequestsBenchmarkTests(unittest.TestCase):
                 adapter.assert_not_called()
                 key.assert_not_called()
 
+    def test_repair_options_are_forwarded_only_to_sprig(self):
+        base = ["requests-task", "--fixture", str(self.fixture), "--run", "--model", "fixture"]
+        for flags in (["--fast-after-cutoff"], ["--repair-source", "src/"],
+                      ["--check-source", "../x"], ["--check-source", "src/", "--client", "mini"]):
+            with (self.subTest(flags=flags), patch.object(sys, "argv", base + flags),
+                  patch.object(entry.task_module, "RequestsTask") as adapter,
+                  patch.object(entry, "environment_api_key") as key, redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as error):
+                entry.main()
+            self.assertEqual(error.exception.code, 2)
+            adapter.assert_not_called()
+            key.assert_not_called()
+        flags = ["--fast-after-cutoff", "--recover-output-limit", "--check-after-edit",
+                 "--repair-source", "src/", "--check-source", "src/a.py", "--check-source", "tests/"]
+        with (patch.object(sys, "argv", base + flags), patch.object(sys, "version_info", (3, 12, 12)),
+              patch.object(sys.stdin, "isatty", return_value=True),
+              patch.object(sys.stdout, "isatty", return_value=True), patch.object(entry, "environment_api_key", return_value="fixture"),
+              patch.object(entry.task_module, "RequestsTask"), patch.object(entry.bench, "run_case",
+                  return_value={"acceptance_passed": False}) as run, patch("builtins.print")):
+            self.assertEqual(entry.main(), 1)
+            options = run.call_args.args[1]
+            self.assertTrue(options["fast_after_cutoff"])
+            self.assertEqual(options["repair_source_paths"], ("src/",))
+            self.assertEqual(options["check_source_paths"], ("src/a.py", "tests/"))
+
     def test_syntax_guard_is_forwarded_only_to_sprig_model_runs(self):
         base = ["requests-task", "--fixture", str(self.fixture), "--syntax-guard"]
         for flags in (["--self-test"], ["--run", "--client", "mini"]):

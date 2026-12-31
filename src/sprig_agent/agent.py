@@ -2158,7 +2158,8 @@ class Agent:
 
     def _use_fast_request(self, step, messages, report, schemas, check_request):
         elapsed = self.work_progress.model_http_ms
-        if not self.config.fast_after_seconds or elapsed < 1000 * self.config.fast_after_seconds:
+        after_cutoff = self.config.fast_after_cutoff and self.work_progress.recovered_cutoff
+        if not after_cutoff and (not self.config.fast_after_seconds or elapsed < 1000 * self.config.fast_after_seconds):
             return False
         # Check the final tool list, session limits and any smaller ceiling
         # imposed by a previous context rejection. Never evict context for speed.
@@ -2167,7 +2168,8 @@ class Agent:
             self.emit("[model] Request budget or compaction threshold reached. Keeping initial settings this turn.")
             return False
         if self.work_progress.fast_from_step is None:
-            self.emit(f"[model] Requesting fast mode at step {step} after {elapsed / 1000:.1f}s of model HTTP time.")
+            trigger = "output cutoff" if after_cutoff else f"{elapsed / 1000:.1f}s of model HTTP time"
+            self.emit(f"[model] Requesting fast mode at step {step} after {trigger}.")
         return True
 
     def _complete(self, messages, *, step, resume_reads=False, request_ceiling=None, steering_before=None,
@@ -2293,13 +2295,32 @@ class Agent:
                 self.work_progress.prepared_task_source_bytes += report["task_source_bytes"]
                 self.emit(f"[task source] Included {count} named declarations "
                           f"({report['task_source_bytes']} bytes) for this request only")
-        if (self._failed_edit and not resume_reads and not recovering_output and not self.had_rejected_action
+        checkpoint, evidence = history, messages
+        if recovering_output:
+            checkpoint, evidence = (), ()
+            if (self._failed_edit and not resume_reads and self.config.recover_output_limit
+                    and not self.had_rejected_action and not self._retry_blocked()
+                    and self._failed_edit.current(self.tools)):
+                from .probe_repair import cutoff_checkpoint
+                checkpoint, evidence = cutoff_checkpoint(
+                    self.config, self._failed_edit, history, messages, step,
+                    inspected=output_guidance == "inspected", check_cancelled=self._check_cancelled)
+        if (self._failed_edit and checkpoint and not resume_reads and not self.had_rejected_action
                 and self._failed_edit.current(self.tools)):
             from .edit_spans import after_failed_check, earlier_formats
-            updates = after_failed_check(self.tools, self._failed_edit, history, messages)
+            snapshots = ({} if records is not None and self.config.repair_source_paths
+                         and (self._failed_edit.step + 1 == step or recovering_output) else None)
+            updates = after_failed_check(self.tools, self._failed_edit, checkpoint, evidence, snapshots=snapshots)
             shown = bool(updates) and self._fit_tool_observations(messages, report, schemas, updates)
             if shown:
                 self.emit("[edit-check] Included verified changed line ranges for this request only.")
+                if snapshots:
+                    from .repair_sources import attach
+                    count = attach(self.tools, self._failed_edit, updates, evidence, records, snapshots,
+                                   lambda trial: self._fit_tool_observations(messages, report, schemas, trial))
+                    if count:
+                        self.work_progress.repair_source_windows += count
+                        self.emit(f"[edit-check] Prepared post-edit source excerpts for this request only ({count}).")
             if (shown or not updates) and self._failed_edit.step + 1 == step and self._format_history:
                 note = earlier_formats(self.tools, self._failed_edit, history, messages, updates, self._format_history)
                 if note:
@@ -2313,16 +2334,17 @@ class Agent:
             if offered and self._advice_fits(messages, report, offered):
                 schemas = offered
                 draft.offered = True
-        if not self.had_rejected_action and not recovering_output and not resume_reads:
+        if not self.had_rejected_action and not resume_reads:
             # Optional labels come last. Never displace a verified version,
             # a diagnostic line, a check delta or the original check output.
             if self.config.checks:
-                for index, _, result in failed_checks(self.config, messages):
+                for index, _, result in failed_checks(self.config, evidence):
                     self._check_cancelled()
                     profile = failure_profile(result)
                     if profile and redact(profile, self.config.secrets) == profile:
                         self._fit_tool_observations(messages, report, schemas,
                                                     {index: {**result, "failure_profile": profile}})
+        if not self.had_rejected_action and not recovering_output and not resume_reads:
             offered = {schema["function"]["name"] for schema in schemas}
             hint = self.work_progress.failures.advice(step, offered, last=remaining == 0)
             if hint and not self._retry_blocked() and redact(hint, self.config.secrets) == hint:
@@ -2384,7 +2406,8 @@ class Agent:
             options["fast_request"] = True
         # Use the transport's clock. Exclude tool/approval waits, backoff,
         # preparation and auxiliary requests made outside this call.
-        measurements = getattr(self.provider, "measurements", None) if self.config.fast_after_seconds else None
+        track_policy = self.config.fast_after_seconds or self.config.fast_after_cutoff
+        measurements = getattr(self.provider, "measurements", None) if track_policy else None
         tracking = isinstance(measurements, Measurements)
         if tracking:
             before, attempts = measurements.elapsed_ms, measurements.attempts
@@ -3062,6 +3085,7 @@ class Agent:
                         self._checkpoint(messages)
                     if recover:
                         output_recoveries += 1
+                        self.work_progress.recovered_cutoff = True
                         self.emit("[model] Output limit reached. Discarded the response. Continuing within the remaining request budget.")
                         continue
                 self._remember_interruption(error, messages, recovery_count, output_recoveries, ceiling)

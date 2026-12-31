@@ -9,7 +9,7 @@ TOPICS = {
                "list-prompts list-skills list-mcp"),
     "models": ("Providers, generation and streaming",
                "provider models list-models probe-model model wire-api base-url proxy stream thinking fast fast-after-seconds "
-               "preserve-reasoning temperature top-p seed reasoning-effort token-limit-field max-tokens"),
+               "fast-after-cutoff preserve-reasoning temperature top-p seed reasoning-effort token-limit-field max-tokens"),
     "files": ("Files, PDF and project instructions",
               "file file-range file-tail pdf pdf-pages reference-file reference-budget-fallback "
               "attachment-scan-bytes project-instructions instruction-file skill-dir"),
@@ -25,7 +25,8 @@ TOPICS = {
     "tools": ("Commands and tool access",
               "disable-tool inherit-env web model-commands background background-timeout command-log-dir"),
     "checks": ("Verification and edit guards",
-               "check use-check check-file check-source no-check-sources check-before-task check-after-edit finish-on-checks "
+               "check use-check check-file check-source no-check-sources repair-source no-repair-sources "
+               "check-before-task check-after-edit finish-on-checks "
                "check-history-format verify suggest-checks syntax-guard python-binding-guard"),
     "sessions": ("Sessions and local change backups",
                  "save-session resume list-sessions session-usage delete-session prune-sessions session-dir "

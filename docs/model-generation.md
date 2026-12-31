@@ -116,6 +116,24 @@ recover_output_limit = true
 
 这条提示只多保留一次。收到新的用户要求，或同一批调用中包含编辑、命令、更新计划等其他操作时，提示即失效。即使第 5 次再次截断，查询也不会增加自动重试机会。可用[本机 HTTP 测试](../tests/test_generation_options.py)、[按行编辑测试](../tests/test_inspection_ranges.py)和[固定回复重放](../benchmarks/repositories/click/tests/test_output_recovery.py)复核。真实模型成绩仍沿用当时的记录。
 
+### 截断后切换到快速模式
+
+有些模型把本轮输出额度花在推理上，交付的工具参数不完整。对支持快速模式的服务，可以保留正常推理，直到确实需要丢弃一次超限回复，再请求同一模型降低推理开销。
+
+```toml
+[agent]
+recover_output_limit = true
+
+[generation]
+fast_after_cutoff = true
+```
+
+对应命令为 `uv run --locked sprig --tui --recover-output-limit --fast-after-cutoff`。默认不切换。使用 `--no-fast-after-cutoff` 可临时取消该策略。可信用户配置、profile、供应商及其模型均可设置，项目配置禁用。开启时要求同时允许截断恢复，与 `fast` 互斥。若同时设置 `fast_after_seconds`，先满足的条件触发切换。
+
+第一次实际进入截断恢复后，本任务后续主循环请求沿用[快速模式](#快速模式)的协议字段。请求仍须符合会话与字节预算，工具审批、步数和输出上限不变。下一项用户任务重新采用初始设置。网络中断、流缺失结束标记、工具参数错误都不会单独触发切换。服务可能忽略或拒绝这些字段。用 `--show-config` 查看 `fast_after_cutoff`，用运行摘要的 `fast_from_step` 确认哪一步开始请求快速模式。
+
+截断前若刚有一次编辑后检查失败，Sprig 会在恢复请求中重新核对改动范围和失败分组。若下一步全是未取得结果的文本检索，还可再核对一次。新引导、成功读取或改动版本失效会结束这种复用。授权发送[改动附近源码](edit-checks.md#检查没有给出报错行时)时，这些恢复请求也可能重新包含源码。所有截断的工具参数仍作废。[恢复测试](../tests/test_checked_output_recovery.py)和[快速模式测试](../tests/test_fast_after.py)覆盖三种协议和流式开关。
+
 ## 协议、会话和基准
 
 三种协议共用流式事件解码器。遇到完整的 CR、LF 或 CRLF 空行即可处理事件，跨包的 CRLF 只算一次换行。仅有部分工具参数或缺少协议要求的结束标志时，Sprig 不执行工具。响应体限制仍为 2 MiB。

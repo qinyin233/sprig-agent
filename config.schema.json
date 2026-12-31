@@ -134,6 +134,18 @@
           "default": [],
           "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
         },
+        "repair_source_paths": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\x00-\\x1f]+$"
+          },
+          "default": [],
+          "description": "Allow current source near approved edits in the request after failed edit checks. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
+        },
         "syntax_guard": {
           "type": "boolean",
           "default": false,
@@ -224,6 +236,11 @@
         "fast": {
           "type": "boolean",
           "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+        },
+        "fast_after_cutoff": {
+          "type": "boolean",
+          "default": false,
+          "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."
         },
         "fast_after_seconds": {
           "type": "integer",
@@ -1309,6 +1326,11 @@
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
               },
+              "fast_after_cutoff": {
+                "type": "boolean",
+                "default": false,
+                "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."
+              },
               "fast_after_seconds": {
                 "type": "integer",
                 "minimum": 0,
@@ -1417,6 +1439,11 @@
                     "fast": {
                       "type": "boolean",
                       "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+                    },
+                    "fast_after_cutoff": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."
                     },
                     "fast_after_seconds": {
                       "type": "integer",
@@ -1662,6 +1689,18 @@
                 "default": [],
                 "description": "Allow source excerpts from failed fixed checks in the next model request. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
               },
+              "repair_source_paths": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^[^\\x00-\\x1f]+$"
+                },
+                "default": [],
+                "description": "Allow current source near approved edits in the request after failed edit checks. Use literal workspace files or directory prefixes ending in /, up to 512 UTF-8 bytes each. Trusted user or profile setting."
+              },
               "syntax_guard": {
                 "type": "boolean",
                 "default": false,
@@ -1752,6 +1791,11 @@
               "fast": {
                 "type": "boolean",
                 "description": "Request thinking.type=disabled (compatible Chat Completions or Messages) or reasoning.effort=none (Responses). Requires model support."
+              },
+              "fast_after_cutoff": {
+                "type": "boolean",
+                "default": false,
+                "description": "Request fast mode for output-limit recovery and later turns in the same task. Requires agent.recover_output_limit and model support. Trusted setting."
               },
               "fast_after_seconds": {
                 "type": "integer",

@@ -738,6 +738,29 @@ check_before_task=true
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(output)["agent"]["check_source_paths"], expected)
 
+    def test_repair_source_selection_is_separate_trusted_and_session_bound(self):
+        self.write('[profiles.dev.agent]\nrepair_source_paths=["src/", "impl.py", "src/"]\n')
+        settings = load_settings(self.path)
+        default, _ = self.resolve(settings, model="fixture")
+        self.assertNotIn("repair_source_paths", default.binding())
+        config, _ = self.resolve(settings, model="fixture", profile="dev")
+        self.assertEqual(config.binding()["repair_source_paths"], ["src/", "impl.py"])
+        self.assertFalse(config.check_source_paths)
+        self.assertEqual(dict(config.setting_sources)["repair_source_paths"], "profile")
+        project = self.write('[agent]\nrepair_source_paths=["src/"]\n', self.root / "project.toml")
+        with self.assertRaisesRegex(ValueError, "project configuration cannot set agent.repair_source_paths"):
+            settings.with_project(project)
+        for invalid in ("x", ["."], ["/src"], ["../src/"], ["src/*"], [".env"], ["src//"],
+                        ["src/"] * 17, ["src/sensitive-name.py"]):
+            with self.subTest(paths=invalid), self.assertRaisesRegex(ValueError, "repair_source_paths"):
+                replace(config, api_key="sensitive-name", repair_source_paths=invalid)
+        for args, expected in (([], ["src/", "impl.py"]), (["--no-repair-sources"], []),
+                               (["--repair-source", "pkg/", "--repair-source", "api.py"], ["pkg/", "api.py"])):
+            code, output, _ = self.invoke(["--config", str(self.path), "--model", "fixture", "--profile", "dev",
+                                            "--show-config", *args])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output)["agent"]["repair_source_paths"], expected)
+
     def test_configured_storage_autosave_is_opt_in_and_listing_does_not_need_key(self):
         self.write('''provider="x"
 [providers.x]

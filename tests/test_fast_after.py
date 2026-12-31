@@ -8,12 +8,12 @@ from unittest.mock import patch
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.metrics import RequestMeasurement
-from sprig_agent.provider import Provider
+from sprig_agent.provider import Provider, ProviderError
 from sprig_agent.runtime import runtime_label
 from sprig_agent.tools import Tools
 from tests.test_glob_protocols import answer
 from tests.test_native_protocols import backend
-from tests.test_provider_recovery import HTTPFixture
+from tests.test_provider_recovery import HTTPFixture, stream
 from tests.test_transport import envelope
 
 
@@ -47,6 +47,84 @@ class FastAfterTests(HTTPFixture, unittest.TestCase):
         config = Config(self.root, "fixture", fast_after_seconds=86400)
         self.assertEqual(config.binding()["fast_after_seconds"], 86400)
         self.assertEqual(config.generation_options(), base.generation_options())
+
+    def test_after_cutoff_requires_recovery_and_never_conflicts_with_fixed_generation(self):
+        self.assertNotIn("fast_after_cutoff", Config(self.root, "fixture").binding())
+        for flags in ({"fast_after_cutoff": 1}, {"recover_output_limit": False}, {"fast": True},
+                      {"extra_body": '{"reasoning":{"effort":"low"}}'}):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                options = {"recover_output_limit": True, "fast_after_cutoff": True, **flags}
+                Config(self.root, "fixture", **options)
+        cfg = Config(self.root, "fixture", recover_output_limit=True, fast_after_cutoff=True,
+                     reasoning_effort="low", fast_after_seconds=600)
+        self.assertTrue(cfg.binding()["fast_after_cutoff"])
+        self.assertNotIn("fast_after_cutoff", cfg.generation_options())
+
+    def test_switch_after_live_cutoff_only_keep_other_limits_and_reset_for_new_task(self):
+        from tests.test_generation_options import output_limited
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                with self.subTest(protocol=protocol, stream=stream):
+                    captured, outputs, events = [], [], []
+                    replies = [output_limited(protocol, stream, ("discard", "edit_file", {
+                        "path": "private.txt", "old": "", "new": "unapproved"})),
+                        answer(protocol, stream, calls=[("scan", "list_files", {})]),
+                        answer(protocol, stream, "Recovered"), answer(protocol, stream, "New task")]
+                    with backend(protocol, replies, captured, stream=stream) as url:
+                        cfg = Config(self.root, "fixture", base_url=url, wire_api=protocol, stream=stream,
+                                     fast_after_cutoff=True, recover_output_limit=True, reasoning_effort="low",
+                                     max_tokens=512, max_steps=3)
+                        provider = Provider(cfg)
+                        with closing(Tools(cfg, self.fail)) as tools:
+                            agent = Agent(cfg, provider, tools, outputs.append, on_event=events.append)
+                            history, done = agent.run("Inspect")
+                            self.assertTrue(done)
+                            self.assertEqual(agent.work_progress.report().fast_from_step, 2)
+                            self.assertTrue(agent.run("Another question", history)[1])
+                            self.assertIsNone(agent.work_progress.report().fast_from_step)
+                    self.assertFalse((self.root / "private.txt").exists())
+                    self.assertNotIn("unapproved", repr(captured))
+                    self.assertEqual(len(captured), 4)
+                    self.assertEqual(provider.measurements.request_bytes, sum(r["bytes"] for r in captured))
+                    self.assertEqual([e.fast_request for e in events if e.phase == "model"], [False, True, True, False])
+                    self.assertTrue(any("after output cutoff" in t for t in outputs))
+                    for i, request in enumerate(captured):
+                        body = request["body"]
+                        fast = i in (1, 2)
+                        self.assertNotIn("fast_after_cutoff", body)
+                        self.assertEqual(body["max_output_tokens" if protocol == "responses" else "max_tokens"], 512)
+                        if protocol == "responses":
+                            self.assertEqual(body["reasoning"]["effort"], "none" if fast else "low")
+                        else:
+                            self.assertEqual(body.get("thinking"), {"type": "disabled"} if fast else None)
+                            effort = (body.get("output_config", {}).get("effort") if protocol == "messages"
+                                      else body.get("reasoning_effort"))
+                            self.assertEqual(effort, None if fast else "low")
+
+    def test_incomplete_stream_needs_manual_retry_and_cannot_trigger_fast_mode(self):
+        for earlier_limit in (False, True):
+            with self.subTest(earlier_limit=earlier_limit):
+                self.requests.clear()
+                schedule = [(200, [], stream({"content": "discarded"}, "length"))] if earlier_limit else []
+                schedule.extend([(200, [], stream({"content": "unfinished"}, "stop", done=False)),
+                                 (200, [], stream({"content": "complete"}, "stop"))])
+                cfg = replace(self.start_server(schedule), recover_output_limit=True,
+                              fast_after_cutoff=True, max_steps=3, retry_attempts=0)
+                history = [{"role": "system", "content": "test"}]
+                with closing(Tools(cfg, self.fail)) as tools:
+                    agent = Agent(cfg, Provider(cfg), tools, lambda _: None)
+                    with self.assertRaises(ProviderError) as caught:
+                        agent.run("Read only", history)
+                    self.assertEqual(caught.exception.code, "incomplete_stream")
+                    self.assertEqual(len(self.requests), 1 + earlier_limit)
+                    self.assertTrue(agent.run(messages=history, retry=True)[1])
+                self.assertEqual(len(self.requests), 2 + earlier_limit)
+                self.assertNotIn("unfinished", repr(history))
+                self.assertEqual(agent.work_progress.fast_from_step, 2 if earlier_limit else None)
+                for idx, request in enumerate(self.requests):
+                    self.assertEqual(request.get("thinking"),
+                                     {"type": "disabled"} if idx and earlier_limit else None)
+                self.assertEqual(self.server_errors, [])
 
     def test_switch_next_step_only_and_reset_across_tasks_on_all_wires(self):
         for protocol in ("chat_completions", "messages", "responses"):
