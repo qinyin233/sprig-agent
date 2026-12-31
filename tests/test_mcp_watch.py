@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
@@ -218,6 +220,38 @@ class McpWatchTests(unittest.TestCase):
                 self.assertTrue(state.closed.wait(2))
                 self.assertEqual(len(state.requests), 2)
 
+    def stdio_idle_timeout(self, tools, *, after_ack):
+        client = tools.mcp_manager.clients["fixture"]
+        # Keep the real process, pipes and cancellation. Only expire the client's
+        # idle clock once it has sent the request and reached the intended phase.
+        elapsed = 0.0
+        until = time.monotonic() + 10
+
+        def pause(seconds):
+            nonlocal elapsed
+            self.assertLess(time.monotonic(), until, "stdio watch did not settle")
+            if (not elapsed and client.request_sent and client.watch is not None
+                    and client.watch.acknowledged == after_ack):
+                elapsed = client.server.timeout + .1
+            else:
+                time.sleep(seconds)
+
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=pause)
+        with patch("sprig_agent.mcp_stdio.time", clock):
+            result = tools.mcp("watch", server="fixture", uri=peer.URI)
+        self.assertGreater(elapsed, 0, "did not reach the expected watch phase")
+        self.assertLess(elapsed, client.server.deadline)
+        return result
+
+    def test_stdio_timeout_before_ack_is_uncertain_and_closes_without_retry(self):
+        tools, _ = self.stdio("no_ack")
+        result = self.stdio_idle_timeout(tools, after_ack=False)
+        self.assertEqual(result["outcome"], "uncertain")
+        self.assertIn("timed out", result["error"])
+        self.assertFalse(result["automatic_retry"])
+        self.assertNotIn("content", result)
+        self.assertFalse(tools.mcp_manager.clients["fixture"].status()["process_running"])
+
     def test_stdio_sends_one_matching_cancel_and_ignores_a_racing_terminal_response(self):
         for mode, expected in (("normal", "changed"), ("late", "changed"), ("hold", "wait_expired"),
                                ("disabled_ack", "unsupported")):
@@ -225,8 +259,10 @@ class McpWatchTests(unittest.TestCase):
                 tools, record = self.stdio(mode)
                 client = tools.mcp_manager.clients["fixture"]
                 if mode == "hold":
-                    client.server = replace(client.server, timeout=.35)
-                result = tools.mcp("watch", server="fixture", uri=peer.URI)
+                    result = self.stdio_idle_timeout(tools, after_ack=True)
+                else:
+                    result = tools.mcp("watch", server="fixture", uri=peer.URI)
+                self.assertIn("content", result, result.get("error"))
                 self.assertEqual(mcp.data(result)["watch"], expected)
                 self.assertIn("notifications/cancelled", self.approvals[-1])
                 self.assertNotIn(peer.PRIVATE, repr(result))

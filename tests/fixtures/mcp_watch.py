@@ -28,6 +28,8 @@ def events(request, mode="normal"):
         if mode == "late":
             yield {"jsonrpc": "2.0", "id": request["params"]["requestId"], "result": {"private": PRIVATE}}
     elif method == "subscriptions/listen":
+        if mode == "no_ack":
+            return
         wanted = request["params"]["notifications"]
         meta = {KEY: identity, "secret": PRIVATE}
         granted = dict(wanted)
