@@ -3102,6 +3102,10 @@ class Tools:
                         if failure.get("issue") == "extra_receiver":
                             problem = (f"Python binding guard: bound call at L{failure['line']} already supplies its receiver."
                                        f" Check the first argument against L{failure['declaration_line']}.")
+                        elif failure.get("issue") == "orphaned_class_body":
+                            problem = (f"Python binding guard: removed class header at old L{failure['before_line']}."
+                                       f" Its method at proposed L{failure['line']} replaces L{failure['declaration_line']}."
+                                       " If inserting a class, preserve the following header.")
                         else:
                             problem = (f"Python binding guard: removed {failure['binding']} at old L{failure['before_line']}"
                                        f" still used at proposed L{failure['line']}.")

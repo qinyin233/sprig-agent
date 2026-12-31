@@ -2,6 +2,7 @@
 import ast
 import builtins
 from dataclasses import dataclass, field
+from hashlib import sha256
 
 from .syntax import MAX_NODES
 
@@ -211,6 +212,40 @@ class References:
             return cls(imports, None)
 
 
+def _documented_methods(tree, check_cancelled):
+    """Find unique class docstrings and matching stray strings before duplicate methods."""
+    headers, overrides = {}, {}
+    remaining = MAX_NODES
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        methods = {}
+        for index, member in enumerate(node.body):
+            if remaining % 128 == 0:
+                check_cancelled()
+            remaining -= 1
+            if remaining < 0 or len(methods) > MAX_IMPORTS or len(headers) + len(overrides) > MAX_IMPORTS:
+                return {}, {}
+            if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            prior = methods.get(member.name)
+            methods[member.name] = member.lineno if not member.decorator_list else None
+            if member.decorator_list or not index or (index != 1 and prior is None):
+                continue
+            previous = node.body[index - 1]
+            if not isinstance(previous, ast.Expr) or not isinstance(previous.value, ast.Constant):
+                continue
+            doc = previous.value.value
+            if not isinstance(doc, str) or not doc:
+                continue
+            key = (sha256(doc.encode("utf-8", "surrogatepass")).digest(), type(member), member.name)
+            if index == 1:
+                headers[key] = None if key in headers else (node.name, node.lineno)
+            elif prior is not None:
+                overrides[key] = (prior, member.lineno)
+    return headers, overrides
+
+
 class BindingGuard:
     """Observe the two parses without keeping syntax trees or exposing names."""
 
@@ -220,6 +255,7 @@ class BindingGuard:
         self.declared = {}
         self.issue = None
         self.receivers = None
+        self.documented = {}
 
     def inspect(self, tree):
         from .python_api import declarations
@@ -243,7 +279,17 @@ class BindingGuard:
                 self.check()
                 if name in references.unbound and name not in references.bindings:
                     self.issue = {"binding": kind, "before_line": old_line, "line": references.unbound[name][0]}
-                    break
+                    return
+            # Dropping just the class header can leave syntactically valid
+            # methods in the preceding class even with no local references.
+            if self.documented:
+                headers, overrides = _documented_methods(tree, self.check)
+                for key, (prior, line) in overrides.items():
+                    origin = self.documented.get(key)
+                    if origin and key not in headers and origin[0] not in references.bindings:
+                        self.issue = {"binding": "class", "issue": "orphaned_class_body",
+                                      "before_line": origin[1], "declaration_line": prior, "line": line}
+                        return
             return
         declared = {name: ("import", line) for name, line in references.imports.items()}
         for node in tree.body:
@@ -261,6 +307,9 @@ class BindingGuard:
             if len(declared) > MAX_IMPORTS:
                 return
         self.declared = declared
+        if any(kind == "class" for kind, _ in declared.values()):
+            headers, overrides = _documented_methods(tree, self.check)
+            self.documented = {key: origin for key, origin in headers.items() if origin and key not in overrides}
 
 
 def changed_references(before, after, check_cancelled):

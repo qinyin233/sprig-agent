@@ -40,6 +40,103 @@ class BindingGuardTests(unittest.TestCase):
     def tools(self, **options):
         return self.enterContext(closing(Tools(replace(self.config, **options), self.approve)))
 
+    def test_orphaned_documented_class_would_replace_a_new_method_before_any_local_use(self):
+        existing = ('class PrivateError(Exception):\n    """original private detail"""\n'
+                    '    def __init__(self, reason):\n        self.reason = reason\n')
+        added = ('class NewError(Exception):\n    """new detail"""\n'
+                 '    def __init__(self, code):\n        self.code = code\n')
+        for newline in ("\n", "\r\n"):
+            self.approve.reset_mock()
+            before = existing.replace("\n", newline)
+            self.path.write_bytes(before.encode())
+            tools = self.tools()
+            identity = tools.read_file("main.py")["read_id"]
+            failed = tools.edit_lines(**entry("main.py", identity, 1, 1, added.splitlines()))
+            self.assertFalse(failed["changed"])
+            self.assertEqual(failed["edit_failure"], {
+                "reason": "python_binding", "binding": "class", "source": "read_id",
+                "issue": "orphaned_class_body", "before_line": 1, "line": 6, "declaration_line": 3})
+            self.assertIn("class header", failed["error"])
+            for word in ("PrivateError", "NewError", "__init__", "private detail"):
+                self.assertNotIn(word, json.dumps(failed))
+            self.assertEqual(self.path.read_bytes(), before.encode())
+            self.approve.assert_not_called()
+            fixed = tools.edit_lines(**entry("main.py", identity, 1, 0, added.splitlines()))
+            self.assertTrue(fixed["changed"])
+            self.approve.assert_called_once()
+            self.assertEqual(self.path.read_bytes(), (added.replace("\n", newline) + before).encode())
+
+    def test_orphaned_class_never_reports_source_when_reads_are_disabled(self):
+        source = ('class A:\n    def code(self): return 1\nclass B:\n'
+                  '    "private class text"\n    def code(self): return 2\n')
+        self.path.write_bytes(source.encode())
+        failed = self.tools(disabled_tools=("read_file",)).edit_file("main.py", "class B:\n", "")
+        self.assertEqual(failed["edit_failure"], {"reason": "python_binding"})
+        self.assertNotIn("private", json.dumps(failed))
+        self.assertNotIn("line", json.dumps(failed))
+        self.approve.assert_not_called()
+
+    def test_header_guard_allows_renames_merges_and_ambiguous_or_preexisting_patterns(self):
+        first = "class Alpha:\n    def load(self): return 1\n"
+        header = "class Beta:\n"
+        old_body = '    "unique beta"\n    def load(self): return 2\n'
+        before = first + header + old_body
+        for original, proposed in (
+            (before, first + "class Renamed:\n" + old_body),
+            (before, first + old_body.replace("def load(", "def fetch(")),
+            (before, first + old_body.replace("unique beta", "other text")),
+            (before, first + old_body.replace('    "unique beta"\n', "")),
+            (before, first),
+            (before, first + old_body + "Beta = Alpha\n"),
+            (before + "class Copy:\n" + old_body, first + old_body),
+            (before, first + old_body + "class Copy:\n" + old_body),
+            (before, first + old_body.replace("def load", "@classmethod\n    def load")),
+            (first + old_body + header + old_body, first + old_body),
+            (before, "from other import *\n" + first + old_body),
+        ):
+            with self.subTest(proposed=proposed):
+                self.approve.reset_mock()
+                self.approve.return_value = False
+                self.path.write_bytes(original.encode())
+                result = self.tools().edit_file("main.py", original, proposed)
+                self.assertNotIn("edit_failure", result)
+                self.assertFalse(result["approved"])
+                self.approve.assert_called_once()
+                self.assertEqual(self.path.read_bytes(), original.encode())
+
+    def test_orphaned_class_is_repaired_before_approval_across_protocols(self):
+        original = 'class Existing:\n    "existing-doc"\n    def status(self): return 0\n'
+        added = ['class New:', '    "new-doc"', '    def status(self): return 1']
+        for protocol, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(protocol=protocol, stream=stream):
+                self.path.write_bytes(original.encode())
+                self.approve.reset_mock()
+                captured, ids = [], []
+
+                def replace_header(payload):
+                    ids.append(next(row["read_id"] for row in values(payload) if "content" in row and "read_id" in row))
+                    edit = entry("main.py", ids[0], 1, 1, added)
+                    return answer(protocol, stream, calls=[("replace", "edit_lines", edit)])
+
+                def insert_instead(payload):
+                    self.approve.assert_not_called()
+                    self.assertEqual(self.path.read_bytes(), original.encode())
+                    self.assertTrue(any(row.get("issue") == "orphaned_class_body" for row in values(payload)))
+                    edit = entry("main.py", ids[0], 1, 0, added)
+                    return answer(protocol, stream, calls=[("insert", "edit_lines", edit)])
+
+                replies = [answer(protocol, stream, calls=[("read", "read_file", {"path": "main.py"})]),
+                           replace_header, insert_instead, answer(protocol, stream, "Done")]
+                with backend(protocol, replies, captured, stream=stream) as url:
+                    cfg = replace(self.config, wire_api=protocol, stream=stream, base_url=url, proxy="direct", max_steps=4)
+                    with closing(Tools(cfg, self.approve)) as tools:
+                        history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Add New")
+                self.assertTrue(done)
+                self.assertFalse(tool_result(history, "replace")["changed"])
+                self.assertTrue(tool_result(history, "insert")["changed"])
+                self.approve.assert_called_once()
+                self.assertEqual(self.path.read_bytes(), ("\n".join(added) + "\n" + original).encode())
+
     def test_class_header_loss_is_parseable_but_breaks_existing_subclass(self):
         tools = self.tools()
         identity = tools.read_file("main.py")["read_id"]
