@@ -159,6 +159,48 @@ class LinePatchTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"head\nnew\nunchanged\ninserted\nlast")
         self.assertEqual(len(self.prompts), 1)
 
+    def test_context_before_separate_change_is_an_exact_source_precondition(self):
+        before = "\ufeffclass A:\r\n    # 中\r\n    x = 2\r\nclass B:\r\n    y = 3\r\n"
+        self.path.write_bytes(before.encode())
+        patch = ("@@\n class A:\n@@\n-    x = 2\n+    x = 4\n"
+                 "@@\n class B:\n@@\n     y = 3\n+    z = 5\n")
+        result = self.change(patch)
+        self.assertTrue(result.get("changed"), result)
+        self.assertEqual(self.path.read_bytes(), (before.replace("x = 2", "x = 4") + "    z = 5\r\n").encode())
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn("+    x = 4", self.prompts[0])
+        self.assertIn("+    z = 5", self.prompts[0])
+        self.assertTrue(self.tools.change_action("undo")["changed"])
+        self.assertEqual(self.path.read_bytes(), before.encode())
+
+    def test_separate_context_cannot_guess_a_target_or_hide_a_bad_hunk(self):
+        original = b"def f():\n    old\ngap\n    old\nend\n\n"
+        self.path.write_bytes(original)
+        for prefix, suffix, reason in (
+            (" def f():", "-    old\n+new", "patch_ambiguous"),
+            ("     old", "-end\n+new", "patch_ambiguous"),
+            (" def nope():", "-end\n+new", "patch_not_found"),
+            (" def f():", "+new", "patch_format"),
+            (" def f():", "-def f():\n+new", "patch_coordinates"),
+            (" end", "-gap\n+new", "patch_coordinates"),
+            (" ", "-end\n+new", "patch_format"),
+            (" def f():\n@@\n gap", "-end\n+new", "patch_format"),
+            (" def f():", " gap", "patch_format"),
+        ):
+            with self.subTest(prefix=prefix, suffix=suffix):
+                result = self.change(f"@@\n{prefix}\n@@\n{suffix}\n")
+                self.assertEqual(result["edit_failure"]["reason"], reason, result)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse(self.prompts)
+
+    def test_source_preconditions_count_toward_hunk_limit(self):
+        source = "".join(f"function {n}\nbody {n}\n" for n in range(17))
+        pairs = [f"@@\n function {n}\n@@\n-body {n}\n+result {n}\n" for n in range(17)]
+        changed = apply(source, "".join(pairs[:16]), MAX_FILE, self.cancel.is_set)
+        self.assertEqual(changed, source.replace("body", "result", 16))
+        with self.assertRaisesRegex(ValueError, "1-32"):
+            apply(source, "".join(pairs), MAX_FILE, self.cancel.is_set)
+
     def test_context_hunk_format_identifies_the_proposal_line_without_echoing_payload(self):
         original = self.path.read_bytes()
         for payload, issue in (("+private_addition\n", "missing_anchor"),

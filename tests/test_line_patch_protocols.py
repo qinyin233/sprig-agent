@@ -28,6 +28,26 @@ def replies(protocol, streamed, edit_args=None):
 
 
 class LinePatchProtocolTests(unittest.TestCase):
+    def test_separate_context_needs_no_repair_request_across_protocols(self):
+        patch = "@@\n def f():\n@@\n-    return 1\n+    return 2\n"
+        for protocol in ("chat_completions", "messages", "responses"):
+            for streamed in (False, True):
+                with self.subTest(protocol=protocol, stream=streamed), tempfile.TemporaryDirectory() as temp:
+                    source = Path(temp) / "source.txt"
+                    original = b"def f():\r\n    # keep\r\n    return 1\r\n"
+                    source.write_bytes(original)
+                    captured, approvals = [], []
+                    sequence = replies(protocol, streamed, {"patch": patch})
+                    with backend(protocol, sequence, captured, stream=streamed) as url:
+                        config = Config(source.parent, "fixture", base_url=url, wire_api=protocol, stream=streamed,
+                                        max_steps=3, max_context_bytes=16384)
+                        with closing(Tools(config, lambda prompt: approvals.append(prompt) or True)) as tools:
+                            _, done = Agent(config, Provider(config), tools, lambda _: None).run("Return 2")
+                    self.assertTrue(done)
+                    self.assertEqual(len(captured), 3)
+                    self.assertEqual(len(approvals), 1)
+                    self.assertEqual(source.read_bytes(), original.replace(b"1", b"2"))
+
     def test_search_read_pages_supply_versioned_source_for_approved_edit_across_protocols(self):
         for protocol in ('chat_completions', 'messages', 'responses'):
             for streamed in (False, True):

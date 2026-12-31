@@ -158,6 +158,30 @@ class MultiPatchTests(unittest.TestCase):
                                  {"preflight_failed": 1, "changed": 1})
                 self.assertEqual(self.source()[2], original[2])
 
+    def test_context_preconditions_gate_the_entire_batch_and_still_require_approval(self):
+        path = self.root / "dispatch.py"
+        path.write_bytes(b"# header\r\n" + path.read_bytes())
+        original = self.source()
+        approvals = []
+        with closing(Tools(self.config, lambda prompt: approvals.append(prompt) or False)) as tools:
+            first, second, _ = self.live_manifest(tools)
+            body = second["patch"]
+            second["patch"] = "@@\n # missing\n" + body
+            result = tools.execute("patch_files", {"files": [first, second]})
+            self.assertEqual(result["edit_failure"]["reason"], "patch_not_found")
+            self.assertEqual(result["stopped_file"], 2)
+            self.assertFalse(approvals)
+            second["patch"] = "@@\n # header\n" + body
+            denied = tools.execute("patch_files", {"files": [second, first]})
+            self.assertFalse(denied["approved"])
+            self.assertEqual(len(approvals), 1)
+            self.assertIn("dispatch.py", approvals[0])
+            self.assertEqual(self.source(), original)
+            path.write_bytes(original[1] + b"# new\r\n")
+            stale = tools.execute("patch_files", {"files": [first, second]})
+            self.assertEqual(stale["edit_failure"]["reason"], "stale_revision")
+            self.assertEqual(len(approvals), 1)
+
     def test_carriage_return_in_a_later_hunk_stops_the_whole_batch_before_approval(self):
         (self.root / "dispatch.py").write_bytes(b'COMMAND = "old"\r\nkeep\r\ntail\r\n')
         original = self.source()

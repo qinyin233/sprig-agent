@@ -164,6 +164,7 @@ def _parse_hunks(lines, source, endings, check):
     # Normalize the search view only. Replacement still uses original EOLs.
     context_source = "\n" + "".join(body + ("\n" if ending else "") for body, ending in source) if contextual else ""
     edits, cursor, delta, previous_end, previous_start = [], 0, 0, 0, -1
+    previous_context_only = False
     while cursor < len(lines):
         check()
         hunk = len(edits) + 1
@@ -202,13 +203,20 @@ def _parse_hunks(lines, source, endings, check):
             payload.append((kind, body, unterminated))
         if contextual:
             old_lines = [(body, unterminated) for kind, body, unterminated in payload if kind != "+"]
-            if not old_lines or not any(kind != " " for kind, _, _ in payload):
+            # A separate, nonblank source precondition may precede a change.
+            # Keep it in the hunk list for exact matching, ordering and limits.
+            # The next hunk must still be unique across the entire source.
+            context_only = all(kind == " " for kind, _, _ in payload)
+            can_precede_change = (not previous_context_only and cursor < len(lines) and lines[cursor] == "@@"
+                                  and any(body.strip() for body, _ in old_lines))
+            if not old_lines or (context_only and not can_precede_change):
                 issue = "missing_anchor" if not old_lines else "missing_change"
                 if not payload:
                     issue = "empty_hunk"
                 raise PatchFailure(FORMAT_ERRORS[issue], hunk, "patch_format",
                                    issue=issue, patch_line=header_line)
             start = _context_start(context_source, old_lines, check, hunk, source, bare_blank)
+            previous_context_only = context_only
             old_count, new_count = old_size, new_size
         else:
             old_start, old_count, new_start, new_count = [int(value) if value is not None else 1 for value in header.groups()]
