@@ -14,10 +14,12 @@ from unittest.mock import Mock, patch
 from sprig_agent.agent import Agent
 from sprig_agent.config import Config
 from sprig_agent.exploration import _ScopedTools
+from sprig_agent.json_budget import encoded_size
 from sprig_agent.provider import Provider
 from sprig_agent.read_budget import read_budget, read_cost_cache
 from sprig_agent.tools import MAX_FILE, Tools
 from tests.test_glob_protocols import answer, values
+from tests.test_multi_patch import offered, tool_result
 from tests.test_native_protocols import backend
 from tests.test_tui import ScriptedProvider, call, response
 
@@ -116,6 +118,25 @@ class ReadBudgetTests(unittest.TestCase):
             self.assertEqual(tools.read_versions.snapshot(), ())
         self.reject.assert_not_called()
 
+    def test_past_end_estimate_requires_validated_text_and_does_not_freeze_the_file(self):
+        cfg = replace(self.cfg, api_key="blocked-test-value")
+        args = {"path": "lib/util.py", "offset": 2, "limit": 1}
+        with closing(Tools(cfg, self.reject)) as tools:
+            for data in (b"blocked-test-value\n", b"\xff", b"\x00"):
+                self.small.write_bytes(data)
+                self.assertIsNone(tools.estimate_read_file(args, ahead=2))
+            self.small.write_bytes(b"")
+            cost = tools.estimate_read_file(args, ahead=2)
+            self.assertIsInstance(cost, int)
+            self.assertNotIn(("lib",), tools.instructions.scopes)
+            self.assertEqual(tools.read_versions.snapshot(), ())
+            self.small.write_bytes(b"first\nnow visible\n")
+            page = tools.execute("read_file", args)
+            self.assertIn("now visible", page["content"])
+            self.assertTrue(page["read_id"])
+            self.assertIn(("lib",), tools.instructions.scopes)
+        self.reject.assert_not_called()
+
     def test_policy_and_cancellation_rechecked_before_first_version(self):
         for cancel in (False, True):
             event = threading.Event()
@@ -199,6 +220,70 @@ class ReadBudgetTests(unittest.TestCase):
                     self.assertEqual(len(tools.read_versions.snapshot()), 3)
                     offered = [s["function"]["name"] for s in agent._offered_schemas]
                     self.assertEqual("patch_files" in offered, limit == 32768)
+
+    def review_line(self, api, stream, limit, *, past_end=False, checks=()):
+        requests, approvals = [], []
+        calls = [("look", "read_file", {"path": "main.py", "offset": 1, "limit": 1})]
+        if past_end:
+            calls.append(("past", "read_file", {"path": "main.py", "offset": 50, "limit": 1}))
+        replies = [answer(api, stream, calls=calls), answer(api, stream, text="Reviewed")]
+        with backend(api, replies, requests, stream=stream) as url:
+            cfg = replace(self.cfg, wire_api=api, stream=stream, base_url=url, max_context_bytes=limit,
+                          max_steps=5, checks=checks, model_commands="checks-only")
+            with closing(Tools(cfg, lambda text: approvals.append(text.split()[0]) or True)) as tools:
+                history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run("Review the value")
+        self.assertTrue(done)
+        self.assertEqual(approvals, ["RUN"] if checks else [])
+        self.assertEqual(len(requests), 2)
+        self.assertEqual("run_check" in offered(requests[0]["body"]), bool(checks))
+        self.assertTrue(all(r["bytes"] <= limit for r in requests))
+        visible = list(values(requests[1]["body"]))
+        if past_end:
+            error = tool_result(history, "past")
+            self.assertIn("beyond the end", error["error"])
+            self.assertNotIn("read_id", error)
+            self.assertIn(error, visible)
+        row = tool_result(history, "look")
+        self.assertIn(row, visible)
+        return requests[1], row
+
+    def test_exact_source_page_precedes_optional_check_schema_but_not_final_acceptance(self):
+        source = 'value = "新"\r\n'
+        self.big.write_bytes(source.encode())
+        checks = ((sys.executable, "-I", "-B", "-c", "pass"),)
+
+        for api, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(api=api, stream=stream):
+                full, reference = self.review_line(api, stream, 16384, checks=checks)
+                self.assertIn("run_check", offered(full["body"]))
+                self.assertIn(source, reference["content"])
+                required = [tool for tool in full["body"]["tools"]
+                            if tool.get("function", tool)["name"] != "run_check"]
+                boundary = encoded_size({**full["body"], "tools": required})
+                for limit in (boundary, full["bytes"] - 1):
+                    exact, page = self.review_line(api, stream, limit, checks=checks)
+                    self.assertEqual(page.get("content"), reference["content"])
+                    self.assertTrue(page["read_id"])
+                    self.assertEqual(exact["bytes"], boundary)
+                    self.assertEqual(exact["body"]["tools"], required)
+                _, smaller = self.review_line(api, stream, boundary - 1, checks=checks)
+                self.assertIn("request budget", smaller["error"])
+                self.assertNotIn("read_id", smaller)
+                self.assertNotIn("content", smaller)
+
+    def test_line_and_past_end_error_share_exact_wire_budget(self):
+        self.big.write_bytes(b"value = 3\r\n")
+        for api, stream in product(("chat_completions", "messages", "responses"), (False, True)):
+            with self.subTest(api=api, stream=stream):
+                full, reference = self.review_line(api, stream, 16384, past_end=True)
+                self.assertIn("value = 3", reference["content"])
+                exact, page = self.review_line(api, stream, full["bytes"], past_end=True)
+                self.assertEqual(page.get("content"), reference["content"])
+                self.assertTrue(page["read_id"])
+                self.assertEqual(exact["bytes"], full["bytes"])
+                _, smaller = self.review_line(api, stream, full["bytes"] - 1, past_end=True)
+                self.assertIn("request budget", smaller["error"])
+                self.assertNotIn("read_id", smaller)
 
     def test_exploration_shares_space_inside_approved_directory_only(self):
         (self.root / "lib/AGENTS.md").write_bytes(b"LOCAL_RULE\n" + b"r" * 9300)

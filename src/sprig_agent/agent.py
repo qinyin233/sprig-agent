@@ -1217,8 +1217,8 @@ class Agent:
         if output_guidance == "inspected":
             status += (" After the cutoff and inspection, give concise findings or state the missing evidence."
                        if self.config.read_only or not self.config.model_tool_enabled("edit_file") else
-                       " After the cutoff and inspection, propose one small complete change only if requested "
-                       "and supported by observed source. Otherwise give brief findings or identify the gap.")
+                       " After the cutoff and inspection, report briefly or offer one small complete change "
+                       "if requested and supported.")
         if self._goal_run:
             status += " " + goals.FRAME
         status_field = "content"
@@ -1561,7 +1561,8 @@ class Agent:
                 break
         return schemas
 
-    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True, compact_patch=False):
+    def _request_schemas(self, messages, report, *, resumed_paths=(), git=False, reserve_patch=True,
+                         compact_patch=False, reserve_check=True):
         if not isinstance(self.tools, Tools):
             return self.schemas
         optional = []
@@ -1570,7 +1571,7 @@ class Agent:
             optional.append(READ_LOG_SCHEMA)
         if reserve_patch and self._patch_available(messages, resumed_paths):
             optional.append(COMPACT_PATCH_FILES_SCHEMA)
-        if self.config.checks and self.config.tool_enabled("run_check"):
+        if reserve_check and self.config.checks and self.config.tool_enabled("run_check"):
             optional.append(tool_schema("run_check",
                 "Request a configured check by 1-based index. Requires fresh approval; final acceptance runs independently.",
                 {"index": {"type": "integer", "minimum": 1, "maximum": len(self.config.checks)}}, ["index"]))
@@ -1936,10 +1937,12 @@ class Agent:
         request = self._request_messages(history, step, reference_context=self._prepared_reference_context)
         pending_byte_call = pending_calls[0]["id"] if byte_page else None
         projected, report = self.project_context(request, pending_byte_call=pending_byte_call, sizing_page=True)
-        # The next request can drop optional Git context to fit the actual page.
-        # Two completed reads can make patch_files newly eligible mid-batch.
-        # Fit that optional schema to the final results in _finalize_request.
-        self._request_schemas(projected, report, reserve_patch=read_costs is None, compact_patch=True)
+        # A check may fit beside the error placeholder but displace a requested
+        # line. Fit run_check to actual text pages in _finalize_request. Keep
+        # space for an existing multi-file edit, except during a batch of reads
+        # where patch_files may first become available midway through the batch.
+        self._request_schemas(projected, report, reserve_patch=read_costs is None, compact_patch=True,
+                              reserve_check=name != "read_file" or byte_page)
         # The replacement is a JSON string under all three wire protocols.
         available = report["budget_bytes"] - report["after_bytes"]
         if scopes and available < 0:

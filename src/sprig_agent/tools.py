@@ -228,6 +228,10 @@ class _RangeOutputLimit(ToolError):
     """The requested source result does not fit its output or wire budget."""
 
 
+class _ReadPastEnd(ToolError):
+    """A validated text file has fewer lines than the requested offset."""
+
+
 class _WorkspacePathMissing(FileNotFoundError):
     def __init__(self, directory_parts):
         super().__init__("Workspace path not found.")
@@ -1035,6 +1039,10 @@ class Tools:
             if "ranges" in row and encoded_size(row) + width > self.config.max_output:
                 return None
             return self._result_wire_size(row) + width
+        except _ReadPastEnd as error:
+            # Only the encoded length survives. The actual call reopens the
+            # file and may return source if it has grown since measurement.
+            return self._result_wire_size({"error": str(error)})
         except (OSError, ToolError, TypeError, ValueError):
             return None
 
@@ -1707,9 +1715,9 @@ class Tools:
         if offset > total and not (offset == 1 and not total):
             error = f"offset {offset} is beyond the end of the file ({total} lines)"
             if not total:
-                raise ToolError(error + ". File is empty")
+                raise _ReadPastEnd(error + ". File is empty")
             count = min(total, limit, 20)
-            raise ToolError(error + f". To inspect the end, retry with offset={total - count + 1}, limit={count}")
+            raise _ReadPastEnd(error + f". To inspect the end, retry with offset={total - count + 1}, limit={count}")
         end = offset - 1 + len(selected)
         truncated = partial or end < total
         result = {"path": path, "content": "".join(selected), "offset": offset, "end_line": end,
