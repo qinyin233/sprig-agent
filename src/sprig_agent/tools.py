@@ -3037,9 +3037,13 @@ class Tools:
                     # are ambiguous (for example 'aa' within 'aaa').
                     second = before.find(previous, start + 1) if start >= 0 else -1
                     if start < 0 or second >= 0:
-                        return {"error": "old must match exactly once in an existing file", "changed": False,
-                                "edit_failure": failure_details(before, previous, index,
-                                    (start, second) if second >= 0 else (), self._check_cancelled)}
+                        result = {"error": "old must match exactly once in an existing file", "changed": False}
+                        navigate = (self.config.tool_enabled("read_file")
+                                    and not any(secret in before for secret in self.config.secrets))
+                        detail = failure_details(before, previous, index,
+                                                 (start, second) if second >= 0 else (), self._check_cancelled,
+                                                 replacement=replacement, navigate=navigate)
+                        return with_edit_failure(self.config, result, detail)
                     spans.append((start, start + len(previous), replacement, index))
                 spans.sort(key=lambda span: span[0])
                 if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):

@@ -24,7 +24,7 @@ def match_score(value, query, separator="."):
     return int(query in folded)
 
 
-def _one_typo(left, right):
+def one_typo(left, right):
     """One insertion, deletion, substitution or adjacent transposition in linear time."""
     if len(left) > len(right):
         left, right = right, left
@@ -58,7 +58,7 @@ def nearby_symbols(records, symbol, check_cancelled):
     for item in records:
         check_cancelled()
         leaf = item["name"].replace("::", ".").rsplit(".", 1)[-1].casefold()
-        if _one_typo(query, leaf):
+        if one_typo(query, leaf):
             yield item
 
 

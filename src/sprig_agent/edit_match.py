@@ -1,11 +1,12 @@
 """Bounded location hints for rejected edits, without choosing replacements."""
 
+from collections import deque
 import heapq
 import io
 from itertools import chain, repeat
 
 from .config import redact
-from .map_selection import encoded_size
+from .map_selection import encoded_size, one_typo
 
 
 def with_edit_failure(config, result, failure):
@@ -112,7 +113,37 @@ def _locations(before, previous, check_cancelled):
         yield -negative
 
 
-def failure_details(before, previous, index, starts, check_cancelled):
+def _near_locations(before, previous, check):
+    """One typo across up to three short lines. Keep only four distinct page starts."""
+    if len(previous) > 3 * 258:
+        return ()
+    wanted = tuple(line.strip() for line in io.StringIO(previous, newline=""))
+    if not 1 <= len(wanted) <= 3 or not 8 <= max(map(len, wanted)) <= 256:
+        return ()
+    window = deque(maxlen=len(wanted))
+    pages = {}
+    for number, line in enumerate(io.StringIO(before, newline=""), 1):
+        check()
+        window.append(line.strip())
+        if len(window) < len(wanted):
+            continue
+        different = False
+        for old, actual in zip(wanted, window):
+            if old == actual:
+                continue
+            if different or len(old) < 8 or not one_typo(old, actual):
+                break
+            different = True
+        else:
+            if not different:
+                return ()  # A full whitespace-aligned block takes precedence, even late in the file.
+            if len(pages) < 4:
+                start = number - len(wanted) + 1
+                pages.setdefault(max(1, start - 2), start)
+    return pages.values()
+
+
+def failure_details(before, previous, index, starts, check_cancelled, *, replacement=None, navigate=True):
     """Inputs already passed file privacy/size checks. Return metadata only.
 
     Only read locations use line alignment. Old text and write preconditions
@@ -120,6 +151,8 @@ def failure_details(before, previous, index, starts, check_cancelled):
     """
     check_cancelled()
     reason = "ambiguous" if starts else "not_found" if previous else "empty_old"
+    if not navigate:
+        return {"index": index, "reason": reason}
     result = {"index": index, "reason": reason, "exact_matches_min": 2 if starts else 0,
               "read_suggestions": [], "suggestions_truncated": False,
               "note": "Navigation hints only. Read current lines and submit a unique exact old block; no edit was applied."}
@@ -153,6 +186,20 @@ def failure_details(before, previous, index, starts, check_cancelled):
         result["normalized_matches_min"] = 1 if normalized.find(needle, first + 1) < 0 else 2
         # Normalizing CR/LF preserves physical line numbers.
         suggest(line_number(normalized, first))
+    else:
+        if replacement and len(replacement.strip()) >= 8:
+            position = before.find(replacement)
+            if position >= 0:
+                result["replacement_present"] = {
+                    "line": line_number(before, position),
+                    "matches_min": 1 if before.find(replacement, position + 1) < 0 else 2,
+                }
+                result["note"] = ("New text occurs in this snapshot, possibly elsewhere. Verify the intended "
+                                  "location before retrying. No edit was applied.")
+        for number in _near_locations(before, previous, check_cancelled):
+            result["approximate_location"] = True
+            if not suggest(number):
+                break
     for number in _locations(before, previous, check_cancelled):
         if not suggest(number):
             break

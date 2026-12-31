@@ -1,5 +1,6 @@
 """Rejected edits give bounded navigation hints without weakening exact writes."""
 
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -189,6 +190,87 @@ class EditMatchTests(unittest.TestCase):
         old = ("x" * 257 + "\n") * 64 + "late_anchor"
         detail = failure_details("late_anchor\n", old, 1, (), lambda: None)
         self.assertFalse(detail["read_suggestions"])
+
+    def test_short_misspelling_locates_only_a_page_without_relaxing_an_edit(self):
+        for miss in ("respnosive", "reponsive", "responsivee", "responsibe", "responsivE"):
+            with self.subTest(miss=miss):
+                self.path.write_bytes(b"# line\r" * 900 + b"    return responsive(data)\r\n")
+                result = self.edit(old=f"    return {miss}(data)", new="    return final(data)")
+                detail = result["edit_failure"]
+                self.assertEqual(detail["reason"], "not_found")
+                self.assertEqual(detail["read_suggestions"],
+                                 [{"offset": 899, "limit": 5, "line_numbers": False}])
+                self.assertTrue(detail["approximate_location"])
+                self.assertNotIn("data", json.dumps(result))
+                self.assertFalse(result["changed"])
+                self.assertFalse(self.prompts)
+                self.assertTrue(self.path.read_bytes().endswith(b"    return responsive(data)\r\n"))
+        self.assertTrue(self.edit(old="    return responsive(data)", new="    return final(data)")["changed"])
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_short_block_prefers_one_near_line_over_repeated_isolated_exact_lines(self):
+        prefix = "if ok:\n    skip()\n    return\n" * 250
+        self.path.write_text(prefix + "if ok:\n    保存结果到数据库(文档)\n    return\n", encoding="utf-8")
+        result = self.edit(old="if ok:\n    保存结果到数库(文档)\n    return\n", new="pass")
+        failure = result["edit_failure"]
+        self.assertEqual(failure["read_suggestions"][0]["offset"], 749)
+        self.assertLessEqual(len(failure["read_suggestions"]), 3)
+        self.assertTrue(failure["suggestions_truncated"])
+        self.assertNotIn("文档", json.dumps(failure, ensure_ascii=False))
+        self.assertFalse(self.prompts)
+
+    def test_no_typo_hints_for_unrelated_lines_or_exact_normalized_matches(self):
+        for current, old in (("if x:", "if y:"), ("nothing similar", "return output"),
+                             ("x" * 260, "x" * 259 + "y"), ("value\r\n", "value\n")):
+            detail = failure_details(current, old, 1, (), lambda: None)
+            self.assertNotIn("approximate_location", detail)
+
+    def test_exact_whitespace_alignment_even_after_many_near_matches_wins(self):
+        body = "return counnt\r\n" * 500 + "    return count\r\n"
+        detail = failure_details(body, "\treturn count\n", 1, (), lambda: None)
+        self.assertNotIn("approximate_location", detail)
+        self.assertEqual([p["offset"] for p in detail["read_suggestions"]], [499])
+
+    def test_near_matching_is_bounded_and_cancellable_while_searching_for_better_pages(self):
+        body = "return counnt\n" * 30000
+        detail = failure_details(body, "return count\n", 1, (), lambda: None)
+        self.assertTrue(detail["suggestions_truncated"])
+        self.assertEqual([p["offset"] for p in detail["read_suggestions"]], [1, 2, 3])
+        calls = 0
+
+        def stop():
+            nonlocal calls
+            calls += 1
+            if calls == 800:
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            failure_details(body, "return count\n", 1, (), stop)
+
+    def test_new_text_observation_is_not_evidence_of_success(self):
+        body = "header\r\nupdated_value\n" * 4
+        self.path.write_bytes(body.encode())
+        failed = self.edit(edits=[{"old": "old_value", "new": "updated_value"}])
+        self.assertEqual(failed["edit_failure"]["replacement_present"], {"line": 2, "matches_min": 2})
+        self.assertNotIn("updated_value", json.dumps(failed))
+        self.assertFalse(failed["changed"])
+        self.assertFalse(self.prompts)
+        self.assertEqual(self.path.read_bytes(), body.encode())
+        for old, new in (("old", ""), ("old", "value"), ("header", "updated_value"),
+                         ("old", "header\nupdated_value")):
+            self.assertNotIn("replacement_present", self.edit(old=old, new=new)["edit_failure"])
+
+    def test_optional_location_diagnostics_need_permission_privacy_and_budget(self):
+        self.path.write_bytes(b"unrelated_marker\nreturn processed(value)\n")
+        for args in ({"disabled_tools": ("read_file",)}, {"api_key": "unrelated_marker"}, {"max_output": 256}):
+            with self.subTest(fields=list(args)), closing(Tools(Config(self.root, "fixture", **args), self.fail)) as tools:
+                result = tools.execute("edit_file", {"path": "source.py", "old": "return processad(value)",
+                                                      "new": "return processed(value)"})
+                self.assertFalse(result["changed"])
+                self.assertEqual(result["edit_failure"]["reason"], "not_found")
+                self.assertNotIn("read_suggestions", result["edit_failure"])
+                self.assertNotIn("replacement_present", result["edit_failure"])
+                self.assertLessEqual(len(json.dumps(result).encode()), tools.config.max_output)
 
     def test_actual_http_agent_uses_hints_then_keeps_fresh_approval_and_acceptance(self):
         original = "# padding\n" * 1800 + "def target():\n    return 1\n"
