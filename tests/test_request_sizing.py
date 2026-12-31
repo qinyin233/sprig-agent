@@ -80,6 +80,30 @@ class RequestSizingTests(unittest.TestCase):
             fixture = value()
             self.assertEqual(encoded_size(fixture), len(self.oracle(fixture)))
 
+    def test_repeated_short_keys_are_encoded_once_per_measurement_without_caching_contents(self):
+        key = '短键"\n🙂'
+        rows = [{key: "same content", "nested": [{key: index}]} for index in range(300)]
+        expected = len(self.oracle(rows))
+        with patch("sprig_agent.json_budget._encode_atom", wraps=_encode_atom) as encode:
+            for _ in range(2):
+                encode.reset_mock()
+                self.assertEqual(encoded_size(rows, max_bytes=expected), expected)
+                strings = [call.args[0] for call in encode.call_args_list]
+                self.assertEqual(strings.count(key), 1)
+                self.assertEqual(strings.count("same content"), len(rows))
+        with self.assertRaises(JsonBudgetExceeded):
+            encoded_size(rows, max_bytes=expected - 1)
+
+    def test_measurement_stops_before_unreachable_data_and_checks_cancel_on_repeated_keys(self):
+        for indent in (None, 0, 2):
+            rows = [{"k": "中" * 4100}, {"k": "not reached\ud800"}]
+            with self.subTest(indent=indent), self.assertRaises(JsonBudgetExceeded):
+                encoded_size(rows, indent=indent, max_bytes=100)
+            check = Mock(side_effect=[None] * 20 + [KeyboardInterrupt()])
+            with self.assertRaises(KeyboardInterrupt):
+                encoded_size([{"k": ""}] * 100, indent=indent, check_cancelled=check)
+            self.assertEqual(check.call_count, 21)
+
     def test_request_size_includes_generation_tools_stream_usage_and_redaction(self):
         config = replace(self.config, api_key="configured-secret-fixture", stream=True, request_usage=True,
                          max_tokens=1000, temperature=0.5, extra_body='{"detail":{"labels":["中文",true,null]}}')
@@ -91,6 +115,33 @@ class RequestSizingTests(unittest.TestCase):
         self.assertNotIn(config.api_key.encode(), expected)
         with self.assertRaises(JsonBudgetExceeded):
             request_body(config, messages, tools, max_bytes=len(expected) - 1)
+
+    def test_fitting_optional_tools_never_reprojects_unchanged_history(self):
+        from sprig_agent.context import provider_messages
+        from sprig_agent.tools import COMPACT_PATCH_FILES_SCHEMA, GIT_DIFF_SCHEMA, GIT_STATUS_SCHEMA, PATCH_FILES_SCHEMA
+
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "中文🙂" * 2000}]
+        optional = [GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA, COMPACT_PATCH_FILES_SCHEMA]
+        for api in ("chat_completions", "messages", "responses"):
+            config = replace(self.config, wire_api=api, stream=True, api_key="fixture-credential",
+                             secret_values=("literal",), extra_body={"example": "中文"})
+            agent = Agent(config, None, Mock(), self.fail)
+            for base in ([], agent.schemas):
+                initial = request_size(config, messages, base)
+                boundary = request_size(config, messages, [*base, *optional])
+                for limit in (boundary - 1, boundary, config.max_context_bytes):
+                    report = dict(before_bytes=initial, after_bytes=initial, budget_bytes=limit, compaction_triggered=False)
+                    with self.subTest(api=api, base=len(base), limit=limit), \
+                            patch("sprig_agent.context.provider_messages", wraps=provider_messages) as project:
+                        small = agent._fit_schemas(report, base, optional)
+                        result = agent._detail_patch(messages, report, small)
+                        self.assertFalse(any(call.args[1] for call in project.call_args_list))
+                    expected = [*base, *optional[:2]]
+                    if limit >= boundary:
+                        expected.append(COMPACT_PATCH_FILES_SCHEMA if limit == boundary else PATCH_FILES_SCHEMA)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(report["after_bytes"], len(request_body(config, messages, result)))
+                    self.assertEqual(report["before_bytes"], report["after_bytes"])
 
     def test_preview_and_rejection_do_not_encode_a_complete_oversized_payload(self):
         history = [{"role": "user", "content": "x" * (2 * 1024 * 1024)}]

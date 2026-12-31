@@ -3,6 +3,8 @@
 import json
 
 STRING_BLOCK = 4096
+MAX_CACHED_KEYS = 128
+MAX_KEY_CHARS = 64
 JSON_OPTIONS = {"ensure_ascii": False, "separators": (",", ":")}
 _encode_atom = json.JSONEncoder(**JSON_OPTIONS).encode
 
@@ -11,10 +13,13 @@ class JsonBudgetExceeded(ValueError):
     """The serialized JSON cannot fit the caller's byte budget."""
 
 
-def _string_sizes(value):
-    yield 2  # Opening and closing quotes; each block has its own removed quotes.
+def _count_string(value, add):
+    if len(value) <= STRING_BLOCK:
+        add(len(_encode_atom(value).encode("utf-8")))
+        return
+    add(2)  # Opening and closing quotes. Remove the two quotes from each block.
     for start in range(0, len(value), STRING_BLOCK):
-        yield len(_encode_atom(value[start:start + STRING_BLOCK]).encode("utf-8")) - 2
+        add(len(_encode_atom(value[start:start + STRING_BLOCK]).encode("utf-8")) - 2)
 
 
 def _key_text(key):
@@ -25,34 +30,44 @@ def _key_text(key):
     raise TypeError("JSON object keys must be strings or JSON scalars")
 
 
-def _sizes(value, indent=None, depth=0):
+def _count(value, add, keys, indent, depth):
+    # Charge each token directly, without passing it back through every
+    # enclosing array and object. Check the budget before visiting siblings.
     if isinstance(value, str):
-        yield from _string_sizes(value)
-    elif isinstance(value, dict):
-        yield 2
-        for index, (key, item) in enumerate(value.items()):
-            if index:
-                yield 1
-            if indent is not None:
-                yield 1 + indent * (depth + 1)  # Newline and item indentation.
-            yield from _string_sizes(_key_text(key))
-            yield 1 if indent is None else 2  # Colon and optional space.
-            yield from _sizes(item, indent, depth + 1)
-        if value and indent is not None:
-            yield 1 + indent * depth  # Closing delimiter's newline/indentation.
-    elif isinstance(value, (list, tuple)):
-        yield 2
-        for index, item in enumerate(value):
-            if index:
-                yield 1
-            if indent is not None:
-                yield 1 + indent * (depth + 1)
-            yield from _sizes(item, indent, depth + 1)
-        if value and indent is not None:
-            yield 1 + indent * depth
-    else:
+        _count_string(value, add)
+        return
+    if not isinstance(value, (list, tuple, dict)):
         # Let the reference encoder validate scalar types and format numbers.
-        yield len(_encode_atom(value).encode("utf-8"))
+        add(len(_encode_atom(value).encode("utf-8")))
+        return
+    add(2)
+    if not value:
+        return
+    padding = 0 if indent is None else 1 + indent * (depth + 1)
+    if isinstance(value, dict):
+        colon = 1 if indent is None else 2
+        for index, (key, item) in enumerate(value.items()):
+            key = _key_text(key)
+            extra = padding + (index > 0)
+            if type(key) is str and len(key) <= MAX_KEY_CHARS:
+                size = keys.get(key)
+                if size is None:
+                    size = len(_encode_atom(key).encode("utf-8"))
+                    if len(keys) < MAX_CACHED_KEYS:
+                        keys[key] = size
+                add(extra + size + colon)
+            else:
+                add(extra)
+                _count_string(key, add)
+                add(colon)
+            _count(item, add, keys, indent, depth + 1)
+    else:
+        for index, item in enumerate(value):
+            if padding or index:
+                add(padding + (index > 0))
+            _count(item, add, keys, indent, depth + 1)
+    if indent is not None:
+        add(1 + indent * depth)
 
 
 def encoded_size(value, *, max_bytes=None, check_cancelled=None, indent=None):
@@ -65,10 +80,16 @@ def encoded_size(value, *, max_bytes=None, check_cancelled=None, indent=None):
     if check_cancelled is not None:
         check_cancelled()
     total = 0
-    for amount in _sizes(value, indent):
+
+    def add(amount):
+        nonlocal total
         if check_cancelled is not None:
             check_cancelled()
         total += amount
         if max_bytes is not None and total > max_bytes:
             raise JsonBudgetExceeded("context byte budget exceeded; request was not sent")
+
+    # Only short keys repeat predictably across schemas and transcript rows.
+    # The bounded dictionary belongs to this call. Never retain chat data.
+    _count(value, add, {}, indent, 0)
     return total

@@ -1362,7 +1362,7 @@ class Agent:
                     report["focused_repair"] = True
                     return focused
             if self._patch_available(messages, resumed_paths, reads):
-                schemas = self._fit_schemas(messages, report, schemas, [COMPACT_PATCH_FILES_SCHEMA])
+                schemas = self._fit_schemas(report, schemas, [COMPACT_PATCH_FILES_SCHEMA])
             if reads and not recovering_output:
                 self._append_advice(messages, report, schemas,
                     "\nSource in check excerpts or live references with read_id is already inspected. "
@@ -1550,13 +1550,26 @@ class Agent:
         key = path_key(PurePosixPath(first).parts)
         return any(path_key(PurePosixPath(path).parts) != key for path in paths)
 
+    def _schema_delta(self, before, after):
+        # All three protocols encode tool definitions independently of the
+        # transcript. Keep the envelope and redaction rules of the real wire.
+        new = request_size(self.config, [], after, check_cancelled=self._check_cancelled)
+        return new - request_size(self.config, [], before, check_cancelled=self._check_cancelled)
+
+    def _added_schema_size(self, schemas, schema):
+        # One existing definition is enough to charge the comma instead of
+        # the first tool's array and tool_choice fields.
+        prefix = schemas[:1]
+        return self._schema_delta(prefix, [*prefix, schema])
+
     def _detail_patch(self, messages, report, schemas, *, limit=None):
         # Prefer actual evidence, check tools and IDs to optional schema detail.
         for index, row in enumerate(schemas):
             if row["function"]["name"] == "patch_files":
                 detailed = list(schemas)
                 detailed[index] = copy.deepcopy(PATCH_FILES_SCHEMA)
-                if self._advice_fits(messages, report, detailed, limit=limit):
+                size = report["after_bytes"] + self._schema_delta([row], [detailed[index]])
+                if self._advice_fits(messages, report, detailed, limit=limit, size=size):
                     return detailed
                 break
         return schemas
@@ -1578,19 +1591,18 @@ class Agent:
         if git:
             optional.extend(schema for schema in (GIT_STATUS_SCHEMA, GIT_DIFF_SCHEMA)
                             if self.config.model_tool_enabled(schema["function"]["name"]))
-        schemas = self._fit_schemas(messages, report, self.schemas, optional)
+        schemas = self._fit_schemas(report, self.schemas, optional)
         return schemas if compact_patch else self._detail_patch(messages, report, schemas)
 
-    def _fit_schemas(self, messages, report, schemas, optional):
+    def _fit_schemas(self, report, schemas, optional):
         for schema in optional:
-            candidate = [*schemas, copy.deepcopy(schema)]
-            size = request_size(self.config, messages, candidate, check_cancelled=self._check_cancelled)
+            size = report["after_bytes"] + self._added_schema_size(schemas, schema)
             if size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
                     and size >= self.config.max_context_bytes * self.config.context_trigger_ratio):
                 continue
             report["before_bytes"] += size - report["after_bytes"]
             report["after_bytes"] = size
-            schemas = candidate
+            schemas = [*schemas, copy.deepcopy(schema)]
         return schemas
 
     def _visible_edit_reads(self, messages, *, include_edit_results=False, include_resumed=False, additional=()):
@@ -1648,13 +1660,14 @@ class Agent:
         if not self._advice_fits(messages, report, schemas):
             messages[0] = original
 
-    def _advice_fits(self, messages, report, schemas, *, limit=None):
+    def _advice_fits(self, messages, report, schemas, *, limit=None, size=None):
         if self.config.max_session_request_bytes is not None:
             remaining = self.session_limits()["max_session_request_bytes"]["remaining"]
             if remaining is None:
                 return False
             limit = remaining if limit is None else min(limit, remaining)
-        size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
+        if size is None:
+            size = request_size(self.config, messages, schemas, check_cancelled=self._check_cancelled)
         if limit is not None and size > limit:
             return False
         if (size > report["budget_bytes"] or (self.compact_context and not report["compaction_triggered"]
@@ -1962,10 +1975,7 @@ class Agent:
         """Do not let optional historical text displace a live multi-file proposal."""
         if not self._patch_available(messages, ()):
             return 0
-        # Tool definitions are independent of the transcript in all three protocols.
-        base = request_size(self.config, messages[:1], self.schemas, check_cancelled=self._check_cancelled)
-        return request_size(self.config, messages[:1], [*self.schemas, COMPACT_PATCH_FILES_SCHEMA],
-                            check_cancelled=self._check_cancelled) - base
+        return self._added_schema_size(self.schemas, COMPACT_PATCH_FILES_SCHEMA)
 
     def _fit_repeated_read(self, request, sent, report, pending):
         """Trade duplicate lines for whole older windows only in the outgoing request."""
