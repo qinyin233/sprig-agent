@@ -1,0 +1,1515 @@
+{
+  "date_utc": "2026-12-31",
+  "model": "deepseek-flash-2",
+  "wire_api": "chat_completions",
+  "stream": true,
+  "repository_fixtures": {
+    "click": {
+      "fixture_sha256": "7d610833c8a6564f980f747e4601e7f4821872702c4a59f32ff9c5d653300d08",
+      "task_sha256": "2908db436a3b9ac92c17b2d60eed48baae6c6549b9a1c83bb775bc816bcf6273",
+      "checks_sha256": "9d8c6e1faf125837de61f8b4579c1d26b4f3ec6fafee71ef575d5a2426b9d3a2",
+      "uv_lock_sha256": "7e76f80eddcbd945245f1ada57c6465148f4b3ab64db347d1daab7ac71a9c62f",
+      "comparison_lock_sha256": "f9e67fd19a5d866aa0a0f4c453225ded0b87b2b80f0bac720dc079a11fb64eb6"
+    },
+    "commander": {
+      "fixture_sha256": "34429217e3ad918bfc5f27cfab494d9dca21627c8fd6072923d8e1f3de97bb30",
+      "task_sha256": "2118a16e15c53e303dcfbb6284f314d6cc680bfed143f6410bd597f32b02e76e",
+      "checks_sha256": "117cb39d2ecb75ce5a3685bcdf33b44fcfaf99b7bd3eebe1de434e0d5412326f",
+      "uv_lock_sha256": "7e76f80eddcbd945245f1ada57c6465148f4b3ab64db347d1daab7ac71a9c62f",
+      "comparison_lock_sha256": "7e76f80eddcbd945245f1ada57c6465148f4b3ab64db347d1daab7ac71a9c62f"
+    },
+    "requests": {
+      "fixture_sha256": "1e92afeb2bca849b3dfa91a1d604c43fc2d960a2b2736db18a1edb062b2de0a2",
+      "task_sha256": "5a67b11ce843f3f5eb6ddf6c2609ed0dd40c767abb8836df3b002345a8e4ab5f",
+      "checks_sha256": "2e53331182680e24a1dffb15f4230ba6bd3e8714847972c8a893831e92282879",
+      "uv_lock_sha256": "7e76f80eddcbd945245f1ada57c6465148f4b3ab64db347d1daab7ac71a9c62f",
+      "comparison_lock_sha256": "f4afc1ecee8e24192677f214bca079e053477572c5c6f277216d248089f85fc8"
+    }
+  },
+  "repository_runs": [
+    {
+      "run": 1,
+      "task": "click",
+      "policy": "fast",
+      "tree": "508f0fa4d667a3ed0999651f98a9f75ef926c80e",
+      "active_ms": 72914.978,
+      "http_ms": 61222.226,
+      "approval_wait_ms": 38072.325,
+      "approvals": 3,
+      "requests": 8,
+      "completion_tokens": 2467,
+      "reasoning_tokens": 0,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 5,
+      "edits": 1,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 635,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "ca63e5cfecca4c5ff1285b705ff3f99211b9c63435b3092a979c7c83129f62e7",
+      "driver_sha256": "26edd563baf34e1af6237ea3987b36c9beb4d2cebd7fc52355a0817c9d55962a",
+      "public_contract": false,
+      "fixed": 0,
+      "regressions": 0,
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        3475.081,
+        4930.887,
+        6005.073,
+        4727.346,
+        9131.002,
+        6088.839,
+        6226.524,
+        20637.474
+      ],
+      "response_bytes": [
+        7658,
+        14774,
+        13783,
+        11102,
+        12933,
+        14451,
+        14560,
+        69817
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "run": 2,
+      "task": "click",
+      "policy": "standard",
+      "tree": "508f0fa4d667a3ed0999651f98a9f75ef926c80e",
+      "active_ms": 359520.844,
+      "http_ms": 336418.207,
+      "approval_wait_ms": 97559.399,
+      "approvals": 8,
+      "requests": 8,
+      "completion_tokens": 11787,
+      "reasoning_tokens": 7937,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 3,
+      "edits": 7,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 640,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "ca63e5cfecca4c5ff1285b705ff3f99211b9c63435b3092a979c7c83129f62e7",
+      "driver_sha256": "26edd563baf34e1af6237ea3987b36c9beb4d2cebd7fc52355a0817c9d55962a",
+      "public_contract": true,
+      "fixed": 5,
+      "regressions": 0,
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        8186.298,
+        7113.504,
+        134969.513,
+        7605.863,
+        69571.991,
+        22517.604,
+        50516.977,
+        35936.457
+      ],
+      "response_bytes": [
+        22204,
+        21226,
+        459612,
+        22020,
+        214466,
+        47423,
+        149537,
+        122406
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        33,
+        54,
+        4038,
+        89,
+        1689,
+        266,
+        1037,
+        731
+      ]
+    },
+    {
+      "run": 3,
+      "task": "commander",
+      "policy": "fast",
+      "tree": "508f0fa4d667a3ed0999651f98a9f75ef926c80e",
+      "active_ms": 53976.892,
+      "http_ms": 50078.275,
+      "approval_wait_ms": 0.0,
+      "approvals": 0,
+      "requests": 8,
+      "completion_tokens": 1882,
+      "reasoning_tokens": 0,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": null,
+      "edits": 4,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 57,
+      "collected": 66,
+      "skipped": 0,
+      "verifier_sha256": "7a38b44999d752ff8af264337df584547f23541f301d16e4e80424525daa2c4d",
+      "driver_sha256": "26edd563baf34e1af6237ea3987b36c9beb4d2cebd7fc52355a0817c9d55962a",
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        3874.068,
+        6249.611,
+        5708.642,
+        3041.096,
+        5594.982,
+        5215.753,
+        11195.14,
+        9198.983
+      ],
+      "response_bytes": [
+        7441,
+        9341,
+        7849,
+        3858,
+        7348,
+        3193,
+        3965,
+        14341
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "run": 4,
+      "task": "commander",
+      "policy": "standard",
+      "tree": "508f0fa4d667a3ed0999651f98a9f75ef926c80e",
+      "active_ms": 134078.291,
+      "http_ms": 125626.091,
+      "approval_wait_ms": 54457.448,
+      "approvals": 5,
+      "requests": 4,
+      "completion_tokens": 3919,
+      "reasoning_tokens": 2806,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 3,
+      "edits": 1,
+      "outcome": "acceptance_passed",
+      "acceptance": true,
+      "independent": "passed",
+      "passed": 66,
+      "collected": 66,
+      "skipped": 0,
+      "verifier_sha256": "7a38b44999d752ff8af264337df584547f23541f301d16e4e80424525daa2c4d",
+      "driver_sha256": "26edd563baf34e1af6237ea3987b36c9beb4d2cebd7fc52355a0817c9d55962a",
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        5557.709,
+        38425.547,
+        65045.964,
+        16596.871
+      ],
+      "response_bytes": [
+        12824,
+        114506,
+        182422,
+        50944
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        32,
+        898,
+        1573,
+        303
+      ]
+    },
+    {
+      "run": 5,
+      "task": "commander",
+      "policy": "low",
+      "tree": "3e39853e2a4279899c050aed26957e7e333efac6",
+      "active_ms": 272967.012,
+      "http_ms": 258593.039,
+      "approval_wait_ms": 88165.599,
+      "approvals": 5,
+      "requests": 8,
+      "completion_tokens": 8866,
+      "reasoning_tokens": 6037,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 5,
+      "edits": 6,
+      "outcome": "acceptance_passed",
+      "acceptance": true,
+      "independent": "passed",
+      "passed": 66,
+      "collected": 66,
+      "skipped": 0,
+      "verifier_sha256": "001871117ba0ce11c931135dd20f12336198610b902db24461e27faee3c83c89",
+      "driver_sha256": "067ecd042b079b7c57b11d815e7a9701656e730395007f41556a325ee934392b",
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        9519.289,
+        8526.093,
+        7644.412,
+        93946.339,
+        11933.427,
+        87140.272,
+        16753.555,
+        23129.652
+      ],
+      "response_bytes": [
+        31464,
+        26127,
+        21187,
+        300679,
+        21820,
+        289919,
+        46517,
+        81115
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        143,
+        17,
+        44,
+        2714,
+        126,
+        2277,
+        303,
+        413
+      ]
+    },
+    {
+      "run": 6,
+      "task": "click",
+      "policy": "low",
+      "tree": "3e39853e2a4279899c050aed26957e7e333efac6",
+      "active_ms": 329069.257,
+      "http_ms": 301928.704,
+      "approval_wait_ms": 273522.478,
+      "approvals": 9,
+      "requests": 8,
+      "completion_tokens": 10719,
+      "reasoning_tokens": 7055,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 5,
+      "edits": 6,
+      "outcome": "acceptance_passed",
+      "acceptance": true,
+      "independent": "passed",
+      "passed": 642,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "cbfa85939ea2f43cc39245bf08175ee85d9ea36b3f92ddff7433ee2c10d8ea80",
+      "driver_sha256": "067ecd042b079b7c57b11d815e7a9701656e730395007f41556a325ee934392b",
+      "public_contract": true,
+      "fixed": 7,
+      "regressions": 0,
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        4233.269,
+        8137.819,
+        31748.482,
+        50724.667,
+        103201.614,
+        38791.381,
+        30612.326,
+        34479.146
+      ],
+      "response_bytes": [
+        10743,
+        25470,
+        104317,
+        178316,
+        288388,
+        126213,
+        100510,
+        123632
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        0,
+        48,
+        767,
+        1492,
+        2287,
+        937,
+        674,
+        850
+      ]
+    },
+    {
+      "run": 7,
+      "task": "click",
+      "policy": "low",
+      "tree": "3e39853e2a4279899c050aed26957e7e333efac6",
+      "active_ms": 559531.29,
+      "http_ms": 538535.228,
+      "approval_wait_ms": 77857.381,
+      "approvals": 7,
+      "requests": 8,
+      "completion_tokens": null,
+      "reasoning_tokens": null,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 1,
+      "first_change_step": 3,
+      "edits": 5,
+      "outcome": "provider_error",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 640,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "cbfa85939ea2f43cc39245bf08175ee85d9ea36b3f92ddff7433ee2c10d8ea80",
+      "driver_sha256": "067ecd042b079b7c57b11d815e7a9701656e730395007f41556a325ee934392b",
+      "public_contract": true,
+      "fixed": 5,
+      "regressions": 0,
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        12488.281,
+        15207.836,
+        142185.283,
+        8393.171,
+        3834.645,
+        45148.713,
+        11272.914,
+        300004.385
+      ],
+      "response_bytes": [
+        39939,
+        44997,
+        455301,
+        24191,
+        9732,
+        143669,
+        28599,
+        1070261
+      ],
+      "errors": [
+        {
+          "request": 8,
+          "code": "request_deadline",
+          "phase": "response_body"
+        }
+      ],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        152,
+        155,
+        3870,
+        126,
+        19,
+        1127,
+        158,
+        null
+      ]
+    },
+    {
+      "run": 8,
+      "task": "click",
+      "policy": "source",
+      "tree": "c5bf3997aacbfb30c67cf399e55296a89e2ec743",
+      "active_ms": 501345.161,
+      "http_ms": 485351.23,
+      "approval_wait_ms": 59666.951,
+      "approvals": 5,
+      "requests": 7,
+      "completion_tokens": null,
+      "reasoning_tokens": null,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 1,
+      "first_change_step": 5,
+      "edits": 2,
+      "outcome": "provider_error",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 640,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "3f1d34c5def660ad7414ce0f77b2f3601cd7378117f1eee6efc4326e24c47777",
+      "driver_sha256": "4c25d9ea246633877880eb9898555e6c7f5f8cf4cb3ed9739416b0d07b428bea",
+      "public_contract": true,
+      "fixed": 5,
+      "regressions": 0,
+      "first_sources": 1,
+      "first_source_bytes": 2225,
+      "per_request_ms": [
+        12878.075,
+        10677.276,
+        37169.875,
+        71894.993,
+        30474.242,
+        22248.473,
+        300008.296
+      ],
+      "response_bytes": [
+        39408,
+        29909,
+        127482,
+        176258,
+        49476,
+        75879,
+        682424
+      ],
+      "errors": [
+        {
+          "request": 7,
+          "code": "request_deadline",
+          "phase": "response_body"
+        }
+      ],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        143,
+        49,
+        988,
+        1387,
+        306,
+        534,
+        null
+      ]
+    },
+    {
+      "run": 9,
+      "task": "click",
+      "policy": "timed",
+      "tree": "c7b6c07e4c5d1ec632eef2dc06afa933b57fb7d3",
+      "active_ms": 227294.073,
+      "http_ms": 209091.956,
+      "approval_wait_ms": 43888.374,
+      "approvals": 3,
+      "requests": 8,
+      "completion_tokens": 8028,
+      "reasoning_tokens": 3828,
+      "fast_from_step": 5,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 7,
+      "edits": 2,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "incomplete",
+      "passed": null,
+      "collected": null,
+      "skipped": null,
+      "verifier_sha256": "71be8913a9b5c068d51da3e4941455c29788d822a8c3716cfd85c39488d94892",
+      "driver_sha256": "a5f4fdfe7e0a7061d68f7d97e4097ff56ee0e333df35a1141cd55e8599688133",
+      "public_contract": null,
+      "fixed": null,
+      "regressions": null,
+      "first_sources": 1,
+      "first_source_bytes": 2225,
+      "per_request_ms": [
+        8575.017,
+        9817.103,
+        86995.078,
+        60108.933,
+        7275.734,
+        9396.364,
+        12723.303,
+        14200.424
+      ],
+      "response_bytes": [
+        17967,
+        24055,
+        292272,
+        113229,
+        18053,
+        18904,
+        4472,
+        46482
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        37,
+        28,
+        2767,
+        996,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "run": 10,
+      "task": "click",
+      "policy": "timed",
+      "tree": "6bd666e2c4e342aa8d63c39856bd7851faf85f5e",
+      "active_ms": 223117.111,
+      "http_ms": 198211.729,
+      "approval_wait_ms": 29541.491,
+      "approvals": 3,
+      "requests": 8,
+      "completion_tokens": 7654,
+      "reasoning_tokens": 4733,
+      "fast_from_step": 4,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 5,
+      "edits": 2,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 638,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "ec26cef3712f44e48934bea658ed4258e9350f60b6fc89401f7b3e1f3035e1af",
+      "driver_sha256": "a5f4fdfe7e0a7061d68f7d97e4097ff56ee0e333df35a1141cd55e8599688133",
+      "public_contract": false,
+      "fixed": 3,
+      "regressions": 0,
+      "first_sources": 1,
+      "first_source_bytes": 2225,
+      "per_request_ms": [
+        10029.516,
+        16752.302,
+        124754.746,
+        3498.534,
+        15959.492,
+        8332.552,
+        8605.029,
+        10279.558
+      ],
+      "response_bytes": [
+        30708,
+        47615,
+        447412,
+        6534,
+        10376,
+        19740,
+        3239,
+        31292
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        92,
+        264,
+        4377,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "run": 11,
+      "task": "click",
+      "policy": "cap",
+      "tree": "b8513997706b2e89eb7c4ad1bf57f810811001f5",
+      "active_ms": 446469.296,
+      "http_ms": 409396.852,
+      "approval_wait_ms": 88878.77,
+      "approvals": 7,
+      "requests": 8,
+      "completion_tokens": null,
+      "reasoning_tokens": null,
+      "fast_from_step": null,
+      "output_limits": 1,
+      "request_deadlines": 0,
+      "first_change_step": 5,
+      "edits": 6,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 640,
+      "collected": 642,
+      "skipped": 0,
+      "verifier_sha256": "eb4d44cf44746a3e62f41db5be54c4ce025b8af2fd519d6046008467f8f5ef45",
+      "driver_sha256": "24994b350369245f6418cb20bfc4a297ae36d3473d2cdb9e66f738b6477ab6f9",
+      "public_contract": true,
+      "fixed": 5,
+      "regressions": 0,
+      "first_sources": 1,
+      "first_source_bytes": 2225,
+      "per_request_ms": [
+        6233.702,
+        21818.613,
+        46042.035,
+        39122.955,
+        34179.204,
+        21426.582,
+        141886.678,
+        98687.083
+      ],
+      "response_bytes": [
+        15188,
+        72172,
+        174554,
+        129182,
+        96498,
+        62219,
+        524698,
+        361779
+      ],
+      "errors": [
+        {
+          "request": 7,
+          "code": "output_limit",
+          "phase": null
+        }
+      ],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        24,
+        504,
+        1509,
+        1020,
+        696,
+        310,
+        null,
+        2763
+      ]
+    },
+    {
+      "run": 12,
+      "task": "requests",
+      "policy": "standard",
+      "tree": "b8513997706b2e89eb7c4ad1bf57f810811001f5",
+      "active_ms": 347511.687,
+      "http_ms": 325958.838,
+      "approval_wait_ms": 86433.905,
+      "approvals": 5,
+      "requests": 8,
+      "completion_tokens": 12499,
+      "reasoning_tokens": 10954,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 4,
+      "edits": 3,
+      "outcome": "acceptance_passed",
+      "acceptance": true,
+      "independent": "passed",
+      "passed": 74,
+      "collected": 74,
+      "skipped": 0,
+      "verifier_sha256": "4e636193c7cd9a87cdbba211069c203be21d22297a347bc11f2fe5dfa88e74b1",
+      "driver_sha256": "24994b350369245f6418cb20bfc4a297ae36d3473d2cdb9e66f738b6477ab6f9",
+      "first_sources": 0,
+      "first_source_bytes": 0,
+      "per_request_ms": [
+        6413.457,
+        6895.085,
+        38323.384,
+        178383.595,
+        9415.923,
+        57172.421,
+        24213.94,
+        5141.033
+      ],
+      "response_bytes": [
+        12089,
+        13161,
+        140912,
+        677828,
+        35149,
+        200422,
+        82952,
+        12636
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        33,
+        11,
+        1259,
+        6804,
+        197,
+        1967,
+        683,
+        0
+      ],
+      "backend_passed": {
+        "stdlib": 33,
+        "simplejson": 41
+      }
+    },
+    {
+      "run": 13,
+      "task": "requests",
+      "policy": "direct",
+      "tree": "b8513997706b2e89eb7c4ad1bf57f810811001f5",
+      "active_ms": 433435.121,
+      "http_ms": 418757.155,
+      "approval_wait_ms": 20518.026,
+      "approvals": 2,
+      "requests": 7,
+      "completion_tokens": null,
+      "reasoning_tokens": null,
+      "fast_from_step": null,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 3,
+      "edits": 1,
+      "outcome": "provider_error",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 66,
+      "collected": 74,
+      "skipped": 0,
+      "verifier_sha256": "4e636193c7cd9a87cdbba211069c203be21d22297a347bc11f2fe5dfa88e74b1",
+      "driver_sha256": "24994b350369245f6418cb20bfc4a297ae36d3473d2cdb9e66f738b6477ab6f9",
+      "first_sources": 1,
+      "first_source_bytes": 1045,
+      "per_request_ms": [
+        2875.274,
+        3387.067,
+        40732.432,
+        13092.923,
+        18584.684,
+        67589.907,
+        272494.868
+      ],
+      "response_bytes": [
+        7777,
+        11357,
+        149572,
+        33482,
+        64001,
+        248202,
+        570786
+      ],
+      "errors": [
+        {
+          "request": 7,
+          "code": "timeout",
+          "phase": "response_body"
+        }
+      ],
+      "timeouts": 1,
+      "per_request_reasoning_tokens": [
+        8,
+        17,
+        1331,
+        246,
+        540,
+        2251,
+        null
+      ],
+      "backend_passed": {
+        "stdlib": 33,
+        "simplejson": 33
+      }
+    },
+    {
+      "run": 14,
+      "task": "requests",
+      "policy": "adaptive",
+      "tree": "b8513997706b2e89eb7c4ad1bf57f810811001f5",
+      "active_ms": 196192.309,
+      "http_ms": 172214.539,
+      "approval_wait_ms": 26030.936,
+      "approvals": 3,
+      "requests": 8,
+      "completion_tokens": 6861,
+      "reasoning_tokens": 5025,
+      "fast_from_step": 6,
+      "output_limits": 0,
+      "request_deadlines": 0,
+      "first_change_step": 4,
+      "edits": 1,
+      "outcome": "not_completed",
+      "acceptance": false,
+      "independent": "failed",
+      "passed": 66,
+      "collected": 74,
+      "skipped": 0,
+      "verifier_sha256": "4e636193c7cd9a87cdbba211069c203be21d22297a347bc11f2fe5dfa88e74b1",
+      "driver_sha256": "24994b350369245f6418cb20bfc4a297ae36d3473d2cdb9e66f738b6477ab6f9",
+      "first_sources": 1,
+      "first_source_bytes": 1045,
+      "per_request_ms": [
+        5856.248,
+        21938.403,
+        69182.936,
+        21379.114,
+        35521.08,
+        3822.44,
+        3605.086,
+        10909.232
+      ],
+      "response_bytes": [
+        14257,
+        78841,
+        255115,
+        76940,
+        135765,
+        7304,
+        7288,
+        37787
+      ],
+      "errors": [],
+      "timeouts": 0,
+      "per_request_reasoning_tokens": [
+        25,
+        663,
+        2502,
+        658,
+        1177,
+        0,
+        0,
+        0
+      ],
+      "backend_passed": {
+        "stdlib": 33,
+        "simplejson": 33
+      }
+    }
+  ],
+  "local": {
+    "request_sizing": [
+      {
+        "host": "Windows",
+        "case": "chat_completions",
+        "wire_bytes": 276910,
+        "before_ms": [
+          13.346,
+          16.03
+        ],
+        "after_ms": [
+          2.304,
+          2.275
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "messages",
+        "wire_bytes": 282962,
+        "before_ms": [
+          26.096,
+          29.23
+        ],
+        "after_ms": [
+          3.622,
+          3.634
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "responses",
+        "wire_bytes": 276991,
+        "before_ms": [
+          22.24,
+          19.781
+        ],
+        "after_ms": [
+          2.985,
+          2.961
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "chat_completions",
+        "wire_bytes": 276908,
+        "before_ms": [
+          10.587,
+          10.544
+        ],
+        "after_ms": [
+          1.748,
+          1.747
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "messages",
+        "wire_bytes": 282960,
+        "before_ms": [
+          18.341,
+          18.899
+        ],
+        "after_ms": [
+          2.837,
+          2.923
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "responses",
+        "wire_bytes": 276989,
+        "before_ms": [
+          13.509,
+          13.771
+        ],
+        "after_ms": [
+          2.318,
+          2.405
+        ]
+      }
+    ],
+    "tui_append": [
+      {
+        "host": "Windows",
+        "case": "short",
+        "before_ms": [
+          15.224,
+          17.162
+        ],
+        "after_ms": [
+          0.64,
+          1.034
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "wide",
+        "before_ms": [
+          15.567,
+          16.732
+        ],
+        "after_ms": [
+          1.006,
+          0.721
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "single",
+        "before_ms": [
+          13.987,
+          17.587
+        ],
+        "after_ms": [
+          13.664,
+          15.994
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "short",
+        "before_ms": [
+          11.649,
+          11.985
+        ],
+        "after_ms": [
+          0.538,
+          0.611
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "wide",
+        "before_ms": [
+          10.834,
+          10.693
+        ],
+        "after_ms": [
+          0.485,
+          0.586
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "single",
+        "before_ms": [
+          10.985,
+          10.939
+        ],
+        "after_ms": [
+          11.063,
+          11.253
+        ]
+      }
+    ],
+    "stream_decode": [
+      {
+        "host": "Windows",
+        "case": "long-line",
+        "wire_bytes": 245857,
+        "chunk_bytes": 257,
+        "before_ms": [
+          350.208,
+          342.582
+        ],
+        "after_ms": [
+          1.981,
+          2.467
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "short-deltas",
+        "wire_bytes": 364629,
+        "chunk_bytes": 8192,
+        "before_ms": [
+          27.969,
+          29.003
+        ],
+        "after_ms": [
+          25.948,
+          19.317
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "tool-arguments",
+        "wire_bytes": 823626,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          55.733,
+          52.326
+        ],
+        "after_ms": [
+          34.775,
+          28.414
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "text-block",
+        "wire_bytes": 696658,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          46.812,
+          56.68
+        ],
+        "after_ms": [
+          23.876,
+          27.124
+        ]
+      },
+      {
+        "host": "Windows",
+        "case": "final-item",
+        "wire_bytes": 245974,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          91.908,
+          92.209
+        ],
+        "after_ms": [
+          1.36,
+          1.423
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "long-line",
+        "wire_bytes": 245857,
+        "chunk_bytes": 257,
+        "before_ms": [
+          280.819,
+          278.177
+        ],
+        "after_ms": [
+          1.222,
+          1.248
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "short-deltas",
+        "wire_bytes": 364629,
+        "chunk_bytes": 8192,
+        "before_ms": [
+          19.865,
+          21.558
+        ],
+        "after_ms": [
+          16.274,
+          15.706
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "tool-arguments",
+        "wire_bytes": 823626,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          43.413,
+          41.889
+        ],
+        "after_ms": [
+          22.476,
+          22.509
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "text-block",
+        "wire_bytes": 696658,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          35.568,
+          35.622
+        ],
+        "after_ms": [
+          17.741,
+          18.911
+        ]
+      },
+      {
+        "host": "WSL Ubuntu",
+        "case": "final-item",
+        "wire_bytes": 245974,
+        "chunk_bytes": 1024,
+        "before_ms": [
+          69.521,
+          68.788
+        ],
+        "after_ms": [
+          1.732,
+          0.991
+        ]
+      }
+    ]
+  },
+  "small_tasks": {
+    "edit": [
+      {
+        "task": 0,
+        "fast": false,
+        "active_ms": 10719.363,
+        "exact": true,
+        "http_ms": 10681.849,
+        "calls": 3,
+        "completion_tokens": 214
+      },
+      {
+        "task": 0,
+        "fast": true,
+        "active_ms": 7571.971,
+        "exact": true,
+        "http_ms": 7556.463,
+        "calls": 3,
+        "completion_tokens": 189
+      },
+      {
+        "task": 1,
+        "fast": true,
+        "active_ms": 13953.599,
+        "exact": true,
+        "http_ms": 13937.574,
+        "calls": 3,
+        "completion_tokens": 195
+      },
+      {
+        "task": 1,
+        "fast": false,
+        "active_ms": 11964.893,
+        "exact": true,
+        "http_ms": 11945.617,
+        "calls": 4,
+        "completion_tokens": 336
+      }
+    ],
+    "answer": [
+      {
+        "task": 0,
+        "fast": false,
+        "ms": 2491.688,
+        "exact": true,
+        "completion_tokens": 94
+      },
+      {
+        "task": 0,
+        "fast": true,
+        "ms": 1143.811,
+        "exact": true,
+        "completion_tokens": 8
+      },
+      {
+        "task": 1,
+        "fast": true,
+        "ms": 1496.415,
+        "exact": true,
+        "completion_tokens": 8
+      },
+      {
+        "task": 1,
+        "fast": false,
+        "ms": 4497.656,
+        "exact": true,
+        "completion_tokens": 149
+      }
+    ]
+  },
+  "paired_repairs": {
+    "checks_only": [
+      {
+        "task": 0,
+        "direct": false,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 10043.685,
+        "approval_ms": 151527.668,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          2218.299,
+          2939.064,
+          1898.882,
+          2729.682
+        ],
+        "completion": [
+          46,
+          124,
+          54,
+          66
+        ],
+        "request_bytes": [
+          6381,
+          6929,
+          8387,
+          9262
+        ]
+      },
+      {
+        "task": 0,
+        "direct": true,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 9278.794,
+        "approval_ms": 25137.115,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          1445.715,
+          7631.558
+        ],
+        "completion": [
+          40,
+          126
+        ],
+        "request_bytes": [
+          6381,
+          6884
+        ]
+      },
+      {
+        "task": 1,
+        "direct": true,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 6955.532,
+        "approval_ms": 27675.319,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          1904.301,
+          4816.149
+        ],
+        "completion": [
+          40,
+          184
+        ],
+        "request_bytes": [
+          6473,
+          7032
+        ]
+      },
+      {
+        "task": 1,
+        "direct": false,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 8913.927,
+        "approval_ms": 22709.692,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          1542.748,
+          2941.208,
+          4194.633
+        ],
+        "completion": [
+          40,
+          136,
+          141
+        ],
+        "request_bytes": [
+          6473,
+          7032,
+          8522
+        ]
+      }
+    ],
+    "sources_and_checks": [
+      {
+        "task": 0,
+        "direct": false,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 11923.846,
+        "approval_ms": 37419.948,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          2167.573,
+          3068.972,
+          2716.372,
+          3685.171
+        ],
+        "completion": [
+          67,
+          57,
+          110,
+          123
+        ],
+        "request_bytes": [
+          6912,
+          7380,
+          8065,
+          9724
+        ]
+      },
+      {
+        "task": 0,
+        "direct": true,
+        "first_sources": 1,
+        "approvals": 3,
+        "active_ms": 4533.883,
+        "approval_ms": 25746.739,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          4335.704
+        ],
+        "completion": [
+          183
+        ],
+        "request_bytes": [
+          7342
+        ]
+      },
+      {
+        "task": 1,
+        "direct": true,
+        "first_sources": 1,
+        "approvals": 3,
+        "active_ms": 5250.627,
+        "approval_ms": 25451.734,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          5037.206
+        ],
+        "completion": [
+          190
+        ],
+        "request_bytes": [
+          7431
+        ]
+      },
+      {
+        "task": 1,
+        "direct": false,
+        "first_sources": 0,
+        "approvals": 3,
+        "active_ms": 10270.862,
+        "approval_ms": 20048.054,
+        "status": "ok",
+        "completed": true,
+        "exact": true,
+        "stages": [
+          "edit-check",
+          "acceptance"
+        ],
+        "http_ms": [
+          2123.178,
+          3410.618,
+          4519.687
+        ],
+        "completion": [
+          40,
+          134,
+          74
+        ],
+        "request_bytes": [
+          7004,
+          7563,
+          9030
+        ]
+      }
+    ]
+  }
+}

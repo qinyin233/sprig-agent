@@ -2,7 +2,7 @@
 
 Sprig 是运行在终端里的编程助手，支持 Windows、macOS 和 Linux。用自然语言描述问题，审阅模型提出的修改，逐次决定是否写入和执行命令。
 
-[下载 GitHub Release](https://github.com/qinyin233/sprig-agent/releases/latest) · [v0.2.0 更新与安装](docs/releases/v0.2.0.md) · [终端操作](docs/tui-reading.md) · [配置模型](docs/configuration.md) · [同模型任务实测](docs/live-evaluation-opencode-20261229.md)
+[下载 GitHub Release](https://github.com/qinyin233/sprig-agent/releases/latest) · [v0.3.0 更新与安装](docs/releases/v0.3.0.md) · [终端操作](docs/tui-reading.md) · [配置模型](docs/configuration.md) · [耗时与验收实测](docs/latency-030.md) · [同模型任务实测](docs/live-evaluation-opencode-20261229.md)
 
 ## 第一次使用
 
@@ -80,10 +80,10 @@ uv run --locked sprig --tui --workdir .
 
 ## 安装
 
-只想使用 Sprig 时，可以从 [GitHub Releases](https://github.com/qinyin233/sprig-agent/releases) 下载 wheel，核对同一版本的 `SHA256SUMS` 后用 uv 安装。以下命令适用于 v0.2.0 的下载目录。
+从 [GitHub Releases](https://github.com/qinyin233/sprig-agent/releases) 下载 wheel，核对同一版本的 `SHA256SUMS` 后用 uv 安装。以下命令适用于 [v0.3.0](docs/releases/v0.3.0.md) 的下载目录。
 
 ```sh
-uv tool install --python 3.13 ./sprig_agent-0.2.0-py3-none-any.whl
+uv tool install --python 3.13 ./sprig_agent-0.3.0-py3-none-any.whl
 sprig --version
 sprig --help start
 ```
@@ -309,6 +309,8 @@ Provider 保留最近 128 条进程内数值记录，累计计数独立保存；
 [与 OpenCode 原生 CLI 的同模型对照](docs/live-evaluation-opencode-20261227.md)中，Sprig 在两种输出上限下均通过了 Flask 路由的 14 项加强检查。Click 同预算的一对运行分别为 639/642 和 635/642，双方均未完成。文中另列了工具修正前的记录和后续独立试验。
 
 [后续 13 次实测](docs/live-evaluation-opencode-20261229.md)保留了 Click 从 604/642 到 642/642 的波动。在最后一组 8 轮原题对照中，Sprig 用 250 秒通过全部检查，受控 OpenCode 用 164 秒，仍是起点的 635/642。
+
+在 [0.3 耗时与验收实测](docs/latency-030.md)中，同时开启首轮源码和提前终验后，两道点名函数的修复合计从 7 次模型请求降到 2 次。扣除审批等待后，总用时从 22.19 秒降到 9.78 秒。Click 和 Commander 两次关闭推理的试验都未完成，默认设置保留原有推理策略。
 
 ### 会话管理
 

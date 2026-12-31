@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -115,6 +116,47 @@ class TaskSourceTests(unittest.TestCase):
                     approve.assert_called_once()
                     self.assertEqual(self.file.read_bytes(), b"class Library:\r\n    def fetch(self): return 4\r\n")
                     self.assertFalse(sources(history) or maps(history))
+
+    def test_named_repair_and_fresh_acceptance_reduce_three_requests_to_one(self):
+        before = b"class Library:\n    def fetch(self): return 123\n"
+        expected = before.replace(b"123", b"4")
+        check = (sys.executable, "-I", "-B", "-c",
+                 f"from pathlib import Path; assert Path('library.py').read_bytes() == {expected!r}")
+        for protocol in ("chat_completions", "messages", "responses"):
+            for stream in (False, True):
+                for direct in (False, True):
+                    with self.subTest(protocol=protocol, stream=stream, direct=direct):
+                        self.file.write_bytes(before)
+                        captured, approvals = [], []
+
+                        def edit(payload):
+                            text = json.dumps(payload)
+                            self.assertIn("return 123", text)
+                            read_id, = set(re.findall(r"r[0-9a-f]{12}-[1-9][0-9]*", text))
+                            self.assertFalse(approvals)
+                            return answer(protocol, stream, calls=[("fix", "edit_lines", {
+                                "path": "library.py", "read_id": read_id,
+                                "edits": [{"start_line": 2, "end_line": 2,
+                                           "lines": ["    def fetch(self): return 4"]}]})])
+
+                        replies = [edit] if direct else [
+                            answer(protocol, stream, calls=[("read", "read_file", {"path": "library.py"})]),
+                            edit, answer(protocol, stream, "Done")]
+                        with backend(protocol, replies, captured, stream=stream) as url:
+                            cfg = replace(self.config, base_url=url, wire_api=protocol, proxy="direct", stream=stream,
+                                          max_steps=5, max_context_bytes=32768, task_source_bytes=4096 if direct else 0,
+                                          checks=(check,), check_after_edit=True, finish_on_checks=direct)
+                            with closing(Tools(cfg, lambda action: approvals.append(action) or True)) as tools:
+                                history, done = Agent(cfg, Provider(cfg), tools, lambda _: None).run(
+                                    "Change Library.fetch in library.py to return 4")
+                        self.assertTrue(done)
+                        self.assertEqual(len(captured), 1 if direct else 3)
+                        self.assertEqual(self.file.read_bytes(), expected)
+                        self.assertEqual(len(approvals), 3)
+                        self.assertEqual([row["sprig_check"] for row in history if "sprig_check" in row],
+                                         ["edit-check", "acceptance"])
+                        self.assertFalse(sources(history))
+                        self.assertEqual(validate_history(history), history)
 
     def test_skip_if_unrequested_ambiguous_or_out_of_space(self):
         for task in ("try fetch", "test Library", "try library.fetch", "Fix OtherClass.fetch"):
