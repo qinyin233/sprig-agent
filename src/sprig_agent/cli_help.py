@@ -16,7 +16,7 @@ TOPICS = {
     "context": ("Context and recovery",
                 "max-context-bytes compact-context compact-recent-edits context-trigger-ratio "
                 "context-keep-recent-messages context-keep-read-bytes deduplicate-reads stable-prefix "
-                "task-map-bytes focus-after-inspections recover-output-limit max-output-recoveries "
+                "task-map-bytes task-source-bytes focus-after-inspections recover-output-limit max-output-recoveries "
                 "recover-context-budget max-recovery-summaries"),
     "limits": ("Limits, timeouts and usage",
                "max-steps max-session-requests max-session-request-bytes stop-after-session-tokens "

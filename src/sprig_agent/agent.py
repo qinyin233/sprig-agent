@@ -2261,14 +2261,24 @@ class Agent:
                     advice = (f"\nRepeated inspection. {repeated_work} Use the evidence you have or check a "
                               "different missing fact. Respect the task, refusals and approval requirements.")
                     self._append_advice(messages, report, schemas, advice)
-        if (self.config.task_map_bytes and isinstance(self.tools, Tools) and not focused and not resume_reads
+        if ((self.config.task_map_bytes or self.config.task_source_bytes) and isinstance(self.tools, Tools)
+                and not focused and not resume_reads
                 and not recovering_output and request_ceiling is None):
+            limit = report["budget_bytes"]
+            if self.config.max_session_request_bytes is not None:
+                limit = min(limit, self.session_limits()["max_session_request_bytes"]["remaining"] or 0)
             added = add_task_context(self.tools, history, self.summary["end"] if self.summary else 0,
-                                     messages, report, schemas, self.compact_context, check_request)
+                                     messages, report, schemas, self.compact_context, check_request,
+                                     records=records, instruction_text=self._instruction_text, limit=limit)
             if added:
                 self.work_progress.prepared_task_maps += 1
                 self.work_progress.prepared_task_map_bytes += added
                 self.emit(f"[task map] Included {added} bytes of declaration locations for this request only")
+            if count := report.get("task_sources"):
+                self.work_progress.prepared_task_sources += count
+                self.work_progress.prepared_task_source_bytes += report["task_source_bytes"]
+                self.emit(f"[task source] Included {count} named declarations "
+                          f"({report['task_source_bytes']} bytes) for this request only")
         if (self._failed_edit and not resume_reads and not recovering_output and not self.had_rejected_action
                 and self._failed_edit.current(self.tools)):
             from .edit_spans import after_failed_check, earlier_formats

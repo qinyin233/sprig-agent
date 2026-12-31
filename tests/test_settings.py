@@ -137,6 +137,23 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("attachment-scan-bytes", error)
 
+    def test_task_source_opt_in_is_trusted_only_with_profile_and_cli_override(self):
+        self.write(TEMPLATE.replace("task_source_bytes = 0", "task_source_bytes = 4096")
+                   + "\n[profiles.quiet.context]\ntask_source_bytes=0\n")
+        with patch.dict(os.environ, {"AGNES_API_KEY": self.secret}):
+            settings = load_settings(self.path)
+            config, details = self.resolve(settings)
+            self.assertEqual(public_config(config, details)["context"]["task_source_bytes"], 4096)
+            self.assertEqual(self.resolve(settings, profile="quiet")[0].task_source_bytes, 0)
+            status, body, _ = self.invoke(["--config", str(self.path), "--profile", "quiet",
+                                           "--task-source-bytes", "1024", "--show-config"])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(body)["context"]["task_source_bytes"], 1024)
+            self.assertEqual(json.loads(body)["setting_sources"]["task_source_bytes"], "CLI")
+            project = self.write('[context]\ntask_source_bytes=2048', self.root / "project.toml")
+            with self.assertRaisesRegex(ValueError, "project configuration cannot set context.task_source_bytes"):
+                self.resolve(settings.with_project(project))
+
     def test_task_map_opt_in_is_trusted_only_with_profile_and_cli_override(self):
         self.write(TEMPLATE.replace("task_map_bytes = 0", "task_map_bytes = 2048")
                    + "\n[profiles.quiet.context]\ntask_map_bytes=0\n")

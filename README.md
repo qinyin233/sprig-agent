@@ -24,7 +24,8 @@ uv run --locked sprig --tui --workdir .
 | 用一组常用设置开始编码 | `uv run --locked sprig --tui --preset coding` 开启[语法保护、上下文优化和截断恢复](docs/configuration.md#编码预设)。若已配置固定验收命令，还会在编辑后询问是否运行 |
 | 减少模型长时间思考 | 在支持显式关闭推理的模型上加 [`--fast`](docs/model-generation.md#快速模式)。TUI 标题显示“快速”，审批和验收照常进行 |
 | 在本地找代码入口 | 输入 [`/map --task 修复未知命令的拼写建议`](docs/task-map.md)，结果只在本地显示 |
-| 让模型首轮看到相关定义 | 启动时加 [`--task-map-bytes 2048`](docs/task-map.md#首轮地图)，会向提供商发送部分路径、声明名和行号，默认关闭 |
+| 首轮提供相关代码位置 | [`--task-map-bytes 2048`](docs/task-map.md#首轮地图) 发送部分路径、声明名和行号，默认关闭 |
+| 省去一次查找已知函数的往返 | [`--task-source-bytes 4096`](docs/task-map.md#按名称附上源码) 允许向提供商发送任务中点名的完整声明及源码，默认关闭 |
 | 编辑前拦住新引入的语法错误 | 启动时加 [`--syntax-guard`](docs/edit-syntax.md#写入前语法保护)，仍需审核通过检查的差异 |
 | 防止删掉仍在使用的 Python 定义 | 加 [`--python-binding-guard`](docs/edit-syntax.md#保留仍有引用的-python-定义)，或使用 `--preset coding` |
 | 处理合并冲突 | 输入 [`/resolve src/worker.py`](docs/conflict-resolution.md)，逐块选择并预览，批准后写入，不自动暂存 |

@@ -431,9 +431,9 @@ class Tools:
             self._patch_superseded = previous
 
     @contextmanager
-    def map_task(self, task, *, related_only=False):
+    def map_task(self, task, *, related_only=False, on_declaration=None):
         """A local ranking hint for one broad overview, never a tool argument."""
-        previous, self._map_task = self._map_task, (task, related_only) if task else None
+        previous, self._map_task = self._map_task, (task, related_only, on_declaration) if task else None
         try:
             yield
         finally:
@@ -2406,8 +2406,8 @@ class Tools:
                                  include_source=include_source) if query else None
         overview = None
         if self._map_task and not query:
-            task, related_only = self._map_task
-            overview = TaskMap(task, self._check_cancelled, related_only=related_only)
+            task, related_only, on_declaration = self._map_task
+            overview = TaskMap(task, self._check_cancelled, related_only=related_only, on_declaration=on_declaration)
         symbol_options = {"spans": True} if include_source else {}
         sources = {}
         parts = self._parts(path)

@@ -591,6 +591,20 @@
           "default": 0,
           "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."
         },
+        "task_source_bytes": {
+          "oneOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 16384
+            }
+          ],
+          "default": 0,
+          "description": "Share source for explicitly named declarations on a new human request. Zero disables source sharing. Trusted user or profile setting."
+        },
         "reference_budget_fallback": {
           "type": "boolean",
           "default": false,
@@ -2078,6 +2092,20 @@
                 ],
                 "default": 0,
                 "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."
+              },
+              "task_source_bytes": {
+                "oneOf": [
+                  {
+                    "const": 0
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 16384
+                  }
+                ],
+                "default": 0,
+                "description": "Share source for explicitly named declarations on a new human request. Zero disables source sharing. Trusted user or profile setting."
               },
               "reference_budget_fallback": {
                 "type": "boolean",

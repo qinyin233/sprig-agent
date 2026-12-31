@@ -154,6 +154,7 @@ def main():
     parser.add_argument("--model-commands", choices=("ask", "checks-only"),
                         help="Sprig model command policy. Fixed checks always require fresh approval")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
+    parser.add_argument("--task-source-bytes", type=int, default=0, help="opt in to first-request source for named declarations in Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--python-binding-guard", action="store_true", help="check removed Python bindings in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true")
@@ -182,10 +183,12 @@ def main():
                 args.request_deadline is not None or args.check_after_edit or args.fast or args.reasoning_effort is not None
                 or (args.stream and (not streaming_client or not args.run)) or args.request_usage
                 or args.preserve_reasoning or args.compact_context or args.deduplicate_reads or args.stable_prefix
-                or args.task_map_bytes or args.recover_output_limit or args.model_commands is not None
+                or args.task_map_bytes or args.task_source_bytes or args.recover_output_limit or args.model_commands is not None
                 or args.focus_after_inspections is not None or args.syntax_guard or args.python_binding_guard
                 or args.wire_api != "chat_completions"):
             parser.error("the selected runtime options require --run --client sprig")
+        if args.task_source_bytes and not 1024 <= args.task_source_bytes <= 16384:
+            parser.error("--task-source-bytes must be 0 or between 1024 and 16384")
         if args.focus_after_inspections is not None and not 0 <= args.focus_after_inspections <= 100:
             parser.error("--focus-after-inspections must be between 0 and 100")
         if args.independent_post_check and not args.run:
@@ -247,6 +250,7 @@ def main():
                                deduplicate_reads=args.deduplicate_reads, stable_prefix=args.stable_prefix,
                                model_commands=args.model_commands or "ask",
                                recover_output_limit=args.recover_output_limit, task_map_bytes=args.task_map_bytes,
+                               task_source_bytes=args.task_source_bytes,
                                max_output_recoveries=args.max_output_recoveries or 1,
                                focus_after_inspections=args.focus_after_inspections or 0,
                                syntax_guard=args.syntax_guard, python_binding_guard=args.python_binding_guard)

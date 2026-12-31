@@ -151,6 +151,7 @@ max_bytes = 131072 # actual serialized request bytes, never a token estimate
 deduplicate_reads = false # reference identical lines in later complete reads, retaining the recent tail
 stable_prefix = false # send changing step budgets last for providers that cache prompt prefixes
 task_map_bytes = 0 # 512..16384 shares related paths, declaration names and lines with the provider on new requests
+task_source_bytes = 0 # 1024..16384 shares source for explicitly named declarations with the provider on new requests
 compact = false # explicitly opt in; full saved history is preserved
 trigger_ratio = 0.8 # begin elision at 80% of max_bytes; 0 keeps old always-on behavior
 keep_recent_messages = 6 # 6..1000; failures, refusals and user requirements also survive

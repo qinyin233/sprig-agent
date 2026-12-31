@@ -108,6 +108,8 @@ def configuration_schema():
                                           "description": "Send the step budget and progress reminder as a trailing application notice."},
                         "task_map_bytes": {"oneOf": [{"const": 0}, integer(512, 16384)], "default": 0,
                                            "description": "Share related code locations on a new human request. Zero disables the map. Trusted user or profile setting."},
+                        "task_source_bytes": {"oneOf": [{"const": 0}, integer(1024, 16384)], "default": 0,
+                                              "description": "Share source for explicitly named declarations on a new human request. Zero disables source sharing. Trusted user or profile setting."},
                         "reference_budget_fallback": {**boolean, "default": False,
                                                       "description": "Keep path/size for live references when their complete contents exceed the content or request budget."},
                         "files": {"type": "array", "maxItems": 16, "items": text,

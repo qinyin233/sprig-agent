@@ -66,7 +66,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 "--max-tokens", "2048", "--wire-api", "responses", "--stream", "--request-usage",
                 "--check-before-task", "--check-after-edit", "--compact-context", "--syntax-guard",
                 "--model-commands", "checks-only", "--max-output-recoveries", "2",
-                "--focus-after-inspections", "3", "--fast",
+                "--focus-after-inspections", "3", "--fast", "--task-source-bytes", "8192",
                 "--preserve-reasoning", "--recover-output-limit", "--independent-post-check", "--task-map-bytes", "2048"]
         with (patch.object(sys, "argv", argv), patch.object(sys, "version_info", (3, 12, 12)),
               patch.object(sys.stdin, "isatty", return_value=True), patch.object(sys.stdout, "isatty", return_value=True),
@@ -81,6 +81,7 @@ class RepositoryTaskTests(unittest.TestCase):
             self.assertEqual((options["request_timeout"], options["timeout"], options["request_deadline"]), (120, 60, 180))
             self.assertEqual((options["max_steps"], options["max_tokens"], options["wire_api"]), (12, 2048, "responses"))
             self.assertEqual(options["task_map_bytes"], 2048)
+            self.assertEqual(options["task_source_bytes"], 8192)
             self.assertEqual(options["model_commands"], "checks-only")
             self.assertEqual(options["max_output_recoveries"], 2)
             for flag in ("stream", "request_usage", "check_before_task", "check_after_edit", "fast",
@@ -94,6 +95,7 @@ class RepositoryTaskTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[1]["reasoning_effort"], "low")
                 self.assertIs(run.call_args.args[1]["fast"], False)
         for flags in (["--client", "mini", "--recover-output-limit"], ["--request-deadline", "nan"],
+                      ["--task-source-bytes", "512"], ["--client", "opencode", "--task-source-bytes", "2048"],
                       ["--client", "opencode", "--fast"], ["--fast", "--thinking"],
                       ["--fast", "--reasoning-effort", "low"], ["--reasoning-effort", "invalid"],
                       ["--client", "pi", "--reasoning-effort", "low"],

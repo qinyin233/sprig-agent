@@ -81,6 +81,7 @@ attachment_scan_bytes = 8388608 # total source bytes checked for explicit file s
 # deduplicate_reads = false # share overlapping search context and repeated complete reads
 # stable_prefix = false # send the changing step budget as a trailing application notice
 task_map_bytes = 0 # opt in with 2048 to share related project paths, declaration names and lines on new requests
+task_source_bytes = 0 # opt in with 8192 to share source for explicitly named declarations on new requests
 files = [] # initial live references; small complete files refresh before requests
 
 [skills]
@@ -163,7 +164,7 @@ GROUP_FIELDS = {
                                          "sandbox_sources", "explore", "explore_parallelism"},
     "storage": {"session_dir", "change_history_dir", "command_log_dir", "auto_save_session", "session_max_age_days", "session_max_count"},
     "context": {"max_bytes", "compact", "compact_recent_edits", "trigger_ratio", "keep_recent_messages",
-                "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "files", "reference_budget_fallback",
+                "keep_read_bytes", "deduplicate_reads", "stable_prefix", "task_map_bytes", "task_source_bytes", "files", "reference_budget_fallback",
                 "attachment_scan_bytes"},
     "tui": {"theme", "sidebar", "editor_height", "steering_mode", "metrics", "keybindings"},
     "instructions": {"files", "response_language"},
@@ -181,7 +182,8 @@ CONTEXT_FIELDS = {"max_bytes": "max_context_bytes", "compact": "compact_context"
                   "deduplicate_reads": "deduplicate_reads", "stable_prefix": "stable_prefix",
                   "compact_recent_edits": "compact_recent_edits",
                   "trigger_ratio": "context_trigger_ratio", "keep_recent_messages": "context_keep_recent_messages",
-                  "keep_read_bytes": "context_keep_read_bytes", "task_map_bytes": "task_map_bytes", "files": "reference_files",
+                  "keep_read_bytes": "context_keep_read_bytes", "task_map_bytes": "task_map_bytes",
+                  "task_source_bytes": "task_source_bytes", "files": "reference_files",
                   "reference_budget_fallback": "reference_budget_fallback", "attachment_scan_bytes": "attachment_scan_bytes"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -368,7 +370,7 @@ def _validate(data, directory, *, project=False):
             raise ValueError("project configuration cannot inherit environment or add commands")
         if "check_files" in data.get("agent", {}):
             raise ValueError("project configuration cannot set agent.check_files")
-        for name in ("task_map_bytes", "deduplicate_reads", "stable_prefix", "attachment_scan_bytes"):
+        for name in ("task_map_bytes", "task_source_bytes", "deduplicate_reads", "stable_prefix", "attachment_scan_bytes"):
             if name in data.get("context", {}):
                 raise ValueError("project configuration cannot set context." + name)
         for name in ("recover_output_limit", "max_output_recoveries", "recover_context_budget", "max_recovery_summaries",

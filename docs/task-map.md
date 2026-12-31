@@ -37,6 +37,30 @@ uv run --locked python -I -B scripts/benchmark-task-map.py --click ./click-pinne
 
 两个仓库、三个协议、六档预算的 36 组固定输入中，最大请求为 15746 字节，低于 16384 字节上限。表格按协议合并了相同的观察。该对照只测第一轮位置可见性，不能代表模型会选对修改、通过测试或节约相同的调用费用。
 
+## 按名称附上源码
+
+已知道目标函数时，模型常常先请求读文件，下一轮才开始回答。启动时加 `--task-source-bytes 4096`，或在个人配置的已有 `[context]` 表中设置 `task_source_bytes = 4096`。例如发送“解释 Library.fetch 遇到空输入时的行为”，首轮就可以得到该函数的完整编号源码。开启此项会向当前模型提供商发送工作区代码。它和只发送位置的 `task_map_bytes` 各自默认关闭，也可一起使用。
+
+| 写法 | 筛选方式 |
+| --- | --- |
+| `Library.fetch`、`Library::fetch` | 逐段核对声明名，支持文件路径对应的模块前缀 |
+| `parse_input`、`UsageError` | 下划线或内部大写的代码名可直接写在任务里 |
+| <code>&#96;fetch&#96;</code> | 普通单词和非 ASCII 名称用反引号点名 |
+
+匹配区分大小写。同一个名字在本次局部扫描中匹配到多处就略过，可以换成限定名。仅凭部分单词或调用次数不会附上代码。长请求只看开头和结尾各 4096 个字符。最多记录 32 个候选名称，复核其中最多 8 处，按用户提及顺序附上最多 4 个完整声明。局部扫描不保证覆盖全部工作区。
+
+每次新增额度为 1024–16384 字节，包含必要的目录规则和协议开销。已有历史、工具定义和任务地图优先占用空间。超出请求额度、会话额度、压缩阈值或工具输出限制时可省略部分或全部声明。需要 `project_map`、`list_files` 和 `read_file` 均可用。文件须通过路径、全文件敏感内容及版本检查。请用工作区根目录的 `.sprigignore` 排除私有文件。`.gitignore` 只管理 Git 跟踪。
+
+源码仅随新任务或新引导的首次请求发送，作为不可信数据放在用户要求之前。会话不保存这条临时消息。模型回复、工具调用和差异中引用的内容仍按原规则处理。允许按行编辑时可以使用随附的 `read_id`，文件变化后必须重读，每次写入仍须批准。只读模式不签发这些标识。想持续附带一个文件时请使用[文件引用](text-transfer.md)。
+
+在固定 Click 和 Requests 输入上，可用下列离线命令分别测三个协议，把 `chat_completions` 换成 `messages` 或 `responses` 即可。
+
+```powershell
+uv run --locked python -I -B scripts/benchmark-task-map.py --click ./click-pinned --requests ./requests-pinned --protocol chat_completions --first-source
+```
+
+本次在 Windows 上测了每个仓库、协议、额度组合的首次和重复请求，模型客户端只返回固定文本。三种协议结果一致。Click 在 1024 和 2048 字节时省略了 `UsageError`，在 4096、8192、16384 字节时带上了完整声明。Requests 在上述五档都带上了 `JSONDecodeError`。该检查只衡量首轮可见性与请求大小。
+
 ## 什么时候会省略声明
 
 如果完整地图能放进工具输出和下一次请求，就按原路径顺序返回。如果放不下，Sprig 会标出 `truncated=true` 和 `ranked_by="task_and_syntactic_calls"`。每个只显示部分声明的文件还会带 `symbols_truncated=true`。连提示都放不下时，可能只有空地图和截断标记，或返回预算错误。

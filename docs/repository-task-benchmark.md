@@ -91,6 +91,8 @@ Sprig 报告的 [`work` 字段](runtime-status.md#任务停在原分数时看什
 
 Sprig 的 `--run` 可单独启用 [`--syntax-guard`](edit-syntax.md#写入前语法保护) 和 [`--task-map-bytes 2048`](task-map.md#首轮地图)。后者会向提供商发送部分文件路径、声明名和行号。两者默认关闭。对照时应保留报告的 `syntax_guard` 和 `task_map_bytes` 字段。mini 和离线校准不接受这两项控制。
 
+要测量首轮附带源码的影响，可在仓库或 Requests 驱动的 `--run --client sprig` 中加 [`--task-source-bytes 4096`](task-map.md#按名称附上源码)。报告中的 `task_source_bytes` 是申请额度。`work.prepared_task_sources` 和 `work.prepared_task_source_bytes` 统计已准备的声明数量与请求增量。没有合适声明或空间不足时两项均为零。判断是否省时还要核对请求次数、有效耗时和独立验收结果。
+
 在仓库根目录执行。首次准备下载固定公开归档，目标必须不存在；内容受大小和摘要校验约束，不执行归档代码：
 
 ```powershell

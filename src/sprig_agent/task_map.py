@@ -49,7 +49,7 @@ class _Candidate:
 
 
 class TaskMap:
-    def __init__(self, task, check, *, related_only=False):
+    def __init__(self, task, check, *, related_only=False, on_declaration=None):
         # No task text or identifier list is emitted or cached across calls.
         excerpt = task if len(task) <= 8192 else task[:4096] + "\n" + task[-4096:]
         tokens = [token for token in _TOKENS.findall(excerpt) if 1 < len(token) <= 256]
@@ -68,6 +68,7 @@ class TaskMap:
         self.python_paths = ()
         self.script_paths = ()
         self.related_only = related_only
+        self.on_declaration = on_declaration
         # An opt-in request hint always ranks a subset, even for a tiny project.
         self.overflow = related_only
 
@@ -95,6 +96,10 @@ class TaskMap:
             return
         for symbol in symbols:
             self.check()
+            if self.on_declaration:
+                # Detect ambiguous names even when a second match would not
+                # fit in the small, ranked map sent to the provider.
+                self.on_declaration(path, symbol["name"], symbol["line"])
             name = _leaf(symbol["name"])
             exact, parts = self._score(name)
             qualified = symbol["name"].replace("::", ".").casefold()
@@ -222,6 +227,10 @@ class TaskMap:
     def result(self, index, limit, measure, wire_limit, wire_size):
         if self.call_sources is None:
             self.prepare(index)
+        if wire_limit == 0:
+            # Source-only requests have already observed declarations. No
+            # ranking or caller sweep can add anything to the outgoing map.
+            return {"files": [], "truncated": True}
         if len(self.candidates) > MAX_CANDIDATES:
             self._trim()
         callers, imports = self._callers(index)

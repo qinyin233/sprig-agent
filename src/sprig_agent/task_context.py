@@ -5,6 +5,7 @@ from .config import redact
 from .context import request_size
 from .message_origin import application_message, user_request
 from .session import application_check
+from .task_sources import NamedDeclarations, fit_sources
 from .tools import ToolError
 
 
@@ -22,12 +23,12 @@ def current_request(history, start, *, fresh=False):
     return None
 
 
-def add_task_context(tools, history, start, messages, report, schemas, compact, check):
+def add_task_context(tools, history, start, messages, report, schemas, compact, check, *,
+                     records, instruction_text, limit):
     """Fill spare wire bytes only. Never displace an instruction, source, receipt or tool."""
     config = tools.config
     menu = {schema["function"]["name"] for schema in schemas}
-    if (not config.task_map_bytes or not {"project_map", "list_files", "read_file"} <= menu
-            or tools.jobs.unsettled()):
+    if not {"project_map", "list_files", "read_file"} <= menu or tools.jobs.unsettled():
         return 0
     task = current_request(history, start, fresh=True)
     if not task:
@@ -38,9 +39,9 @@ def add_task_context(tools, history, start, messages, report, schemas, compact, 
                   if user_request(messages[i]) and messages[i].get("content") == task), None)
     if index is None:
         return 0
-    budget = min(config.task_map_bytes, config.max_output, report["budget_bytes"] - report["after_bytes"])
     if compact and not report["compaction_triggered"]:
-        budget = min(budget, int(config.max_context_bytes * config.context_trigger_ratio) - 1 - report["after_bytes"])
+        limit = min(limit, int(config.max_context_bytes * config.context_trigger_ratio) - 1)
+    budget = min(config.max_output, limit - report["after_bytes"])
     if budget < 256:
         return 0
 
@@ -48,26 +49,34 @@ def add_task_context(tools, history, start, messages, report, schemas, compact, 
         return request_size(config, [*messages[:index], row, *messages[index:]], schemas, check_cancelled=check)
 
     # Charge the protocol envelope and disclaimer before ranking the entries.
-    available = budget - (size(application_message(_NOTICE)) - report["after_bytes"])
-    if available < 128:
+    map_budget = min(config.task_map_bytes, budget)
+    available = map_budget - (size(application_message(_NOTICE)) - report["after_bytes"]) if map_budget else 0
+    named = NamedDeclarations(task) if config.task_source_bytes and records is not None else None
+    if named and not named.matches:
+        named = None
+    if available < 128 and not named:
         return 0
     check()
     # This is an application observation, not a model tool invocation.
     try:
-        with tools.map_task(task, related_only=True), tools.limit_page("project_map", available):
+        with (tools.map_task(task, related_only=True, on_declaration=named.observe if named else None),
+              tools.limit_page("project_map", max(0, available))):
             result = redact(tools.project_map(), config.secrets)
     except (OSError, ValueError, ToolError):
         return 0
-    if not result.get("files"):
-        return 0
     check()
-    payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    row = application_message(redact(_NOTICE + payload, config.secrets))
-    total = size(row)
-    added = total - report["after_bytes"]
-    if not 0 < added <= budget or total > report["budget_bytes"]:
-        return 0
-    messages.insert(index, row)
-    report["before_bytes"] += added
-    report["after_bytes"] = total
+    added = 0
+    if available >= 128 and result.get("files"):
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        row = application_message(redact(_NOTICE + payload, config.secrets))
+        total = size(row)
+        if 0 < total - report["after_bytes"] <= map_budget:
+            added = total - report["after_bytes"]
+            messages.insert(index, row)
+            index += 1
+            report["before_bytes"] += added
+            report["after_bytes"] = total
+    if named:
+        fit_sources(tools, named, messages, index, report, schemas, records, instruction_text,
+                    min(config.task_source_bytes, budget - added), check)
     return added

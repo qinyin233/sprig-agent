@@ -196,6 +196,7 @@ class Config:
     deduplicate_reads: bool = field(default=False, kw_only=True)
     stable_prefix: bool = field(default=False, kw_only=True)
     task_map_bytes: int = field(default=0, kw_only=True)
+    task_source_bytes: int = field(default=0, kw_only=True)
     syntax_guard: bool = field(default=False, kw_only=True)
     python_binding_guard: bool = field(default=False, kw_only=True)
     tui_theme: str | None = None
@@ -349,6 +350,8 @@ class Config:
                 raise ValueError(name.replace("_", "-") + " must be a boolean")
         if type(self.task_map_bytes) is not int or (self.task_map_bytes and not 512 <= self.task_map_bytes <= 16384):
             raise ValueError("task-map-bytes must be 0 or between 512 and 16384")
+        if type(self.task_source_bytes) is not int or (self.task_source_bytes and not 1024 <= self.task_source_bytes <= 16384):
+            raise ValueError("task-source-bytes must be 0 or between 1024 and 16384")
         if type(self.reference_budget_fallback) is not bool:
             raise ValueError("reference-budget-fallback must be a boolean")
         for name, high in (("session_max_age_days", 36500), ("session_max_count", 256)):
@@ -705,6 +708,8 @@ class Config:
             binding["check_source_paths"] = list(self.check_source_paths)
         if self.task_map_bytes:
             binding["task_map_bytes"] = self.task_map_bytes
+        if self.task_source_bytes:
+            binding["task_source_bytes"] = self.task_source_bytes
         if self.syntax_guard:
             binding["syntax_guard"] = True
         if self.python_binding_guard:

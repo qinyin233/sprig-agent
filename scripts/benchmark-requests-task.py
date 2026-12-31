@@ -134,6 +134,7 @@ def main():
     parser.add_argument("--model-commands", choices=("ask", "checks-only"),
                         help="Sprig model command policy. Fixed checks always require fresh approval")
     parser.add_argument("--task-map-bytes", type=int, default=0, help="opt in to first-request declaration hints for Sprig")
+    parser.add_argument("--task-source-bytes", type=int, default=0, help="opt in to first-request source for named declarations in Sprig")
     parser.add_argument("--syntax-guard", action="store_true", help="reject newly introduced parse errors in Sprig before approval")
     parser.add_argument("--python-binding-guard", action="store_true", help="check removed Python bindings in Sprig before approval")
     parser.add_argument("--recover-output-limit", action="store_true",
@@ -163,6 +164,11 @@ def main():
                 parser.error("--focus-after-inspections must be between 0 and 100")
         if args.task_map_bytes and (not args.run or args.client != "sprig"):
             parser.error("--task-map-bytes requires --run --client sprig")
+        if args.task_source_bytes:
+            if not args.run or args.client != "sprig":
+                parser.error("--task-source-bytes requires --run --client sprig")
+            if not 1024 <= args.task_source_bytes <= 16384:
+                parser.error("--task-source-bytes must be 0 or between 1024 and 16384")
         if (args.deduplicate_reads or args.stable_prefix) and (not args.run or args.client != "sprig"):
             parser.error("request projection options require --run --client sprig")
         if args.syntax_guard and (not args.run or args.client != "sprig"):
@@ -183,6 +189,7 @@ def main():
                 "preserve_reasoning": args.preserve_reasoning, "check_history_format": args.check_history_format,
                 "stream": args.stream, "request_usage": args.request_usage, "compact_context": args.compact_context,
                 "recover_output_limit": args.recover_output_limit, "task_map_bytes": args.task_map_bytes,
+                "task_source_bytes": args.task_source_bytes,
                 "max_output_recoveries": args.max_output_recoveries or 1,
                 "focus_after_inspections": args.focus_after_inspections or 0,
                 "deduplicate_reads": args.deduplicate_reads, "stable_prefix": args.stable_prefix,

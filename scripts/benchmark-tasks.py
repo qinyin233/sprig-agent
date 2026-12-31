@@ -272,6 +272,7 @@ def run_case(case, config_options, *, provider_factory=Provider, confirm=approve
                   "focus_after_inspections": config.focus_after_inspections,
                   "model_commands": config.model_commands,
                   "task_map_bytes": config.task_map_bytes,
+                  "task_source_bytes": config.task_source_bytes,
                   "deduplicate_reads": config.deduplicate_reads, "stable_prefix": config.stable_prefix,
                   "syntax_guard": config.syntax_guard,
                   "python_binding_guard": config.python_binding_guard,

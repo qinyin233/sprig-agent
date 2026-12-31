@@ -39,6 +39,8 @@ class WorkSummary:
     edit_outcomes: tuple[tuple[str, int], ...] = ()
     prepared_task_maps: int = 0
     prepared_task_map_bytes: int = 0
+    prepared_task_sources: int = 0
+    prepared_task_source_bytes: int = 0
 
 
 def _edit(name, arguments):
@@ -123,6 +125,7 @@ class WorkProgress:
         self.unoffered_tools = Counter()
         self.patch_retries = Counter()
         self.prepared_task_maps = self.prepared_task_map_bytes = 0
+        self.prepared_task_sources = self.prepared_task_source_bytes = 0
         self.inspection_calls = 0
         self.inspection_rounds = 0
         self.total_inspection_rounds = 0
@@ -322,7 +325,9 @@ class WorkProgress:
                            command_exit_codes=self.command_exit_codes, edit_proposals=self.edit_proposals,
                            first_edit_step=self.first_edit_step, first_change_step=self.first_change_step,
                            edit_outcomes=tuple(outcomes.items()), prepared_task_maps=self.prepared_task_maps,
-                           prepared_task_map_bytes=self.prepared_task_map_bytes)
+                           prepared_task_map_bytes=self.prepared_task_map_bytes,
+                           prepared_task_sources=self.prepared_task_sources,
+                           prepared_task_source_bytes=self.prepared_task_source_bytes)
 
     def snapshot(self):
         return {"source_inspection_calls": self.inspection_calls,
